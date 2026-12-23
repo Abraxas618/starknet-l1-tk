@@ -10,7 +10,7 @@ use core::fmt;
 use core::num::NonZeroU64;
 
 use crate::work::Work;
-use ruint::aliases::U256;
+use ruint::aliases::{U256, U512};
 #[cfg(feature = "serde")]
 use serde::{Serialize, Serializer};
 use starknet_pq_primitives::{Decode, DecodeError, Digest, Encode, Reader};
@@ -26,6 +26,9 @@ const MANTISSA_MASK: u32 = 0x007f_ffff;
 
 /// Bytes of a compact target's mantissa.
 const MANTISSA_BYTES: usize = 3;
+
+/// Fractional bits of the exponent and of the power in [`FullTarget::mul_power_of_two`].
+const POWER_FRACTION_BITS: u32 = 16;
 
 /// A proof-of-work target in full: a 256-bit number. An AuxPoW's PoW digest
 /// ([`crate::aux_pow::AuxPow::pow_digest`]) meets it when the digest, read as a 256-bit big-endian
@@ -108,6 +111,60 @@ impl FullTarget {
             .checked_mul(numerator)?
             .checked_add(from_remainder)?;
         Some(Self(scaled.to_be_bytes()))
+    }
+
+    /// `self * 2^(numerator / denominator)`, as aserti3-2d computes it for the difficulty
+    /// adjustment of Bitcoin Cash, in integers alone, so that every node gets the same target:
+    /// the exponent is rounded toward zero to 16 fractional bits, 2 to its fraction is a cubic
+    /// polynomial within 0.012 % of it, exact at a whole exponent, and the product is
+    /// rounded down. `None` when the result does not fit 256 bits.
+    pub fn mul_power_of_two(self, numerator: i128, denominator: NonZeroU64) -> Option<Self> {
+        let target = U256::from_be_bytes(self.0);
+        if target == U256::ZERO {
+            return Some(self);
+        }
+        let denominator = i128::from(denominator.get());
+        let whole = numerator / denominator;
+        if whole >= 256 {
+            // At least 2^256 times a target of 1 or more.
+            return None;
+        }
+        if whole <= -257 {
+            // Less than one: a target is below 2^256.
+            return Some(Self([0; FULL_TARGET_BYTES]));
+        }
+        // Truncated, and then split into its floor and a fraction from 0 to below 1.
+        let one = 1i128 << POWER_FRACTION_BITS;
+        let truncated_fraction = (numerator % denominator)
+            .checked_mul(one)
+            .expect("a remainder below 2^64 times 2^16")
+            / denominator;
+        let exponent = whole
+            .checked_mul(one)
+            .and_then(|whole| whole.checked_add(truncated_fraction))
+            .expect("a whole part from -256 to 255 times 2^16, and less than 2^16 more");
+        let floor = exponent.div_euclid(one);
+        let fraction = u128::try_from(exponent.rem_euclid(one))
+            .expect("a Euclidean remainder is not negative");
+        let product = target.widening_mul::<256, 4, 512, 8>(U256::from(power_of_two(fraction)));
+        // The product has the power's fractional bits to drop.
+        let shift = floor
+            .checked_sub(i128::from(POWER_FRACTION_BITS))
+            .expect("the floor is from -257 to 255");
+        let num_bits =
+            usize::try_from(shift.unsigned_abs()).expect("the shift is from -273 to 239");
+        let scaled: U512 = if shift < 0 {
+            product >> num_bits
+        } else {
+            // Below 2^273, times at most 2^239: 512 bits hold it.
+            product << num_bits
+        };
+        let bytes: [u8; 2 * FULL_TARGET_BYTES] = scaled.to_be_bytes();
+        let (above, low) = bytes.split_at(FULL_TARGET_BYTES);
+        if above.iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        Some(Self(low.try_into().expect("the low half of 64 bytes")))
     }
 
     /// The compact form of the largest target a [`CompactTarget`] can hold that is at most
@@ -201,6 +258,30 @@ impl FullTarget {
         let size = u32::try_from(num_bytes).expect("a size is at most 33");
         (size << 24) | mantissa
     }
+}
+
+/// `2^(fraction / 2^16)` with 16 fractional bits, for a `fraction` below 2^16: the cubic
+/// polynomial of aserti3-2d, from 2^16 to just below 2^17.
+fn power_of_two(fraction: u128) -> u128 {
+    const BOUND: &str = "a fraction below 2^16 keeps the polynomial below 2^64";
+    let term = |coefficient: u128, degree: u32| {
+        fraction
+            .checked_pow(degree)
+            .and_then(|power| power.checked_mul(coefficient))
+            .expect(BOUND)
+    };
+    let above_one = [
+        term(195_766_423_245_049, 1),
+        term(971_821_376, 2),
+        term(5_127, 3),
+        1 << 47,
+    ]
+    .into_iter()
+    .try_fold(0, u128::checked_add)
+    .expect(BOUND);
+    (above_one >> 48)
+        .checked_add(1 << POWER_FRACTION_BITS)
+        .expect("below 2^16 and 2^16 more")
 }
 
 /// 64 lowercase hex digits, most significant first, no `0x` prefix.

@@ -685,3 +685,169 @@ proptest! {
         prop_assert!(!harder.full().is_met_by(&hash) || easier.full().is_met_by(&hash));
     }
 }
+
+/// Targets the published aserti3-2d test vectors give, for the difficulty adjustment of Bitcoin
+/// Cash: blocks 600 seconds apart and a half-life of 172,800 seconds. From the files `run01` to
+/// `run12` of `test_vectors/aserti3-2d` in the Bitcoin Cash Node repository `bchn-sw/qa-assets`,
+/// of which these are the rows at the ends and in between whose targets a header here may hold.
+/// Each is (the anchor's compact target, the height above the anchor's parent, the seconds since
+/// the anchor's parent, the compact target of the next block).
+const ASERTI3_2D_VECTORS: [(u32, i128, i128, u32); 37] = [
+    // On schedule.
+    (0x1d00_ffff, 2, 1_200, 0x1d00_ffff),
+    (0x1a2b_3c4d, 11, 6_600, 0x1a2b_3c4d),
+    // Blocks with no time between them, up to 159 half-lives ahead of schedule.
+    (0x1d00_ffff, 2, 0, 0x1d00_fec5),
+    (0x1d00_ffff, 290, 0, 0x1c7f_62c0),
+    (0x1d00_ffff, 11_522, 0, 0x1800_fec5),
+    (0x1d00_ffff, 23_042, 0, 0x1300_fec5),
+    (0x1d00_ffff, 34_562, 0, 0x0e00_fec5),
+    (0x1d00_ffff, 45_794, 0, 0x0901_fd8b),
+    // Random times at a stable hash rate.
+    (0x1802_aee8, 3, 1_310, 0x1802_ad91),
+    (0x1802_aee8, 252, 159_346, 0x1802_c5c6),
+    (0x1802_aee8, 502, 302_957, 0x1802_b3c7),
+    (0x1802_aee8, 752, 458_088, 0x1802_c233),
+    (0x1802_aee8, 1_001, 589_738, 0x1802_91ad),
+    // At a rising hash rate.
+    (0x1802_aee8, 252, 25_796, 0x1801_9f60),
+    (0x1802_aee8, 502, 29_608, 0x1800_e710),
+    (0x1802_aee8, 752, 31_992, 0x177f_d0f4),
+    (0x1802_aee8, 1_001, 33_365, 0x1746_9789),
+    // At a falling hash rate.
+    (0x1802_aee8, 127, 503_376, 0x180e_e2f0),
+    (0x1802_aee8, 252, 2_118_367, 0x191c_02ec),
+    (0x1802_aee8, 377, 4_338_902, 0x1b02_5631),
+    // Blocks 300 seconds apart.
+    (0x1802_aee8, 2, 900, 0x1802_ae16),
+    (0x1802_aee8, 7, 2_400, 0x1802_a9fa),
+    (0x1802_aee8, 11, 3_600, 0x1802_a6b7),
+    // Blocks 900 seconds apart.
+    (0x1802_aee8, 2, 1_500, 0x1802_afbb),
+    (0x1802_aee8, 7, 6_000, 0x1802_b3e5),
+    (0x1802_aee8, 11, 9_600, 0x1802_b73d),
+    // Random times that also go back.
+    (0x1802_aee8, 3, 1_496, 0x1802_ae12),
+    (0x1802_aee8, 252, 74_578, 0x1801_f91e),
+    (0x1802_aee8, 502, 151_773, 0x1801_7941),
+    (0x1802_aee8, 752, 224_349, 0x1801_1483),
+    (0x1802_aee8, 1_001, 293_713, 0x1800_c896),
+    // Each block a second before the last.
+    (0x1802_aee8, 2, 1_200, 0x1802_aee8),
+    (0x1802_aee8, 3, 1_199, 0x1802_ad44),
+    (0x1802_aee8, 2_502, -1_300, 0x1701_a84b),
+    (0x1802_aee8, 5_002, -3_800, 0x1601_0614),
+    (0x1802_aee8, 7_502, -6_300, 0x1500_a1e8),
+    (0x1802_aee8, 10_001, -8_799, 0x1364_3f64),
+];
+
+#[test]
+fn a_power_of_two_gives_the_published_aserti3_2d_targets() {
+    for (anchor_bits, height, seconds, expected_bits) in ASERTI3_2D_VECTORS {
+        let anchor = CompactTarget::from_bits(anchor_bits).unwrap().full();
+        let next = anchor
+            .mul_power_of_two(seconds - 600 * height, nonzero(172_800))
+            .unwrap()
+            .to_compact_rounded_down()
+            .unwrap();
+        assert_eq!(
+            format!("{next}"),
+            format!("{expected_bits:08x}"),
+            "{height} blocks and {seconds} seconds after {anchor_bits:08x}"
+        );
+    }
+}
+
+#[test]
+fn a_whole_power_of_two_is_exact() {
+    let target = small_full_target(12);
+    assert_eq!(target.mul_power_of_two(0, nonzero(7)), Some(target));
+    assert_eq!(
+        target.mul_power_of_two(21, nonzero(7)),
+        Some(small_full_target(96))
+    );
+    // The exact result, 12 / 2^3, is 1.5, rounded down.
+    assert_eq!(
+        target.mul_power_of_two(-21, nonzero(7)),
+        Some(small_full_target(1))
+    );
+    assert_eq!(
+        target.mul_power_of_two(-28, nonzero(7)),
+        Some(small_full_target(0))
+    );
+}
+
+#[test]
+fn a_power_of_two_past_256_bits_has_no_result_and_one_below_every_target_gives_zero() {
+    let one = small_full_target(1);
+    let zero = small_full_target(0);
+    let top_bit = full_target("8000000000000000000000000000000000000000000000000000000000000000");
+    let all_ones = FullTarget::from_be_bytes([0xff; FULL_TARGET_BYTES]);
+    assert_eq!(one.mul_power_of_two(255, nonzero(1)), Some(top_bit));
+    assert_eq!(top_bit.mul_power_of_two(-255, nonzero(1)), Some(one));
+    assert_eq!(top_bit.mul_power_of_two(-256, nonzero(1)), Some(zero));
+    assert_eq!(all_ones.mul_power_of_two(-256, nonzero(1)), Some(zero));
+    for past in [256, 257, i128::MAX] {
+        assert_eq!(one.mul_power_of_two(past, nonzero(1)), None, "{past}");
+        // Zero stays zero whatever it is multiplied by.
+        assert_eq!(zero.mul_power_of_two(past, nonzero(1)), Some(zero));
+    }
+    assert_eq!(top_bit.mul_power_of_two(1, nonzero(1)), None);
+    // The first power above one takes the largest number out of range. A smaller exponent is
+    // rounded to zero, and the largest number is in range.
+    assert_eq!(all_ones.mul_power_of_two(1, nonzero(1 << 16)), None);
+    assert_eq!(
+        all_ones.mul_power_of_two(1, nonzero((1 << 16) + 1)),
+        Some(all_ones)
+    );
+    for below in [-257, i128::MIN] {
+        assert_eq!(
+            all_ones.mul_power_of_two(below, nonzero(1)),
+            Some(zero),
+            "{below}"
+        );
+    }
+}
+
+/// `target` as a floating-point number, to compare with.
+fn to_f64(target: FullTarget) -> f64 {
+    target
+        .to_be_bytes()
+        .iter()
+        .fold(0.0, |number, byte| number * 256.0 + f64::from(*byte))
+}
+
+proptest! {
+    #[test]
+    fn a_power_of_two_is_within_thirteen_in_a_hundred_thousand_of_the_exact_one(
+        numerator in -40_000_i32..40_000,
+        denominator in 1_000_u32..5_000,
+    ) {
+        // The target 2^160, which a power from 2^-40 to 2^40 keeps far from both ends.
+        let anchor = CompactTarget::from_bits(0x1501_0000).unwrap();
+        let scaled = anchor
+            .full()
+            .mul_power_of_two(i128::from(numerator), nonzero(u64::from(denominator)))
+            .unwrap();
+        let ratio = to_f64(scaled) / to_f64(anchor.full());
+        let exact = (f64::from(numerator) / f64::from(denominator)).exp2();
+        // The sum of 0.0118 % from the polynomial, and 1.1 in 100,000 from an exponent of 16 fractional bits.
+        prop_assert!((ratio / exact - 1.0).abs() < 1.3e-4, "{} and {}", ratio, exact);
+    }
+
+    #[test]
+    fn a_power_of_two_never_falls_as_its_exponent_rises(
+        numerator in -10_000_000_i128..10_000_000,
+        step in 0_i128..200_000,
+        denominator in 1_u64..200_000,
+    ) {
+        let target = CompactTarget::from_bits(0x1c07_7777).unwrap().full();
+        // `None` is past the largest number, above every result.
+        let scaled = |numerator| {
+            target
+                .mul_power_of_two(numerator, nonzero(denominator))
+                .unwrap_or(FullTarget::from_be_bytes([0xff; FULL_TARGET_BYTES]))
+        };
+        prop_assert!(scaled(numerator) <= scaled(numerator + step));
+    }
+}
