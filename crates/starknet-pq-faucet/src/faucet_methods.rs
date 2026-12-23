@@ -102,7 +102,7 @@ struct InfoResult {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum PayoutStateName {
+pub(crate) enum PayoutStateName {
     Queued,
     Sent,
     Included,

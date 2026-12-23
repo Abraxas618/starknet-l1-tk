@@ -290,9 +290,9 @@ schemes in turn, and the command does not check that this is one of them.
 ## A faucet
 
 `spq-faucet` pays 10 STRK to each address that asks, once a day. It is no node: it submits its
-transactions to a node's JSON-RPC API, and serves its own methods as that API does (`POST /v0`,
-`GET /health`, CORS for any origin). To run it beside a devnet on localhost, with the key of the
-account the devnet funds as its faucet, account 0:
+transactions to a node's JSON-RPC API, and serves a web page (`GET /`) and its own methods as that
+API does (`POST /v0`, `GET /health`, CORS for any origin). To run it beside a devnet on localhost,
+with the key of the account the devnet funds as its faucet, account 0:
 
 ```bash
 API_PORT=9545 scripts/devnet.sh    # In another terminal; its network ID is 1.
@@ -309,6 +309,11 @@ Its `faucet started` log line must show the address
 `0x226b2db38968ce2e5b653e8595c052f822900ef2e2a043cdf74cbda6b5798006`. Without `--scheme` the key is
 another account's, the one the transaction simulator pays from. The demo wallet's Mint pays from
 account 0 too, so do not use both on one devnet: two senders would take each other's nonces.
+
+Open `http://127.0.0.1:9600/` for the page. It asks for a payout and shows how far it is, with a
+request every 5 seconds until a block has it. With `--wallet-url URL` it links to a wallet, for a
+visitor who has no address yet: an `https` URL, or an `http` one of localhost. The page's
+`Content-Security-Policy` allows its own style and script and calls to the faucet, nothing else.
 
 | Method | Parameters | Result |
 |---|---|---|

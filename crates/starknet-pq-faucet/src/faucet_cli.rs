@@ -2,24 +2,29 @@ use core::fmt;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::{FaucetConfig, NodeClient, NodeUrlError};
+use crate::{FaucetConfig, NodeClient, NodeUrlError, WalletUrlError};
 
 const KEY_FILE: &str = "--key-file";
 const NODE_URL: &str = "--node-url";
 const LISTEN: &str = "--listen";
+const WALLET_URL: &str = "--wallet-url";
 
 /// The help text of `spq-faucet`.
 pub const FAUCET_USAGE: &str = "\
 Pays 10 STRK to each address that asks, once a day, through a node's JSON-RPC API
 
 Usage: spq-faucet --key-file PATH --node-url URL --listen ADDR [--behind-load-balancer]
+                  [--wallet-url URL]
 
   --key-file PATH          the private key of the account that pays, as spq-keygen writes it
   --node-url URL           the node's JSON-RPC API, http://HOST:PORT/v0
-  --listen ADDR            serve the faucet's methods on ADDR (ip:port), at /v0, with GET /health
+  --listen ADDR            serve the faucet on ADDR (ip:port): its page at /, its methods at /v0,
+                           and GET /health
   --behind-load-balancer   take a client's address from X-Forwarded-For, the second entry from
                            the end, as Google's load balancer writes it. Only for a port that the
                            load balancer alone reaches: another client could claim any address
+  --wallet-url URL         link to this wallet on the page, for a visitor without an address:
+                           https, or http on localhost
   --help                   print this";
 
 /// What the command line asks for.
@@ -40,6 +45,7 @@ pub fn parse_faucet_args(
     let mut node = None;
     let mut listen = None;
     let mut is_behind_load_balancer = false;
+    let mut wallet_url = None;
     let mut args = args.into_iter();
     let mut position = 0;
     while let Some(arg) = args.next() {
@@ -62,6 +68,14 @@ pub fn parse_faucet_args(
                 let address = address.to_str().and_then(|address| address.parse().ok());
                 listen = Some(address.ok_or(FaucetCliError::NotAnAddress)?);
             }
+            Some(WALLET_URL) => {
+                let url = value_of(WALLET_URL)?;
+                let url = url.to_str().ok_or(WalletUrlError::NotAUrl);
+                let url = url
+                    .and_then(str::parse)
+                    .map_err(FaucetCliError::WalletUrl)?;
+                wallet_url = Some(url);
+            }
             _ => return Err(FaucetCliError::UnknownArgument { position }),
         }
     }
@@ -71,6 +85,7 @@ pub fn parse_faucet_args(
         node: node.ok_or(missing(NODE_URL))?,
         listen: listen.ok_or(missing(LISTEN))?,
         is_behind_load_balancer,
+        wallet_url,
     }))
 }
 
@@ -95,6 +110,7 @@ pub enum FaucetCliError {
     NotUnicode,
     /// The value of `--listen` is no `ip:port`.
     NotAnAddress,
+    WalletUrl(WalletUrlError),
 }
 
 impl fmt::Display for FaucetCliError {
@@ -108,6 +124,7 @@ impl fmt::Display for FaucetCliError {
             Self::NodeUrl(error) => write!(formatter, "`{NODE_URL}`: {error}"),
             Self::NotUnicode => write!(formatter, "`{NODE_URL}` is not valid UTF-8"),
             Self::NotAnAddress => write!(formatter, "`{LISTEN}` needs an `ip:port` address"),
+            Self::WalletUrl(error) => write!(formatter, "`{WALLET_URL}`: {error}"),
         }
     }
 }

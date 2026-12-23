@@ -1,5 +1,5 @@
-//! The faucet's HTTP server: its methods behind the paths, the health check, the CORS headers and
-//! the limits of a node's API (`starknet-pq-api`).
+//! The faucet's HTTP server: its page at `GET /`, and its methods behind the paths, the health
+//! check, the CORS headers and the limits of a node's API (`starknet-pq-api`).
 //!
 //! It accepts the connections itself, as the API's mining port does. jsonrpsee's own accept loop
 //! tells no method whom a connection comes from, which the limit per client needs, and bounds
@@ -29,6 +29,7 @@ use tower::Service;
 use tracing::warn;
 
 use crate::client_address::ClientAddress;
+use crate::faucet_page::{FaucetPage, PAGE_PATH};
 
 /// How long a client has to send a request's head, and then as long again for its body and the
 /// answer: what a node's API gives a connection for its first request.
@@ -46,11 +47,12 @@ pub(crate) const MAX_OPEN_CONNECTIONS: usize = 500;
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// Serves `methods` on `listener` for as long as it is polled, each request with its
-/// [`ClientAddress`] in its extensions, and `GET /health` from `health_check`.
+/// [`ClientAddress`] in its extensions, `GET /health` from `health_check`, and `page`.
 /// `is_behind_load_balancer` says that every connection comes from one. A connection beyond
 /// `max_open_connections` is closed.
 pub(crate) async fn serve(
     listener: TcpListener,
+    page: FaucetPage,
     methods: Methods,
     health_check: impl HealthCheck + Clone + Send + Sync + 'static,
     is_behind_load_balancer: bool,
@@ -63,6 +65,7 @@ pub(crate) async fn serve(
         .set_http_middleware(tower::ServiceBuilder::new().layer(ApiHttpLayer::new(health_check)))
         .set_rpc_middleware(RpcServiceBuilder::new().layer(PathRulesLayer))
         .to_service_builder();
+    let page = Arc::new(page);
     let slots = Arc::new(Semaphore::new(max_open_connections));
     loop {
         let (stream, peer) = match listener.accept().await {
@@ -76,11 +79,12 @@ pub(crate) async fn serve(
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
             continue;
         };
+        let page = Arc::clone(&page);
         let service = service_builder
             .clone()
             .build(methods.clone(), stop_handle.clone());
         tokio::spawn(async move {
-            serve_connection(stream, peer.ip(), service, is_behind_load_balancer).await;
+            serve_connection(stream, peer.ip(), &page, service, is_behind_load_balancer).await;
             drop(slot);
         });
     }
@@ -90,6 +94,7 @@ pub(crate) async fn serve(
 async fn serve_connection<S>(
     stream: TcpStream,
     peer: IpAddr,
+    page: &FaucetPage,
     service: S,
     is_behind_load_balancer: bool,
 ) where
@@ -99,12 +104,16 @@ async fn serve_connection<S>(
     // refuses the option still serves.
     let _ = stream.set_nodelay(true);
     let service = service_fn(|request: Request<Incoming>| {
-        let mut request = request.map(HttpBody::new);
-        let client = ClientAddress::of_request(peer, request.headers(), is_behind_load_balancer);
-        request.extensions_mut().insert(client);
-        let answered = service.clone().call(request);
+        let mut service = service.clone();
         async move {
-            match tokio::time::timeout(REQUEST_TIMEOUT, answered).await {
+            if request.uri().path() == PAGE_PATH {
+                return Ok(page.answer(request.method()));
+            }
+            let mut request = request.map(HttpBody::new);
+            let client =
+                ClientAddress::of_request(peer, request.headers(), is_behind_load_balancer);
+            request.extensions_mut().insert(client);
+            match tokio::time::timeout(REQUEST_TIMEOUT, service.call(request)).await {
                 Ok(answer) => answer.map_err(io::Error::other),
                 // An error closes the connection without an answer.
                 Err(_) => Err(io::Error::from(io::ErrorKind::TimedOut)),

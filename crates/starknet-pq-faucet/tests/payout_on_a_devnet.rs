@@ -109,6 +109,7 @@ async fn seventeen_addresses_get_one_payout_each() {
         node: NodeClient::new(&format!("http://{node}/v0")).unwrap(),
         listen: localhost(),
         is_behind_load_balancer: false,
+        wallet_url: None,
     })
     .await
     .unwrap();

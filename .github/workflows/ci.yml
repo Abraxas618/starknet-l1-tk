@@ -528,6 +528,13 @@ jobs:
           grep -xF -A1 '  strategy:' "$faucet" | grep -xF '    type: Recreate'
           grep -xF '            - --behind-load-balancer' "$faucet"
           grep -xF '            - http://spq-api.default:9545/v0' "$faucet"
+          # The page links to a wallet only when the values name one.
+          if grep -F -e '--wallet-url' "$faucet"; then
+            echo "the chart passes --wallet-url without faucet.walletUrl" >&2
+            exit 1
+          fi
+          render --set faucet.walletUrl=https://wallet.example.com/ |
+            grep -xF -A1 '            - --wallet-url' | grep -xF '            - "https://wallet.example.com/"'
           # The ExternalSecret and the volume name one Secret, whose data key is the file's name.
           grep -xF '        key: "example-faucet-key"' "$faucet"
           grep -xF '    - secretKey: faucet-key' "$faucet"

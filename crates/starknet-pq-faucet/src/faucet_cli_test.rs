@@ -3,6 +3,7 @@ use starknet_pq_json_rpc_client::json_rpc_endpoint::EndpointError;
 use super::*;
 
 const URL: &str = "http://127.0.0.1:9545/v0";
+const WALLET: &str = "https://wallet.example.com/new";
 /// What a person could paste in the place of a flag's value.
 const KEY_LINE: &str = "SLH-BLAKE2s-128s 00112233";
 
@@ -34,7 +35,13 @@ fn reads_every_flag() {
         assert_eq!(config.key_file, PathBuf::from("key"));
         assert_eq!(config.listen, "0.0.0.0:80".parse().unwrap());
         assert_eq!(config.is_behind_load_balancer, is_behind_load_balancer);
+        assert_eq!(config.wallet_url, None);
     }
+    args.extend(["--wallet-url", WALLET]);
+    let Ok(FaucetCommand::Run(config)) = parse(&args) else {
+        panic!("a complete command line runs the faucet");
+    };
+    assert_eq!(config.wallet_url, Some(WALLET.parse().unwrap()));
 }
 
 #[test]
@@ -76,6 +83,14 @@ fn refuses_what_it_does_not_know_without_repeating_it() {
         (
             vec!["--node-url", KEY_LINE],
             FaucetCliError::NodeUrl(NodeUrlError::Url(EndpointError::NotAUrl)),
+        ),
+        (
+            vec!["--wallet-url", KEY_LINE],
+            FaucetCliError::WalletUrl(WalletUrlError::NotAUrl),
+        ),
+        (
+            vec!["--wallet-url", "http://00112233.example.com/"],
+            FaucetCliError::WalletUrl(WalletUrlError::NotSecure),
         ),
     ];
     for (args, expected) in cases {

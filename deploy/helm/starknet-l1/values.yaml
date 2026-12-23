@@ -196,6 +196,9 @@ faucet:
   # that pays, one line as spq-keygen writes it. The faucet reads it only when it starts.
   # Required with faucet.enabled.
   keySecret: ""
+  # The web page of a wallet, which the faucet's page links to for a visitor who has no address
+  # yet: an https URL. Empty: no link.
+  walletUrl: ""
   # HTTPS only: plain HTTP is answered with a redirect.
   ingress:
     # The name of a reserved GLOBAL static IP address of the project, another than the API's.

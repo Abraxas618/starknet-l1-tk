@@ -121,7 +121,8 @@ nothing. A release that sets a network rule (`id`, `scheme` and the like) needs
 ## The faucet
 
 `faucet.enabled` deploys [`spq-faucet`](../../../docs/DEVNET.md#a-faucet), which pays 10 STRK to
-each address that asks, once a day. Anyone its firewall lets in can ask. Have these first:
+each address that asks, once a day, and serves a page to ask on at `https://<host>/`. Anyone its
+firewall lets in can ask. With `faucet.walletUrl` the page links to a wallet. Have these first:
 
 - The namespace `faucet.namespace`. One of its own keeps the Secret with the key apart from the
   network's pods; the release's works too.

@@ -36,6 +36,7 @@ async fn start_error(key_line: &str, network: Value) -> FaucetError {
         node: NodeClient::new(&stub.url).unwrap(),
         listen: LOCALHOST,
         is_behind_load_balancer: false,
+        wallet_url: None,
     })
     .await
     .err()

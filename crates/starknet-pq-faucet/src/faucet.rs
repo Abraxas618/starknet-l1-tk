@@ -18,10 +18,11 @@ use tracing::info;
 
 use crate::faucet_health::FaucetHealth;
 use crate::faucet_methods::faucet_methods;
+use crate::faucet_page::FaucetPage;
 use crate::faucet_server::{MAX_OPEN_CONNECTIONS, serve};
 use crate::payout_desk::PayoutDesk;
 use crate::payout_loop::{PayoutLoop, PayoutLoopError};
-use crate::{NodeCallError, NodeClient, Payer};
+use crate::{NodeCallError, NodeClient, Payer, WalletUrl};
 
 /// How many block intervals the node may go without an answer before the health check fails.
 const MAX_SILENT_BLOCK_INTERVALS: u32 = 3;
@@ -31,16 +32,19 @@ pub struct FaucetConfig {
     /// The file of the private key of the account that pays ([`AccountKeyFile`]).
     pub key_file: PathBuf,
     pub node: NodeClient,
-    /// Where the faucet serves its methods.
+    /// Where the faucet serves its page and its methods.
     pub listen: SocketAddr,
     /// Whether every request comes through a load balancer that names its client in
     /// `X-Forwarded-For`.
     pub is_behind_load_balancer: bool,
+    /// The wallet the page links to. `None`: the page has no such link.
+    pub wallet_url: Option<WalletUrl>,
 }
 
 /// A faucet ready to [`run`](Self::run): its port is bound, and connections wait there.
 pub struct Faucet {
     listener: TcpListener,
+    page: FaucetPage,
     methods: Methods,
     health: FaucetHealth,
     is_behind_load_balancer: bool,
@@ -59,6 +63,7 @@ impl Faucet {
             node,
             listen,
             is_behind_load_balancer,
+            wallet_url,
         } = config;
         let key = AccountKeyFile::read(&key_file)
             .map_err(FaucetError::KeyFile)?
@@ -85,6 +90,7 @@ impl Faucet {
             .saturating_mul(MAX_SILENT_BLOCK_INTERVALS);
         Ok(Self {
             listener,
+            page: FaucetPage::new(wallet_url.as_ref()),
             methods,
             health: FaucetHealth::new(last_answer, max_silence),
             is_behind_load_balancer,
@@ -110,6 +116,7 @@ impl Faucet {
     pub async fn run(self) -> Result<Infallible, PayoutLoopError> {
         let Self {
             listener,
+            page,
             methods,
             health,
             is_behind_load_balancer,
@@ -117,6 +124,7 @@ impl Faucet {
         } = self;
         let server = serve(
             listener,
+            page,
             methods,
             health,
             is_behind_load_balancer,

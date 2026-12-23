@@ -30,6 +30,9 @@ http = "1.3"
 hyper = { version = "1.13.0", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 tower = { version = "0.5.2", default-features = false }
+# The hashes of the page's style and script in its Content-Security-Policy.
+base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+sha2 = { workspace = true }
 serde = { version = "1.0.219", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0.140", default-features = false, features = ["std"] }
 tokio = { version = "1.52.3", default-features = false, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }

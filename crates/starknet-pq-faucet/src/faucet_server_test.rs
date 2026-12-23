@@ -1,9 +1,12 @@
 use core::ops::RangeInclusive;
 use std::net::SocketAddr;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use http::StatusCode;
 use jsonrpsee::{Extensions, RpcModule};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use starknet_pq_ledger_core::{GasPrice, NetworkId, SignatureScheme, SigningKey, to_prefixed_hex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
@@ -55,6 +58,7 @@ async fn serve_methods(
     let address = listener.local_addr().unwrap();
     tokio::spawn(serve(
         listener,
+        FaucetPage::new(None),
         methods,
         Healthy,
         is_behind_load_balancer,
@@ -124,6 +128,63 @@ async fn the_health_check_needs_no_client() {
     let request = "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
     let answer = exchange(server, request).await;
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+}
+
+/// The head and the body of the answer to a request for the page with `method`.
+async fn page_answer(server: SocketAddr, method: &str) -> (String, String) {
+    let request = format!("{method} / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    let answer = exchange(server, &request).await;
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    (head.to_owned(), body.to_owned())
+}
+
+#[tokio::test]
+async fn the_page_may_run_its_own_style_and_script_and_call_the_faucet_alone() {
+    let server = start_server(true).await;
+    let (head, body) = page_answer(server, "GET").await;
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    for header in [
+        "content-type: text/html; charset=utf-8",
+        "cache-control: no-cache",
+        "x-content-type-options: nosniff",
+        "referrer-policy: no-referrer",
+    ] {
+        assert!(head.lines().any(|line| line == header), "{header}: {head}");
+    }
+    assert!(body.starts_with("<!doctype html>\n"), "{body}");
+    assert!(body.ends_with("</html>\n"), "{body}");
+
+    let policy = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-security-policy: "))
+        .unwrap();
+    // The hash of what a browser finds between the tags of the page it got.
+    let hash_of = |tag: &str| {
+        let (_, rest) = body.split_once(&format!("<{tag}>")).unwrap();
+        let (text, _) = rest.split_once(&format!("</{tag}>")).unwrap();
+        STANDARD.encode(Sha256::digest(text))
+    };
+    let (style_hash, script_hash) = (hash_of("style"), hash_of("script"));
+    assert_eq!(
+        policy,
+        format!(
+            "default-src 'none'; style-src 'sha256-{style_hash}'; \
+             script-src 'sha256-{script_hash}'; connect-src 'self'; base-uri 'none'; \
+             form-action 'none'; frame-ancestors 'none'"
+        )
+    );
+}
+
+#[tokio::test]
+async fn the_page_answers_head_without_a_body_and_refuses_other_methods() {
+    let server = start_server(false).await;
+    let (head, body) = page_answer(server, "HEAD").await;
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    assert_eq!(body, "");
+    let (head, body) = page_answer(server, "POST").await;
+    assert!(head.starts_with("HTTP/1.1 405 "), "{head}");
+    assert!(head.contains("\r\nallow: GET, HEAD\r\n"), "{head}");
+    assert_eq!(body, "");
 }
 
 #[tokio::test]

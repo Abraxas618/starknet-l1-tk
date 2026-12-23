@@ -5,7 +5,9 @@ use starknet_pq_ledger_core::transaction::MAX_RECIPIENTS;
 use starknet_pq_ledger_core::{Address, Amount, Nonce, TxHash, UNIT_DECIMALS};
 
 /// What one payout pays: 10 STRK.
-pub const PAYOUT: Amount = Amount(10 * 10_u128.pow(UNIT_DECIMALS));
+pub const PAYOUT: Amount = Amount(PAYOUT_STRK * 10_u128.pow(UNIT_DECIMALS));
+/// [`PAYOUT`] in STRK, as the page names it.
+pub(crate) const PAYOUT_STRK: u128 = 10;
 /// Seconds from an address's request to the earliest moment it can ask for another payout. It
 /// waits longer if this one is not yet included.
 pub const PAYOUT_INTERVAL_SECS: u64 = 86_400;

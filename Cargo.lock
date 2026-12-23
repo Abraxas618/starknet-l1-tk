@@ -2720,6 +2720,7 @@ dependencies = [
 name = "starknet-pq-faucet"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "http",
  "hyper",
  "hyper-util",
@@ -2727,6 +2728,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "starknet-pq-api",
  "starknet-pq-devnet",
  "starknet-pq-devnet-accounts",
