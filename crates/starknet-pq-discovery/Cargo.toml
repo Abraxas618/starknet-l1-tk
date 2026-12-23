@@ -5,10 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Starknet L1 peer discovery without I/O: peer addresses, their encoding and their network groups"
+description = "Starknet L1 peer discovery without I/O: peer addresses, their network groups and the address book"
 
 [dependencies]
 starknet-pq-primitives = { path = "../starknet-pq-primitives" }
+# Wipes the address book's key when it is dropped.
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
