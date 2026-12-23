@@ -470,15 +470,24 @@ does, so the proving workers are in none of them, and the prover and the syncer 
 of them, and a producer's pod counts its miner. On the shipped devnet with the prover deployed
 and `syncer` scaled to 0, expect `count(spq_info)` to be 8: the four nodes, the three miners
 and `prover-0`. To check a change to the file,
-ask Managed Prometheus each of its queries directly (each should return data, and the
-table's should return `pod` as their only label), update the dashboard, and see that
-`describe` returns the file as it is.
+ask Managed Prometheus each of its queries directly (each should return data, except the
+traffic panels' where the project has no such load balancer or gateway, and the table's
+should return `pod` as their only label), update the dashboard, and see that `describe`
+returns the file as it is.
 
 The cost panels multiply the vCPUs of the clusters' machines by one list price written in their
 queries, that of an on-demand E2 machine in a US region, and add each cluster's management fee.
 The table per producer adds its data disk, at the list price of a GiB of balanced disk. The
 machine costs follow the number of vCPUs and the CPU the pods ask for, not the region, the
 machine family, spot prices or a change of Google's prices.
+
+The traffic panels multiply the bytes that Google measures at the project's passthrough load
+balancers and NAT gateways by list prices written in their queries: data sent out at the
+internet rate, which is what clusters in separate VPC networks pay to reach each other, and
+data processed by the gateways and the load balancers. Each byte count gets a label of its own
+before they are added, so one without data leaves the others in. They leave out hourly fees,
+traffic between zones and the API's responses. They count the whole project, and stay empty
+where it has no such load balancer or gateway, as on a devnet in one cluster.
 
 The two panels on what a received transaction costs (time to verify it, bytes received) read the
 producers only and divide by `spq_signatures_verified_total`. The transaction simulator's node also
