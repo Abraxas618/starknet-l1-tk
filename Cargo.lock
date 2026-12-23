@@ -2717,6 +2717,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "starknet-pq-faucet"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "starknet-pq-ledger-core",
+]
+
+[[package]]
 name = "starknet-pq-json-rpc-client"
 version = "0.1.0"
 dependencies = [

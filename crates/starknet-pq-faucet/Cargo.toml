@@ -1,0 +1,17 @@
+[package]
+name = "starknet-pq-faucet"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "A faucet for a Starknet L1 test network: the queue that decides who gets a payout"
+
+[lints]
+workspace = true
+
+[dependencies]
+starknet-pq-ledger-core = { path = "../starknet-pq-ledger-core" }
+
+[dev-dependencies]
+proptest.workspace = true
