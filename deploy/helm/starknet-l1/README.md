@@ -126,8 +126,9 @@ firewall lets in can ask. With `faucet.walletUrl` the page links to a wallet. Ha
 
 - The namespace `faucet.namespace`. One of its own keeps the Secret with the key apart from the
   network's pods; the release's works too.
-- A reserved global address, `faucet.ingress.globalStaticIPName`, another than the API's, and a
-  DNS record that points `faucet.ingress.host` at it.
+- A reserved global IPv4 address, `faucet.ingress.globalStaticIPName`, another than the API's, and
+  a DNS record that points `faucet.ingress.host` at it. Over IPv6 one person can have thousands of
+  the /64 networks that the faucet counts as clients.
 - The certificate, in the Secret `faucet.ingress.tlsSecretName` of that namespace. With
   `faucet.ingress.clusterIssuer`, a cert-manager ClusterIssuer makes it instead.
 - A Cloud Armor policy, `faucet.ingress.cloudArmorPolicy`, with two rules. The first throttles
@@ -157,13 +158,14 @@ gcloud compute backend-services describe <backend service> --global --project <p
 
 Then ask from an address the policy does not let in: `https://<host>/health` must answer 403.
 
-**Restart the faucet whenever the chain starts over**, with
-`kubectl rollout restart deployment/<release>-faucet -n <faucet namespace>`. A chain started over
-with the same parameters has the same genesis block, so the faucet does not notice and still counts
-the payouts of the old chain. Every restart forgets the queue and the daily limits: a payout that
-was not included must be asked for again, and an address can ask again within the day. The faucet
-reads its key only when it starts: naming another secret restarts it, a new version of the same
-secret does not.
+**Restart the faucet whenever the chain starts over**, with `kubectl rollout restart
+deployment/<release>-faucet -n <faucet namespace>`. A chain started over with the same parameters
+has the same genesis block, so the faucet does not notice and still counts the payouts of the old
+chain. Every restart forgets the queue and the daily limits: an address can ask again within the
+day, and must if its payout was still queued. One already sent is usually still paid, unless the
+chain itself started over, so an address that asks again can get two payouts. If it does not arrive,
+ask again. The faucet reads its key only when it starts: naming another secret restarts it, a new
+version of the same secret does not.
 
 To move the faucet to another `faucet.namespace` or another cluster, set `faucet.enabled: false`
 and upgrade the release, wait until its pod is gone, and only then enable it at the new place.

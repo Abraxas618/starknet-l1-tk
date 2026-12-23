@@ -24,7 +24,7 @@ use crate::payout_desk::PayoutDesk;
 use crate::payout_loop::{PayoutLoop, PayoutLoopError};
 use crate::{NodeCallError, NodeClient, Payer, WalletUrl};
 
-/// How many block intervals the node may go without an answer before the health check fails.
+/// How many block intervals the node may go without giving a result before the health check fails.
 const MAX_SILENT_BLOCK_INTERVALS: u32 = 3;
 
 /// What a faucet runs with.

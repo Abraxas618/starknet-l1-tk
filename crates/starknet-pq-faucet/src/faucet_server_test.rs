@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use starknet_pq_ledger_core::{GasPrice, NetworkId, SignatureScheme, SigningKey, to_prefixed_hex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
-use tokio::time::Instant;
+use tokio::time::{self, Instant};
 
 use super::*;
 use crate::Payer;
@@ -101,6 +101,123 @@ async fn client_of(server: SocketAddr, headers: &str) -> Value {
     answer_of(server, headers, &call).await["result"].take()
 }
 
+/// The start of an answer: what a server that waits for a request's body writes.
+const CONTINUE: &str = "HTTP/1.1 100 Continue\r\n\r\n";
+/// The body that the requests of [`begin_post`] leave out.
+const CALL: &str = r#"{"jsonrpc":"2.0","id":1,"method":"client"}"#;
+
+/// Sends a `POST /v0` with the lines `headers` without its body, and reads the start of what the
+/// server writes: [`CONTINUE`] if the server waits for the body, whose request is then in progress,
+/// or as many bytes of its answer.
+async fn begin_post(server: SocketAddr, headers: &str) -> (TcpStream, String) {
+    let request = post(&format!("Expect: 100-continue\r\n{headers}"), CALL);
+    let head = request.strip_suffix(CALL).unwrap();
+    let mut stream = TcpStream::connect(server).await.unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut start = [0; CONTINUE.len()];
+    stream.read_exact(&mut start).await.unwrap();
+    (stream, String::from_utf8(start.to_vec()).unwrap())
+}
+
+/// As many unfinished requests with the lines `headers` as a client may have in progress.
+async fn begin_most_posts(server: SocketAddr, headers: &str) -> Vec<TcpStream> {
+    let mut unfinished = Vec::new();
+    for _ in 0..MAX_REQUESTS_PER_CLIENT {
+        let (stream, start) = begin_post(server, headers).await;
+        assert_eq!(start, CONTINUE);
+        unfinished.push(stream);
+    }
+    unfinished
+}
+
+/// Sends the body of a request that waits for it, and asserts that it is answered.
+async fn finish_post(mut unfinished: TcpStream) {
+    unfinished.write_all(CALL.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    unfinished.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+}
+
+#[tokio::test]
+async fn a_client_with_sixteen_unfinished_requests_is_refused_and_others_are_served() {
+    let server = start_server(true).await;
+    let first_client = "X-Forwarded-For: 192.0.2.1, 198.51.100.7\r\n";
+    let second_client = "X-Forwarded-For: 192.0.2.2, 198.51.100.7\r\n";
+    // Requests that name no client are limited as those of one.
+    for (limited, other) in [(first_client, second_client), ("", first_client)] {
+        let mut unfinished = begin_most_posts(server, limited).await;
+        assert_eq!(unfinished.len(), 16);
+
+        // Refused before its body, which it has not sent.
+        let (mut refused, mut answer) = begin_post(server, limited).await;
+        refused.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 429 "), "{answer}");
+        // As a node's API: a page of any origin may read the answer.
+        assert!(
+            answer.contains("access-control-allow-origin: *"),
+            "{answer}"
+        );
+
+        finish_post(begin_post(server, other).await.0).await;
+        for path in ["/", "/health"] {
+            let request = format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{limited}\r\n"
+            );
+            let answer = exchange(server, &request).await;
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        }
+
+        finish_post(unfinished.pop().unwrap()).await;
+        let (served_again, start) = begin_post(server, limited).await;
+        assert_eq!(start, CONTINUE);
+        finish_post(served_again).await;
+        for unfinished in unfinished {
+            finish_post(unfinished).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_aborts_its_requests_is_served_again() {
+    let server = start_server(false).await;
+    drop(begin_most_posts(server, "").await);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // The server learns of each closed connection in its own time.
+    while begin_post(server, "").await.1 != CONTINUE {
+        assert!(Instant::now() < deadline, "no request was taken again");
+    }
+}
+
+/// Moves the clock of the test's runtime ahead by `duration`. It is paused for that moment only: a
+/// paused clock jumps ahead while bytes are on their way.
+async fn pass_time(duration: Duration) {
+    time::pause();
+    time::advance(duration).await;
+    time::resume();
+}
+
+/// Asserts that the server closes `stream` now, and writes nothing before.
+async fn assert_closes(stream: &mut TcpStream) {
+    let read = time::timeout(Duration::from_secs(10), stream.read(&mut [0])).await;
+    assert_eq!(read.unwrap().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_client_whose_bodies_do_not_arrive_in_time_is_served_again() {
+    let server = start_server(false).await;
+    let unfinished = begin_most_posts(server, "").await;
+    let last_seconds = Duration::from_secs(10);
+    pass_time(REQUEST_TIMEOUT - last_seconds).await;
+    let (_refused, start) = begin_post(server, "").await;
+    assert!(start.starts_with("HTTP/1.1 429 "), "{start}");
+
+    pass_time(last_seconds).await;
+    for mut timed_out in unfinished {
+        assert_closes(&mut timed_out).await;
+    }
+    assert_eq!(begin_post(server, "").await.1, CONTINUE);
+}
+
 #[tokio::test]
 async fn the_client_is_the_socket_peer_whatever_the_header_claims() {
     let server = start_server(false).await;
@@ -188,29 +305,49 @@ async fn the_page_answers_head_without_a_body_and_refuses_other_methods() {
 }
 
 #[tokio::test]
-async fn a_body_past_the_apis_limit_is_refused() {
+async fn a_body_past_the_limit_is_refused_and_one_at_it_is_not() {
     let server = start_server(false).await;
-    let max_bytes = usize::try_from(ApiLimits::default().max_request_bytes).unwrap();
-    let request = post("", "").replace(
-        "Content-Length: 0",
-        &format!("Content-Length: {}", max_bytes + 1),
-    );
-    let answer = exchange(server, &request).await;
+    let max_bytes = usize::try_from(MAX_REQUEST_BYTES).unwrap();
+    let body_of = |num_bytes: usize| format!("{:<num_bytes$}", "{}");
+    let answer = exchange(server, &post("", &body_of(max_bytes))).await;
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    let answer = exchange(server, &post("", &body_of(max_bytes + 1))).await;
     assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
 }
 
-/// The clock is paused and jumps ahead whenever every task waits, so the time passes at once.
-#[tokio::test(start_paused = true)]
-async fn a_request_that_does_not_arrive_in_time_closes_its_connection() {
-    let server = start_server(false).await;
-    let body_missing = post("", "{}").replace("Content-Length: 2", "Content-Length: 3");
-    for request in ["POST /v0 HTTP/1.1\r\n", &body_missing] {
-        let started = Instant::now();
-        assert_eq!(exchange(server, request).await, "");
-        assert_eq!(started.elapsed().as_secs(), REQUEST_TIMEOUT.as_secs());
-    }
+#[test]
+fn the_longest_batch_of_payout_requests_is_within_the_limit() {
+    let call =
+        r#"{"jsonrpc":"2.0","id":10,"method":"faucet_requestPayout","params":{"address":""}},"#;
+    let address_bytes = 2 + 2 * 32;
+    let max_calls = usize::try_from(ApiLimits::default().max_batch_calls).unwrap();
+    assert!(
+        (call.len() + address_bytes) * max_calls <= usize::try_from(MAX_REQUEST_BYTES).unwrap()
+    );
 }
 
+#[tokio::test]
+async fn a_head_that_does_not_arrive_in_time_closes_its_connection() {
+    let server = start_server(false).await;
+    let mut stream = TcpStream::connect(server).await.unwrap();
+    // Once the first request is answered, the server has the start of the second.
+    let requests = "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\nPOST /v0 HTTP/1.1\r\n";
+    stream.write_all(requests.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"{}") {
+        assert_ne!(stream.read_buf(&mut answer).await.unwrap(), 0);
+    }
+    let last_seconds = Duration::from_secs(5);
+    pass_time(REQUEST_TIMEOUT - last_seconds).await;
+    // A fixed wait, to show that the connection is not closed yet.
+    let early_read = time::timeout(Duration::from_millis(100), stream.read(&mut [0])).await;
+    assert!(early_read.is_err(), "{early_read:?}");
+
+    pass_time(last_seconds).await;
+    assert_closes(&mut stream).await;
+}
+
+/// The clock is paused and jumps ahead whenever every task waits, so the time passes at once.
 #[tokio::test(start_paused = true)]
 async fn a_load_balancers_idle_connection_outlives_the_load_balancers_own_limit() {
     let server = start_server(true).await;
@@ -219,31 +356,46 @@ async fn a_load_balancers_idle_connection_outlives_the_load_balancers_own_limit(
     assert!(started.elapsed() > Duration::from_secs(600));
 }
 
+/// Whether the server answers its health check on a new connection.
+async fn takes_a_connection(server: SocketAddr) -> bool {
+    let mut stream = TcpStream::connect(server).await.unwrap();
+    let request = "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let mut answer = String::new();
+    // A connection the server closes at once may fail the write or the read.
+    stream.write_all(request.as_bytes()).await.is_ok()
+        && stream.read_to_string(&mut answer).await.is_ok()
+        && answer.starts_with("HTTP/1.1 200 ")
+}
+
 #[tokio::test]
 async fn a_connection_past_the_limit_is_closed_until_another_closes() {
-    let server = start_server_with(false, 2).await;
+    // The limit on all connections, and the one on those of an address.
+    for (max_open_connections, num_taken) in
+        [(2, 2), (MAX_OPEN_CONNECTIONS, MAX_CONNECTIONS_PER_CLIENT)]
+    {
+        let server = start_server_with(false, max_open_connections).await;
+        let mut open_connections = Vec::new();
+        for _ in 0..num_taken {
+            open_connections.push(TcpStream::connect(server).await.unwrap());
+        }
+        assert!(!takes_a_connection(server).await);
+
+        open_connections.pop();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !takes_a_connection(server).await {
+            assert!(Instant::now() < deadline, "no connection was taken again");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_load_balancer_may_open_more_connections_than_a_client() {
+    let server = start_server(true).await;
     let mut open_connections = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..MAX_CONNECTIONS_PER_CLIENT {
         open_connections.push(TcpStream::connect(server).await.unwrap());
     }
-    let mut refused = TcpStream::connect(server).await.unwrap();
-    assert_eq!(refused.read(&mut [0]).await.unwrap(), 0);
-
-    open_connections.pop();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let mut stream = TcpStream::connect(server).await.unwrap();
-        let request = "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-        let mut answer = String::new();
-        // A connection the server closes at once may fail the write or the read.
-        if stream.write_all(request.as_bytes()).await.is_ok()
-            && stream.read_to_string(&mut answer).await.is_ok()
-            && answer.starts_with("HTTP/1.1 200 ")
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "no connection was taken again");
-    }
+    assert!(takes_a_connection(server).await);
 }
 
 #[tokio::test]

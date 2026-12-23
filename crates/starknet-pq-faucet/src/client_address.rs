@@ -7,7 +7,7 @@ const FORWARDED_FOR: &str = "x-forwarded-for";
 
 /// Who sent a request, as far as the faucet can tell. It is not to be logged, so it has no
 /// `Debug`.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ClientAddress {
     Known(IpAddr),
     /// The request should have come through a load balancer that names the client, and names none.

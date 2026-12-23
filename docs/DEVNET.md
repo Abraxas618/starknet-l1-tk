@@ -302,7 +302,7 @@ cargo build --release -p starknet-pq-key-file -p starknet-pq-faucet
 target/release/spq-faucet --key-file faucet-key --node-url http://127.0.0.1:9545/v0 \
     --listen 127.0.0.1:9600
 curl -s -H 'Content-Type: application/json' http://127.0.0.1:9600/v0 \
-    -d '{"jsonrpc":"2.0","id":1,"method":"faucet_requestPayout","params":{"address":"0x<64 hex digits>"}}'
+    -d '{"jsonrpc":"2.0","id":1,"method":"faucet_requestPayout","params":{"address":"0x<64 lowercase hex digits>"}}'
 ```
 
 Its `faucet started` log line must show the address
@@ -334,12 +334,18 @@ once it is included, and its address can then ask again.
 | 4 | `CLIENT_UNKNOWN` | with `--behind-load-balancer`: the request does not name its client as below |
 
 A client is the IPv4 address, or the /64 of the IPv6 address, that the connection comes from.
-Only a request that queues a new payout counts. Behind a load balancer every connection comes from
-it, so give `--behind-load-balancer`: the client is then the second entry from the end of
-`X-Forwarded-For`, where Google's load balancer writes it. Give that flag only if the load balancer
-alone reaches the port, since another client could claim any address. The faucet keeps 500
-connections open at most. Without a load balancer, a client that never reads its answers can hold
-one of them for as long as it likes.
+Only a request that queues a new payout counts toward its 50. Behind a load balancer every
+connection comes from it, so give `--behind-load-balancer`: the client is then the second entry from
+the end of `X-Forwarded-For`, where Google's load balancer writes it. Give that flag only if the load
+balancer alone reaches the port, since another client could claim any address.
+
+A client can have 16 `POST` requests in progress at once, unfinished uploads included, and all
+clients 256; one more is answered with HTTP status 429. A batch is one request, and a body has at
+most 16 KiB. Requests that name no client count as one client's. The faucet keeps 500 connections
+open at most, and without a load balancer 64 per client; it closes one more. Everyone behind one NAT
+or proxy is one client: they share the 16 requests and, without `--behind-load-balancer`, the 64
+connections. Without a load balancer, a client that never reads its answers can hold its connections
+for as long as it likes.
 
 `GET /health` returns 200 (`ok`) if a call to the node gave a result, not an error, within the last
 three block intervals, and 503 (`node_silent`) otherwise. Run the faucet close to its node: until a
@@ -349,15 +355,18 @@ another.
 The faucet sends one transaction per block, for up to 16 payouts, and bids twice the network's
 minimum price. It holds the queue, the limits and its transactions in memory, so run one instance
 per key, and use the key for nothing else. A restart forgets them: an address can ask again within
-the day, and a payout that was not included must be asked for again. After a restart or another use
-of the key, a reorg can pay a batch twice, delay it or lose it, which a test network accepts.
+the day, and must if its payout was `queued`. One that was `sent` is usually still with the node,
+which pays it, so an address that asks again can get two payouts. If it does not arrive, ask again.
+After a restart or another use of the key, a reorg can also pay a batch twice, delay it or lose it.
+A test network accepts all this.
 
 If the node refuses a transaction, no payout is sent until it takes one: the log has a warning with
-the transaction's hash and the node's error code, once per head. Code 12 (`INSUFFICIENT_FUNDS`)
-means the faucet's account needs funds. A balance under 10,000 STRK is logged before that. The
-faucet exits if the node changes to a chain with another genesis block. A chain started over with
-the same parameters has the same one, so restart the faucet with the chain: otherwise it still
-counts the payouts of the old chain, and answers `included` for the oldest of them.
+the transaction's hash and the node's [error code](API.md#rpc-errors), once per head. Code 12
+(`INSUFFICIENT_FUNDS`) means the faucet's account needs funds. A balance under 10,000 STRK is logged
+before that. The faucet exits if the node changes to a chain with another genesis block. A chain
+started over with the same parameters has the same one, so restart the faucet with the chain:
+otherwise it still counts the payouts of the old chain, and answers `included` for the oldest of
+them.
 
 ## Reading the logs
 

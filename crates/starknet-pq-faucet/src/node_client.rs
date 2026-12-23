@@ -213,10 +213,10 @@ impl NodeCallError {
     }
 
     /// What this error of a submission says of the transaction: [`SubmitAnswer::Refused`] only for
-    /// a code with which the API refuses a transaction, after which the node does not have that
-    /// copy. After any other error it may have it.
+    /// a code with which the API refuses a transaction: the node did not take that copy. After any
+    /// other error it may have taken it.
     ///
-    /// A node that already has the transaction answers with a result, not a code.
+    /// A node with the transaction in its pool or its chain answers with a result, not a code.
     /// `REPLACEMENT_UNDERPRICED` (26) and `REPLACEMENT_NOT_ALLOWED` (27) name another transaction
     /// of the account, in whose place this one was not taken. Left out are `HEAD_MOVED` (28), an
     /// answer to reads, `WRONG_PATH` (34) and `SUBMISSION_BATCH` (35), which judge the request and

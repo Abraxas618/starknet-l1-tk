@@ -5,20 +5,21 @@ use starknet_pq_api::http_layer::{HealthCheck, STATUS_OK};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-/// The faucet's `status` when its node has not answered for too long.
+/// The faucet's `status` when its node has given no result for too long.
 const STATUS_NODE_SILENT: &str = "node_silent";
 
-/// The faucet's health check: it is ready for traffic while its node answers, since a payout asked
-/// for otherwise waits.
+/// The faucet's health check: it is ready for traffic while its node gives results, since a
+/// payout asked for otherwise waits.
 #[derive(Clone)]
 pub(crate) struct FaucetHealth {
-    /// When the node last answered, which the payout loop sends.
+    /// When the node last gave a result, which the payout loop sends.
     last_answer: watch::Receiver<Instant>,
     max_silence: Duration,
 }
 
 impl FaucetHealth {
-    /// A health check that fails once the node has not answered for longer than `max_silence`.
+    /// A health check that fails once the node has given no result for longer than
+    /// `max_silence`.
     pub(crate) const fn new(last_answer: watch::Receiver<Instant>, max_silence: Duration) -> Self {
         Self {
             last_answer,

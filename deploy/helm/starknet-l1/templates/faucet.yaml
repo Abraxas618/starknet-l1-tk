@@ -52,7 +52,7 @@ spec:
               containerPort: 9600
           resources:
             {{- toYaml $faucet.resources | nindent 12 }}
-          # Ready while its node answers. No liveness probe: a restart forgets the queue and the
+          # Ready while its node gives results. No liveness probe: a restart forgets the queue and the
           # daily limits and repairs no node, and the process exits by itself when it cannot go on.
           readinessProbe:
             httpGet:

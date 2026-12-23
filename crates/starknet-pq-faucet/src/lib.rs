@@ -9,12 +9,14 @@
 
 mod client_address;
 mod client_limit;
+mod client_slots;
 mod faucet;
 mod faucet_cli;
 mod faucet_health;
 mod faucet_methods;
 mod faucet_page;
 mod faucet_server;
+mod log_filter;
 mod node_client;
 #[cfg(test)]
 mod node_stub;
@@ -27,6 +29,7 @@ mod wallet_url;
 pub use client_limit::{ClientLimit, MAX_PAYOUTS_PER_CLIENT};
 pub use faucet::{Faucet, FaucetConfig, FaucetError, run_until_stopped};
 pub use faucet_cli::{FAUCET_USAGE, FaucetCliError, FaucetCommand, parse_faucet_args};
+pub use log_filter::{LogFilterError, log_filter};
 pub use node_client::{FaucetAccount, NodeCallError, NodeClient, NodeNetwork, NodeUrlError};
 pub use payer::{FaucetHead, NextStep, Payer, SubmitAnswer};
 pub use payout_loop::PayoutLoopError;

@@ -60,7 +60,7 @@ fn is_recent(counted_at_secs: u64, now_secs: u64) -> bool {
 }
 
 /// The address `client` is counted under.
-fn limited_address(client: IpAddr) -> IpAddr {
+pub(crate) fn limited_address(client: IpAddr) -> IpAddr {
     match client.to_canonical() {
         IpAddr::V4(address) => IpAddr::V4(address),
         IpAddr::V6(address) => {

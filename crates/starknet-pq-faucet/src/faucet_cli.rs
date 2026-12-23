@@ -25,7 +25,11 @@ Usage: spq-faucet --key-file PATH --node-url URL --listen ADDR [--behind-load-ba
                            load balancer alone reaches: another client could claim any address
   --wallet-url URL         link to this wallet on the page, for a visitor without an address:
                            https, or http on localhost
-  --help                   print this";
+  --help                   print this
+
+RUST_LOG sets what is logged, a list of LEVEL or TARGET=LEVEL. The default is
+info,jsonrpsee-server=error. Behind a load balancer, the level trace
+logs client addresses too.";
 
 /// What the command line asks for.
 pub enum FaucetCommand {
