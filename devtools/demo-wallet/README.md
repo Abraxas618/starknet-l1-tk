@@ -65,8 +65,9 @@ sign here or in a second wallet.
 
 The wallet displays amounts in STRK. Enter STRK in Send, pasted lists, Mint and the
 delayed fee cap, with up to 18 decimal places. The signer and node use integer base units (10¹⁸ per STRK).
-The wallet bids the network minimum per gas. Inclusion charges that rate times the gas
-used. Review shows an estimated fee and a maximum fee. The estimate uses the actual
+Each Send starts at the network minimum price per gas. Enter a price in STRK within
+the displayed range or select **Use minimum** to reset it. Inclusion charges the bid
+times the gas used. Review shows an estimated fee and a maximum fee. The estimate uses the actual
 signing keys, policy, watchtowers and recipient records at one chain head. The
 maximum covers changes in state before inclusion for those same signing keys.
 For an external approval, the wallet estimates fees when the policy determines the

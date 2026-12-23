@@ -164,6 +164,50 @@ describe("SendSheet", () => {
     expect((onSent.mock.calls[0]?.[0] as SentTransaction).nonce).toBe(2);
   });
 
+  it("reviews and signs the exact chosen price, including the network maximum", async () => {
+    const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({
+      ...preview, estimatedFee: "526600", maxFee: "11856600",
+    });
+    const signAction = vi.fn<SignerClient["signAction"]>().mockResolvedValue(signed);
+    const onSent = renderSheet({ previewAction, signAction }, node());
+    const price = () => screen.getByLabelText("Price per gas (STRK)");
+    const maximum = "0.000000000000000010";
+    fireEvent.change(price(), { target: { value: maximum } });
+    fillAndReview();
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    expect(price()).toHaveProperty("value", maximum);
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByText("0.00000000000000001 STRK");
+    expect(screen.getByText("Estimated fee").nextElementSibling?.textContent).toBe("0.0000000000005266 STRK");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
+    expect(previewAction.mock.calls.map(([, action]) => action.price)).toEqual(["10", "10"]);
+    expect(signAction.mock.calls[0]?.[1].price).toBe("10");
+  });
+
+  it("blocks invalid prices before reading accounts and restores the network minimum", async () => {
+    const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue(preview);
+    const fetchImpl = vi.fn(node());
+    renderSheet({ previewAction }, fetchImpl);
+    const price = screen.getByLabelText("Price per gas (STRK)");
+    const minimum = "0.000000000000000001";
+    expect(price).toHaveProperty("value", minimum);
+    for (const value of ["", "1e-18", "0.0000000000000000001", "0", "0.000000000000000011"]) {
+      fireEvent.change(price, { target: { value } });
+      expect(price.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByRole("button", { name: "Review" })).toHaveProperty("disabled", true);
+    }
+    fireEvent.change(price, { target: { value: "9".repeat(22) } });
+    expect(screen.getByRole("alert").textContent?.trim()).toBe("That is more than the ledger holds.");
+    expect(screen.getByRole("button", { name: "Review" })).toHaveProperty("disabled", true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use minimum" }));
+    expect(price).toHaveProperty("value", minimum);
+    fillAndReview();
+    await screen.findByRole("button", { name: "Confirm" });
+    expect(previewAction.mock.calls[0]?.[1].price).toBe("1");
+  });
+
   it("names the account a recovery key signs for as the sender of what it prices and signs", async () => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue(preview);
     const signAction = vi.fn<SignerClient["signAction"]>().mockResolvedValue(signed);

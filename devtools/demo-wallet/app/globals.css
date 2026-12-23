@@ -612,11 +612,7 @@ input:focus-visible {
 .account-name {
   min-width: 0;
 }
-.account-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.account-name,
 .account-options button > span {
   overflow-wrap: anywhere;
 }
@@ -708,26 +704,36 @@ button.account-picker:is(:hover, [aria-expanded="true"]) {
   border-radius: 8px;
   font-size: 13px;
 }
-@container (max-width: 318px) {
+@container (max-width: 360px) {
+  .account {
+    gap: 7px;
+  }
+  .account .account-picker {
+    gap: 3px;
+  }
+  .account .new-account {
+    padding-inline: 7px;
+  }
+}
+@container (max-width: 332px) {
   .new-account .account-word {
     display: none;
   }
 }
-@container (max-width: 260px) {
-  .account {
-    gap: 7px;
-  }
+@container (max-width: 275px) {
   .account .account-tile {
     width: 34px;
     height: 34px;
   }
   .account .account-picker {
     font-size: 15px;
-    gap: 3px;
   }
   .account .new-account {
-    padding-inline: 7px;
+    padding-inline: 4px;
     font-size: 12px;
+  }
+  .account .new-account svg {
+    display: none;
   }
 }
 @media (pointer: coarse) {
@@ -1422,6 +1428,14 @@ details[open] > .side-row svg:last-child,
 }
 .transfer-row .icon-btn {
   margin-bottom: 14px;
+}
+.price-label {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
 }
 .transfer-tools {
   display: flex;

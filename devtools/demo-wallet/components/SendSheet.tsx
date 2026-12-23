@@ -7,7 +7,7 @@ import { errorText } from "@/lib/errorText";
 import { useState } from "react";
 
 import { type ActiveAccount, fundedKeyRef, withSender } from "@/lib/accounts";
-import { MAX_AMOUNT, describeAmountInputError, formatAmount, formatCount, parseAmountInput } from "@/lib/amounts";
+import { MAX_AMOUNT, describeAmountInputError, formatAmount, formatCount, formatStrkValue, parseAmountInput } from "@/lib/amounts";
 import { DELAY_SECONDS, formatDuration } from "@/lib/duration";
 import {
   type Expectation,
@@ -126,6 +126,10 @@ export function SendSheet(props: SendSheetProps) {
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
   const [metadataText, setMetadataText] = useState("");
+  const [priceText, setPriceText] = useState<string>();
+  const { minPrice, maxPrice } = props.feeParams;
+  const minimum = formatStrkValue(minPrice);
+  const price = parseGasPrice(priceText ?? minimum, props.feeParams);
   const [step, setStep] = useState<Step>({ kind: "form", error: undefined, busy: false });
   const [pickedFault, setFault] = useState<FaultId>("none");
   const fault = props.checksOff ? pickedFault : "none";
@@ -163,6 +167,7 @@ export function SendSheet(props: SendSheetProps) {
 
   async function review() {
     const fail = (error: string) => setStep({ kind: "form", error, busy: false });
+    if ("error" in price) return;
     // Each row on its own first, so the message names the row.
     const checked: { input: ReturnType<typeof parseRecipient>; amount: string }[] = [];
     for (const [index, row] of rows.entries()) {
@@ -244,7 +249,7 @@ export function SendSheet(props: SendSheetProps) {
         ...(props.checksOff && transfers.some((transfer) => transfer.amount === "0") ? { allowZeroAmounts: true } : {}),
         ...(byAddress.has(props.me.address) ? { allowSelfTransfer: true } : {}),
         nonce: mine.nonce,
-        price: props.feeParams.minPrice,
+        price: price.amount,
         transfers: transfers.map((transfer) => ({ recipient: transfer.recipient, amount: transfer.amount })),
         ...(metadataInput.kind === "metadata" ? { metadata: metadataInput.metadata } : {}),
       };
@@ -462,6 +467,32 @@ export function SendSheet(props: SendSheetProps) {
             </span>
             {!pasting && (
               <div className="field">
+                <div className="price-label">
+                  <label htmlFor="send-price">Price per gas (STRK)</label>
+                  {priceText !== undefined && priceText !== minimum && (
+                    <button type="button" className="btn link small" disabled={step.busy} onClick={() => setPriceText(undefined)}>
+                      Use minimum
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="send-price"
+                  value={priceText ?? minimum}
+                  onChange={(event) => setPriceText(event.target.value)}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={"error" in price}
+                  aria-describedby="send-price-range"
+                  disabled={step.busy}
+                />
+                <span className="hint" id="send-price-range">
+                  Network range {minimum} to {formatAmount(maxPrice)}.
+                  {"error" in price && <span className="error" role="alert"> {price.error}</span>}
+                </span>
+              </div>
+            )}
+            {!pasting && (
+              <div className="field">
                 <label htmlFor="send-metadata">Metadata, optional</label>
                 <input
                   id="send-metadata"
@@ -492,7 +523,8 @@ export function SendSheet(props: SendSheetProps) {
               <button
                 className="btn primary big"
                 onClick={review}
-                disabled={step.busy || pasting || (polledContext.hasPending && props.submission?.status === undefined && !props.checksOff)}
+                disabled={step.busy || pasting || "error" in price ||
+                  (polledContext.hasPending && props.submission?.status === undefined && !props.checksOff)}
               >
                 {step.busy ? "Checking…" : "Review"}
               </button>
@@ -546,6 +578,16 @@ export function SendSheet(props: SendSheetProps) {
       </div>
     </div>
   );
+}
+
+function parseGasPrice(text: string, { minPrice, maxPrice }: FeeParams): { amount: string } | { error: string } {
+  const parsed = parseAmountInput(text, true);
+  if ("error" in parsed) return { error: describeAmountInputError(parsed.error) };
+  const price = BigInt(parsed.amount);
+  if (price < BigInt(minPrice) || price > BigInt(maxPrice)) {
+    return { error: "Choose a price within the network range." };
+  }
+  return parsed;
 }
 
 /**
