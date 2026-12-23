@@ -387,20 +387,20 @@ restart, which `rate()` and `increase()` allow for.
 overview:
 
 - twelve numbers: the chain height, the time since the last block, whether the nodes agree on
-  the head, the processes reporting, the transaction simulator's payments waiting, the faults
+  the head, the processes reporting, the transaction simulator's backlog of payments, the faults
   and the container restarts of the last hour, the transactions per second the chain includes,
-  the fullest pool in transactions and in bytes, the gas per block, and an estimate of what the
-  machines cost per day;
+  the fullest mempool in transactions and in bytes, the gas per block, and an estimate of what
+  the network costs per day without its traffic;
 - four charts: the block interval against its target, the transactions per second the chain
   includes from every sender, the transaction simulators' target and sent rates, and the head's
   height;
 - a table with one row per scraped pod: height, peers, pool, CPU, memory, database size,
   time up and, for a producer, its miner's hashes per second.
 
-Under it are eleven groups of panels that start collapsed: chain and mining, transactions, the
-mempool against its limits, the API's calls and senders, block gas and fees, the chain by
-signature type, what the signature scheme costs, peer-to-peer traffic, the miners and the
-producers' mining port, the pods' resources, and an estimate of what the network costs. A panel
+Under it is an open group, an estimate of what the network costs, and ten groups of panels that
+start collapsed: chain and mining, transactions, the mempool against its limits, the API's calls
+and senders, block gas and fees, the chain by signature type, what the signature scheme costs,
+peer-to-peer traffic, the miners and the producers' mining port, and the pods' resources. A panel
 that draws one line per process where the lines should overlap, or a line that should stay at
 zero, belongs in the overview as a number or a table column, not in a group as a chart.
 
@@ -443,7 +443,7 @@ Two of the numbers change colour at values that suit the shipped `config.yaml`, 
 them with it:
 
 - "Last block age" turns red at 5 minutes, fifteen intervals of 20 seconds.
-- "Payments waiting" turns yellow at 120, three 20-second intervals at the default target. One slow block alone leaves more than a block's worth waiting.
+- "Simulator backlog" turns yellow at 120, three 20-second intervals at the default target. One slow block alone leaves more than a block's worth waiting.
 
 A threshold on a whole number sits half a step before it (`1.5` for red at 2 heads, `6.5` for red
 below 7 processes: three producers, the transaction simulator and three miners, `119.5` for
@@ -469,25 +469,34 @@ The two resource charts of the "Resources" group take the scraped pods alone, as
 does, so the proving workers are in none of them, and the prover and the syncer are in all
 of them, and a producer's pod counts its miner. On the shipped devnet with the prover deployed
 and `syncer` scaled to 0, expect `count(spq_info)` to be 8: the four nodes, the three miners
-and `prover-0`. To check a change to the file,
-ask Managed Prometheus each of its queries directly (each should return data, except the
-traffic panels' where the project has no such load balancer or gateway, and the table's
+and `prover-0`.
+
+To check a change to the file, ask Managed Prometheus each of its queries directly (each should return data, except the
+traffic panels' where the project has no load balancer or gateway, and the processes table's
 should return `pod` as their only label), update the dashboard, and see that `describe`
 returns the file as it is.
 
-The cost panels multiply the vCPUs of the clusters' machines by one list price written in their
-queries, that of an on-demand E2 machine in a US region, and add each cluster's management fee.
-The table per producer adds its data disk, at the list price of a GiB of balanced disk. The
-machine costs follow the number of vCPUs and the CPU the pods ask for, not the region, the
-machine family, spot prices or a change of Google's prices.
+The cost panels count the clusters that run the network, not others of the project. They multiply
+the vCPUs of those clusters' machines by one list price written in their queries, that of an
+on-demand E2 machine in a US region, and add each cluster's management fee and the disks: the
+pods' data volumes, and a boot disk of 100 GB for each machine. The parts, which add up to the
+total, are the CPU the pods ask for and the rest of the machines. They do not follow the region,
+the machine family, spot prices or a change of Google's prices.
 
-The traffic panels multiply the bytes that Google measures at the project's passthrough load
-balancers and NAT gateways by list prices written in their queries: data sent out at the
-internet rate, which is what clusters in separate VPC networks pay to reach each other, and
-data processed by the gateways and the load balancers. Each byte count gets a label of its own
-before they are added, so one without data leaves the others in. They leave out hourly fees,
-traffic between zones and the API's responses. They count the whole project, and stay empty
-where it has no such load balancer or gateway, as on a devnet in one cluster.
+The traffic panels are of the producers alone. They multiply the bytes that Google measures at the
+project's passthrough load balancers and NAT gateways by list prices written in their queries: data
+sent out at the internet rate, which is what clusters in separate VPC networks pay to reach each
+other, and data processed by the gateways and the load balancers. A load balancer's bytes are all
+its cluster's producer's. A gateway also carries the transaction simulator's, so the producer is
+charged what the gateway carries beyond the bytes of the simulator's pod: a little less than its
+own, since some of the simulator's stay in the cluster, and with what the system pods use. Several
+producers of one cluster share its traffic evenly. A cluster is matched to its load balancer and
+gateway by location, so it must be a regional one. The panels show zero or nothing where the
+project has neither. They leave out hourly fees, traffic between zones and the API's responses.
+
+Google limits how many time series a project's dashboards may query per minute, and an open group
+is loaded with the page. So a query reads each metric once where it can: it labels the parts of a
+sum and joins them with `or`, which also keeps the others when one has no data.
 
 The two panels on what a received transaction costs (time to verify it, bytes received) read the
 producers only and divide by `spq_signatures_verified_total`. The transaction simulator's node also

@@ -120,7 +120,7 @@ a project that holds their metrics. It is `deploy/k8s/dashboard.json` made for t
 `.github/scripts/helm_dashboard.py`: the rows and lines are told apart by `location` and `pod`,
 since every cluster has a pod of each name, and the processes table names the region first. The
 namespace is `starknet-l1`, the event annotations name no cluster, and for three clusters
-"Processes reporting" turns red below 9 and "Payments waiting" yellow from 120 at the shared default of 2 TPS.
+"Processes reporting" turns red below 9 and "Simulator backlog" yellow from 120 at the shared default of 2 TPS.
 Its last group, "How to read this dashboard", explains the panels, and "The dashboard" in
 `deploy/k8s/README.md` their queries.
 

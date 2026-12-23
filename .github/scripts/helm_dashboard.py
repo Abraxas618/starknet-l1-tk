@@ -9,7 +9,7 @@ dashboard, `deploy/helm/starknet-l1/dashboard.json`, is that file with these cha
   - the namespace is `starknet-l1`, in the queries and the event annotations, which no longer
     name a cluster;
   - the processes table has a column of the location, the region, before the pod;
-  - the title, the thresholds of "Processes reporting" and "Payments waiting", which count
+  - the title, the thresholds of "Processes reporting" and "Simulator backlog", which count
     every cluster's processes and payments, and the guide's sentences about the deployment.
 A step that does not find what it changes fails, and so does what it would leave stale: a query
 not in PromQL or with a comment, a grouping that names `pod` without `location`, a namespace it
@@ -48,7 +48,7 @@ SIMULATOR_PAYMENTS_WAITING = 120
 # the source and in the chart, which is derived from the source's.
 THRESHOLDS = [
     ("Processes reporting", "BELOW", SOURCE_PROCESSES_EXPECTED, PROCESSES_EXPECTED),
-    ("Payments waiting", "ABOVE", SIMULATOR_PAYMENTS_WAITING, SIMULATOR_PAYMENTS_WAITING),
+    ("Simulator backlog", "ABOVE", SIMULATOR_PAYMENTS_WAITING, SIMULATOR_PAYMENTS_WAITING),
 ]
 # A table that names the pod in a column names the location first: every cluster has a pod of
 # each name.

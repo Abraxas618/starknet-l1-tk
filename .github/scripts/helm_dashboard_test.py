@@ -67,7 +67,7 @@ def source(queries=("max by (pod) (spq_peers)",), legend="${labels.pod}", guide=
                 },
                 {
                     "widget": {
-                        "title": "Payments waiting",
+                        "title": "Simulator backlog",
                         "scorecard": {
                             "thresholds": [
                                 {"value": 119.5, "color": "YELLOW", "direction": "ABOVE"}
@@ -195,7 +195,7 @@ class HelmDashboardTest(unittest.TestCase):
             [{"value": 8.5, "color": "RED", "direction": "BELOW"}],
         )
         self.assertEqual(
-            widget(dashboard, "Payments waiting")["scorecard"]["thresholds"],
+            widget(dashboard, "Simulator backlog")["scorecard"]["thresholds"],
             [{"value": 119.5, "color": "YELLOW", "direction": "ABOVE"}],
         )
         self.assertEqual(
@@ -232,9 +232,9 @@ class HelmDashboardTest(unittest.TestCase):
 
     def test_refuses_a_threshold_that_looks_the_other_way(self):
         dashboard = source()
-        [threshold] = widget(dashboard, "Payments waiting")["scorecard"]["thresholds"]
+        [threshold] = widget(dashboard, "Simulator backlog")["scorecard"]["thresholds"]
         threshold["direction"] = "BELOW"
-        with self.assertRaisesRegex(DashboardError, "'Payments waiting' no longer looks above"):
+        with self.assertRaisesRegex(DashboardError, "'Simulator backlog' no longer looks above"):
             make(dashboard)
 
     def test_refuses_a_dashboard_without_a_table_of_pods(self):
@@ -307,7 +307,7 @@ class HelmDashboardTest(unittest.TestCase):
         self.assertEqual(chart_queries(make(source(queries=queries)))[1], queries[1])
 
     def test_refuses_a_source_threshold_that_moved(self):
-        for title, moved in [("Processes reporting", 7.5), ("Payments waiting", 239.5)]:
+        for title, moved in [("Processes reporting", 7.5), ("Simulator backlog", 239.5)]:
             with self.subTest(title=title):
                 dashboard = source()
                 [threshold] = widget(dashboard, title)["scorecard"]["thresholds"]

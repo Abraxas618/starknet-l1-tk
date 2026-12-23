@@ -788,12 +788,12 @@ fn the_dashboards_draw_the_limits_the_nodes_have() {
             .unwrap_or_else(|| panic!("{file} has no tiles"));
         for (title, pointer, limit) in [
             (
-                "Transactions in the pool, against its limit",
+                "Mempool waiting txs per node, against the limit",
                 "/xyChart/thresholds/0/value",
                 max_txs,
             ),
             (
-                "Bytes in the pool, against its limit",
+                "Mempool bytes per node, against the limit",
                 "/xyChart/thresholds/0/value",
                 max_bytes,
             ),
@@ -803,12 +803,12 @@ fn the_dashboards_draw_the_limits_the_nodes_have() {
                 BLOCK_GAS_LIMIT.0,
             ),
             (
-                "Fullest pool, transactions",
+                "Mempool waiting txs, fullest node",
                 "/scorecard/gaugeView/upperBound",
                 max_txs,
             ),
             (
-                "Fullest pool, bytes",
+                "Mempool bytes, fullest node",
                 "/scorecard/gaugeView/upperBound",
                 max_bytes,
             ),
@@ -819,12 +819,12 @@ fn the_dashboards_draw_the_limits_the_nodes_have() {
             ),
             // Yellow from 80%, as the guide says.
             (
-                "Fullest pool, transactions",
+                "Mempool waiting txs, fullest node",
                 "/scorecard/thresholds/0/value",
                 max_txs * 8 / 10,
             ),
             (
-                "Fullest pool, bytes",
+                "Mempool bytes, fullest node",
                 "/scorecard/thresholds/0/value",
                 max_bytes * 8 / 10,
             ),

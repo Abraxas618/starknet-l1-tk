@@ -113,7 +113,7 @@
         "width": 6,
         "height": 6,
         "widget": {
-          "title": "Payments waiting",
+          "title": "Simulator backlog",
           "scorecard": {
             "timeSeriesQuery": {
               "prometheusQuery": "sum(spq_tx_simulator_txs_pending)",
@@ -190,7 +190,7 @@
         "width": 12,
         "height": 6,
         "widget": {
-          "title": "Fullest pool, transactions",
+          "title": "Mempool waiting txs, fullest node",
           "scorecard": {
             "timeSeriesQuery": {
               "prometheusQuery": "max(spq_pool_txs and on (pod) spq_info{role=\"node\"})",
@@ -215,7 +215,7 @@
         "width": 12,
         "height": 6,
         "widget": {
-          "title": "Fullest pool, bytes",
+          "title": "Mempool bytes, fullest node",
           "scorecard": {
             "timeSeriesQuery": {
               "prometheusQuery": "max(spq_pool_bytes and on (pod) spq_info{role=\"node\"})",
@@ -259,10 +259,10 @@
         "width": 12,
         "height": 6,
         "widget": {
-          "title": "Machine cost per day (USD, estimate)",
+          "title": "Cost per day, without traffic (USD)",
           "scorecard": {
             "timeSeriesQuery": {
-              "prometheusQuery": "sum(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"} / on (location, cluster_name) group_left () sum by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name!~\"kube-.*|gke-.*|gmp-.*\"}) * on (location, cluster_name) group_left () (sum by (location, cluster_name) (kubernetes_io:node_cpu_total_cores) * 0.804 + 2.4))",
+              "prometheusQuery": "sum(sum by (location) (label_replace(0.804 * (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}) + 0.13, \"part\", \"machines\", \"\", \"\") or label_replace(2.4 * count by (location) (count by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"})), \"part\", \"fee\", \"\", \"\") or label_replace(0.0033 / 2^30 * kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",volume_name=\"data\"}, \"part\", \"data\", \"\", \"\")))",
               "outputFullDuration": true
             }
           }
@@ -506,6 +506,331 @@
       {
         "yPos": 43,
         "width": 48,
+        "height": 44,
+        "widget": {
+          "title": "Cloud cost, estimated",
+          "collapsibleGroup": {}
+        }
+      },
+      {
+        "yPos": 43,
+        "width": 16,
+        "height": 6,
+        "widget": {
+          "title": "Cost per month, without traffic (USD)",
+          "scorecard": {
+            "timeSeriesQuery": {
+              "prometheusQuery": "sum(sum by (location) (label_replace(0.804 * (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}) + 0.13, \"part\", \"machines\", \"\", \"\") or label_replace(2.4 * count by (location) (count by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"})), \"part\", \"fee\", \"\", \"\") or label_replace(0.0033 / 2^30 * kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",volume_name=\"data\"}, \"part\", \"data\", \"\", \"\"))) * 365 / 12",
+              "outputFullDuration": true
+            }
+          }
+        }
+      },
+      {
+        "xPos": 16,
+        "yPos": 43,
+        "width": 16,
+        "height": 6,
+        "widget": {
+          "title": "One producer per day, with traffic (USD)",
+          "scorecard": {
+            "timeSeriesQuery": {
+              "prometheusQuery": "sum (label_replace(0.804 * sum(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}), \"part\", \"machine\", \"\", \"\") or label_replace(0.0033 * sum(kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",pod_name=~\".*producer-[0-9]+\",volume_name=\"data\"}) / 2^30, \"part\", \"disk\", \"\", \"\") or label_replace(sum(sum by (location) (label_replace(0.128 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_in\", \"\", \"\") or label_replace(0.165 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\") or label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_received_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_in\", \"\", \"\"))), \"part\", \"traffic\", \"\", \"\")) / count(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"})",
+              "outputFullDuration": true
+            }
+          }
+        }
+      },
+      {
+        "xPos": 32,
+        "yPos": 43,
+        "width": 16,
+        "height": 6,
+        "widget": {
+          "title": "One producer's traffic, last 24 h (USD)",
+          "scorecard": {
+            "timeSeriesQuery": {
+              "prometheusQuery": "sum(sum by (location) (label_replace(0.128 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_in\", \"\", \"\") or label_replace(0.165 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\") or label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_received_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_in\", \"\", \"\"))) / count(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"})",
+              "outputFullDuration": true
+            }
+          }
+        }
+      },
+      {
+        "yPos": 49,
+        "width": 20,
+        "height": 13,
+        "widget": {
+          "title": "Cost per day, by component, all regions (USD, estimate)",
+          "timeSeriesTable": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "label_replace(sum(0.804 * sum by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\"producer\"})), \"component\", \"producers\", \"\", \"\") or label_replace(sum(0.804 * sum by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\"miner\"})), \"component\", \"miners\", \"\", \"\") or label_replace(sum(0.804 * sum by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\".*simulator\"})), \"component\", \"simulators\", \"\", \"\") or label_replace(sum(sum by (location) (label_replace(0.804 * (kubernetes_io:container_cpu_request_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"all\", \"\", \"\") or label_replace(-0.804 * kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\"producer|miner|.*simulator\"}, \"part\", \"named\", \"\", \"\"))), \"component\", \"other pods\", \"\", \"\") or label_replace(sum(sum by (location) (label_replace(0.804 * (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"machines\", \"\", \"\") or label_replace(-0.804 * (kubernetes_io:container_cpu_request_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"pods\", \"\", \"\"))), \"component\", \"unused machine capacity\", \"\", \"\") or label_replace(sum(2.4 * count by (location) (count by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}))), \"component\", \"cluster fee\", \"\", \"\") or label_replace(sum(sum by (location) (label_replace(0.0033 / 2^30 * kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",volume_name=\"data\"}, \"part\", \"data\", \"\", \"\") or label_replace(0.13 * count by (location) (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"boot\", \"\", \"\"))), \"component\", \"disks\", \"\", \"\")",
+                  "outputFullDuration": true
+                }
+              }
+            ],
+            "metricVisualization": "BAR",
+            "columnSettings": [
+              {
+                "column": "component",
+                "displayName": "Component",
+                "visible": true
+              },
+              {
+                "column": "value",
+                "displayName": "USD per day",
+                "visible": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "xPos": 20,
+        "yPos": 49,
+        "width": 28,
+        "height": 13,
+        "widget": {
+          "title": "Cost per day of each producer (USD, estimate)",
+          "timeSeriesTable": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "0.804 * sum by (pod) (label_replace(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}, \"pod\", \"$1\", \"pod_name\", \"(.+)\"))",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "0.0033 * sum by (pod) (label_replace(kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",pod_name=~\".*producer-[0-9]+\",volume_name=\"data\"}, \"pod\", \"$1\", \"pod_name\", \"(.+)\")) / 2^30",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (pod) (label_replace(count by (location, pod_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}) / on (location) group_left () count by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}) * on (location) group_left () (sum by (location) (label_replace(0.128 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_in\", \"\", \"\") or label_replace(0.165 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\") or label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_received_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_in\", \"\", \"\"))), \"pod\", \"$1\", \"pod_name\", \"(.+)\"))",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (pod) (label_replace(0.804 * sum by (pod) (label_replace(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}, \"pod\", \"$1\", \"pod_name\", \"(.+)\")), \"part\", \"machine\", \"\", \"\") or label_replace(0.0033 * sum by (pod) (label_replace(kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",pod_name=~\".*producer-[0-9]+\",volume_name=\"data\"}, \"pod\", \"$1\", \"pod_name\", \"(.+)\")) / 2^30, \"part\", \"disk\", \"\", \"\") or label_replace(sum by (pod) (label_replace(count by (location, pod_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}) / on (location) group_left () count by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}) * on (location) group_left () (sum by (location) (label_replace(0.128 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_in\", \"\", \"\") or label_replace(0.165 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\") or label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_received_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1d]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_in\", \"\", \"\"))), \"pod\", \"$1\", \"pod_name\", \"(.+)\")), \"part\", \"traffic\", \"\", \"\"))",
+                  "outputFullDuration": true
+                }
+              }
+            ],
+            "metricVisualization": "NUMBER",
+            "columnSettings": [
+              {
+                "column": "pod",
+                "visible": true
+              },
+              {
+                "column": "value",
+                "displayName": "Machine",
+                "visible": true
+              },
+              {
+                "column": "value-1",
+                "displayName": "Disk",
+                "visible": true
+              },
+              {
+                "column": "value-2",
+                "displayName": "Traffic, last 24 h",
+                "visible": true
+              },
+              {
+                "column": "value-3",
+                "displayName": "Total",
+                "visible": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "yPos": 62,
+        "width": 48,
+        "height": 11,
+        "widget": {
+          "title": "Cost per day, by region and component, without traffic (USD, estimate)",
+          "timeSeriesTable": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "0.804 * sum by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\"producer\"})",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "0.804 * sum by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\"miner\"})",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "0.804 * sum by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\".*simulator\"})",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (location) (label_replace(0.804 * (kubernetes_io:container_cpu_request_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"all\", \"\", \"\") or label_replace(-0.804 * kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=~\"producer|miner|.*simulator\"}, \"part\", \"named\", \"\", \"\"))",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (location) (label_replace(0.804 * (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"machines\", \"\", \"\") or label_replace(-0.804 * (kubernetes_io:container_cpu_request_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"pods\", \"\", \"\"))",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "2.4 * count by (location) (count by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}))",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (location) (label_replace(0.0033 / 2^30 * kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",volume_name=\"data\"}, \"part\", \"data\", \"\", \"\") or label_replace(0.13 * count by (location) (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}), \"part\", \"boot\", \"\", \"\"))",
+                  "outputFullDuration": true
+                }
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (location) (label_replace(0.804 * (kubernetes_io:node_cpu_total_cores and on (location, cluster_name) kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"}) + 0.13, \"part\", \"machines\", \"\", \"\") or label_replace(2.4 * count by (location) (count by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"})), \"part\", \"fee\", \"\", \"\") or label_replace(0.0033 / 2^30 * kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",volume_name=\"data\"}, \"part\", \"data\", \"\", \"\"))",
+                  "outputFullDuration": true
+                }
+              }
+            ],
+            "metricVisualization": "NUMBER",
+            "columnSettings": [
+              {
+                "column": "location",
+                "displayName": "Region",
+                "visible": true
+              },
+              {
+                "column": "value",
+                "displayName": "Producers",
+                "visible": true
+              },
+              {
+                "column": "value-1",
+                "displayName": "Miners",
+                "visible": true
+              },
+              {
+                "column": "value-2",
+                "displayName": "Simulators",
+                "visible": true
+              },
+              {
+                "column": "value-3",
+                "displayName": "Other pods",
+                "visible": true
+              },
+              {
+                "column": "value-4",
+                "displayName": "Unused machine capacity",
+                "visible": true
+              },
+              {
+                "column": "value-5",
+                "displayName": "Cluster fee",
+                "visible": true
+              },
+              {
+                "column": "value-6",
+                "displayName": "Disks",
+                "visible": true
+              },
+              {
+                "column": "value-7",
+                "displayName": "Total",
+                "visible": true
+              }
+            ]
+          }
+        }
+      },
+      {
+        "yPos": 73,
+        "width": 24,
+        "height": 14,
+        "widget": {
+          "title": "Traffic cost per hour of each producer (USD, estimate)",
+          "xyChart": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum by (pod) (label_replace(count by (location, pod_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}) / on (location) group_left () count by (location) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"}) * on (location) group_left () (sum by (location) (label_replace(0.128 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_in\", \"\", \"\") or label_replace(0.165 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1h]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\") or label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_received_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1h]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_in\", \"\", \"\"))), \"pod\", \"$1\", \"pod_name\", \"(.+)\"))"
+                },
+                "plotType": "LINE",
+                "targetAxis": "Y1",
+                "legendTemplate": "${labels.pod}"
+              }
+            ],
+            "chartOptions": {
+              "mode": "COLOR"
+            },
+            "yAxis": {
+              "scale": "LINEAR"
+            }
+          }
+        }
+      },
+      {
+        "xPos": 24,
+        "yPos": 73,
+        "width": 24,
+        "height": 14,
+        "widget": {
+          "title": "Traffic cost per hour of one producer, by charge (USD, estimate)",
+          "xyChart": {
+            "dataSets": [
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum(sum by (location) (label_replace(0.12 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.12 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1h]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\"))) / count(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"})"
+                },
+                "plotType": "STACKED_AREA",
+                "targetAxis": "Y1",
+                "legendTemplate": "data sent out"
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum(sum by (location) (label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_sent_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1h]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_out\", \"\", \"\") or label_replace(0.045 / 2^30 * clamp_min(sum by (location) (label_replace(label_replace(increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"gateway\", \"\", \"\") or label_replace(-1 * increase(kubernetes_io:pod_network_received_bytes_count{namespace_name=\"starknet-pq\",pod_name=~\".*simulator-[0-9]+\"}[1h]), \"part\", \"simulators\", \"\", \"\")), 0), \"part\", \"nat_in\", \"\", \"\"))) / count(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"})"
+                },
+                "plotType": "STACKED_AREA",
+                "targetAxis": "Y1",
+                "legendTemplate": "NAT gateway"
+              },
+              {
+                "timeSeriesQuery": {
+                  "prometheusQuery": "sum(sum by (location) (label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_out\", \"\", \"\") or label_replace(0.008 / 2^30 * label_replace(increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"location\", \"$1\", \"region\", \"(.+)\"), \"part\", \"lb_in\", \"\", \"\"))) / count(kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"})"
+                },
+                "plotType": "STACKED_AREA",
+                "targetAxis": "Y1",
+                "legendTemplate": "load balancer"
+              }
+            ],
+            "chartOptions": {
+              "mode": "COLOR"
+            },
+            "yAxis": {
+              "scale": "LINEAR"
+            }
+          }
+        }
+      },
+      {
+        "yPos": 87,
+        "width": 48,
         "height": 28,
         "widget": {
           "title": "Chain and mining",
@@ -515,7 +840,7 @@
         }
       },
       {
-        "yPos": 43,
+        "yPos": 87,
         "width": 16,
         "height": 14,
         "widget": {
@@ -570,7 +895,7 @@
       },
       {
         "xPos": 16,
-        "yPos": 43,
+        "yPos": 87,
         "width": 16,
         "height": 14,
         "widget": {
@@ -605,7 +930,7 @@
       },
       {
         "xPos": 32,
-        "yPos": 43,
+        "yPos": 87,
         "width": 16,
         "height": 14,
         "widget": {
@@ -632,7 +957,7 @@
       },
       {
         "xPos": 0,
-        "yPos": 57,
+        "yPos": 101,
         "width": 24,
         "height": 14,
         "widget": {
@@ -659,7 +984,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 57,
+        "yPos": 101,
         "width": 24,
         "height": 14,
         "widget": {
@@ -685,7 +1010,7 @@
         }
       },
       {
-        "yPos": 71,
+        "yPos": 115,
         "width": 48,
         "height": 14,
         "widget": {
@@ -696,7 +1021,7 @@
         }
       },
       {
-        "yPos": 71,
+        "yPos": 115,
         "width": 16,
         "height": 14,
         "widget": {
@@ -733,7 +1058,7 @@
       },
       {
         "xPos": 16,
-        "yPos": 71,
+        "yPos": 115,
         "width": 16,
         "height": 14,
         "widget": {
@@ -760,7 +1085,7 @@
       },
       {
         "xPos": 32,
-        "yPos": 71,
+        "yPos": 115,
         "width": 16,
         "height": 14,
         "widget": {
@@ -794,7 +1119,7 @@
         }
       },
       {
-        "yPos": 85,
+        "yPos": 129,
         "width": 48,
         "height": 28,
         "widget": {
@@ -805,11 +1130,11 @@
         }
       },
       {
-        "yPos": 85,
+        "yPos": 129,
         "width": 24,
         "height": 14,
         "widget": {
-          "title": "Transactions in the pool, against its limit",
+          "title": "Mempool waiting txs per node, against the limit",
           "xyChart": {
             "dataSets": [
               {
@@ -839,11 +1164,11 @@
       },
       {
         "xPos": 24,
-        "yPos": 85,
+        "yPos": 129,
         "width": 24,
         "height": 14,
         "widget": {
-          "title": "Bytes in the pool, against its limit",
+          "title": "Mempool bytes per node, against the limit",
           "xyChart": {
             "dataSets": [
               {
@@ -873,7 +1198,7 @@
         }
       },
       {
-        "yPos": 99,
+        "yPos": 143,
         "width": 24,
         "height": 14,
         "widget": {
@@ -900,7 +1225,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 99,
+        "yPos": 143,
         "width": 24,
         "height": 14,
         "widget": {
@@ -926,7 +1251,7 @@
         }
       },
       {
-        "yPos": 113,
+        "yPos": 157,
         "width": 48,
         "height": 28,
         "widget": {
@@ -937,7 +1262,7 @@
         }
       },
       {
-        "yPos": 113,
+        "yPos": 157,
         "width": 24,
         "height": 14,
         "widget": {
@@ -964,7 +1289,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 113,
+        "yPos": 157,
         "width": 24,
         "height": 14,
         "widget": {
@@ -990,7 +1315,7 @@
         }
       },
       {
-        "yPos": 127,
+        "yPos": 171,
         "width": 24,
         "height": 14,
         "widget": {
@@ -1017,7 +1342,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 127,
+        "yPos": 171,
         "width": 24,
         "height": 14,
         "widget": {
@@ -1044,7 +1369,7 @@
         }
       },
       {
-        "yPos": 141,
+        "yPos": 185,
         "width": 48,
         "height": 14,
         "widget": {
@@ -1055,7 +1380,7 @@
         }
       },
       {
-        "yPos": 141,
+        "yPos": 185,
         "width": 24,
         "height": 14,
         "widget": {
@@ -1097,7 +1422,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 141,
+        "yPos": 185,
         "width": 24,
         "height": 14,
         "widget": {
@@ -1123,7 +1448,7 @@
         }
       },
       {
-        "yPos": 155,
+        "yPos": 199,
         "width": 48,
         "height": 24,
         "widget": {
@@ -1134,7 +1459,7 @@
         }
       },
       {
-        "yPos": 155,
+        "yPos": 199,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1161,7 +1486,7 @@
       },
       {
         "xPos": 16,
-        "yPos": 155,
+        "yPos": 199,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1188,7 +1513,7 @@
       },
       {
         "xPos": 32,
-        "yPos": 155,
+        "yPos": 199,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1214,7 +1539,7 @@
         }
       },
       {
-        "yPos": 169,
+        "yPos": 213,
         "width": 48,
         "height": 10,
         "widget": {
@@ -1268,7 +1593,7 @@
         }
       },
       {
-        "yPos": 179,
+        "yPos": 223,
         "width": 48,
         "height": 14,
         "widget": {
@@ -1279,7 +1604,7 @@
         }
       },
       {
-        "yPos": 179,
+        "yPos": 223,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1316,7 +1641,7 @@
       },
       {
         "xPos": 16,
-        "yPos": 179,
+        "yPos": 223,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1344,7 +1669,7 @@
       },
       {
         "xPos": 32,
-        "yPos": 179,
+        "yPos": 223,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1371,7 +1696,7 @@
         }
       },
       {
-        "yPos": 193,
+        "yPos": 237,
         "width": 48,
         "height": 14,
         "widget": {
@@ -1382,7 +1707,7 @@
         }
       },
       {
-        "yPos": 193,
+        "yPos": 237,
         "width": 24,
         "height": 14,
         "widget": {
@@ -1410,7 +1735,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 193,
+        "yPos": 237,
         "width": 24,
         "height": 14,
         "widget": {
@@ -1436,7 +1761,7 @@
         }
       },
       {
-        "yPos": 207,
+        "yPos": 251,
         "width": 48,
         "height": 28,
         "widget": {
@@ -1447,7 +1772,7 @@
         }
       },
       {
-        "yPos": 207,
+        "yPos": 251,
         "width": 12,
         "height": 14,
         "widget": {
@@ -1475,7 +1800,7 @@
       },
       {
         "xPos": 12,
-        "yPos": 207,
+        "yPos": 251,
         "width": 12,
         "height": 14,
         "widget": {
@@ -1503,7 +1828,7 @@
       },
       {
         "xPos": 24,
-        "yPos": 207,
+        "yPos": 251,
         "width": 12,
         "height": 14,
         "widget": {
@@ -1539,7 +1864,7 @@
       },
       {
         "xPos": 36,
-        "yPos": 207,
+        "yPos": 251,
         "width": 12,
         "height": 14,
         "widget": {
@@ -1583,7 +1908,7 @@
       },
       {
         "xPos": 0,
-        "yPos": 221,
+        "yPos": 265,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1610,7 +1935,7 @@
       },
       {
         "xPos": 16,
-        "yPos": 221,
+        "yPos": 265,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1637,7 +1962,7 @@
       },
       {
         "xPos": 32,
-        "yPos": 221,
+        "yPos": 265,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1663,7 +1988,7 @@
         }
       },
       {
-        "yPos": 235,
+        "yPos": 279,
         "width": 48,
         "height": 14,
         "widget": {
@@ -1674,7 +1999,7 @@
         }
       },
       {
-        "yPos": 235,
+        "yPos": 279,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1701,7 +2026,7 @@
       },
       {
         "xPos": 16,
-        "yPos": 235,
+        "yPos": 279,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1729,7 +2054,7 @@
       },
       {
         "xPos": 32,
-        "yPos": 235,
+        "yPos": 279,
         "width": 16,
         "height": 14,
         "widget": {
@@ -1756,186 +2081,7 @@
         }
       },
       {
-        "yPos": 249,
-        "width": 48,
-        "height": 24,
-        "widget": {
-          "title": "Cloud cost, estimated",
-          "collapsibleGroup": {
-            "collapsed": true
-          }
-        }
-      },
-      {
-        "yPos": 249,
-        "width": 28,
-        "height": 10,
-        "widget": {
-          "title": "Cost per day of each producer, without its miner (USD, estimate)",
-          "timeSeriesTable": {
-            "dataSets": [
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum by (pod) (label_replace(sum by (location, pod_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"} / on (location, cluster_name) group_left () sum by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name!~\"kube-.*|gke-.*|gmp-.*\"}) * on (location, cluster_name) group_left () (sum by (location, cluster_name) (kubernetes_io:node_cpu_total_cores) * 0.804 + 2.4)), \"pod\", \"$1\", \"pod_name\", \"(.+)\"))",
-                  "outputFullDuration": true
-                }
-              },
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum by (pod) (label_replace(kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",pod_name=~\".*producer-[0-9]+\",volume_name=\"data\"}, \"pod\", \"$1\", \"pod_name\", \"(.+)\")) / 2^30 * 0.0033",
-                  "outputFullDuration": true
-                }
-              },
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum by (pod) (label_replace(sum by (location, pod_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\",container_name=\"producer\"} / on (location, cluster_name) group_left () sum by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name!~\"kube-.*|gke-.*|gmp-.*\"}) * on (location, cluster_name) group_left () (sum by (location, cluster_name) (kubernetes_io:node_cpu_total_cores) * 0.804 + 2.4)), \"pod\", \"$1\", \"pod_name\", \"(.+)\")) + sum by (pod) (label_replace(kubernetes_io:pod_volume_total_bytes{namespace_name=\"starknet-pq\",pod_name=~\".*producer-[0-9]+\",volume_name=\"data\"}, \"pod\", \"$1\", \"pod_name\", \"(.+)\")) / 2^30 * 0.0033",
-                  "outputFullDuration": true
-                }
-              }
-            ],
-            "metricVisualization": "NUMBER",
-            "columnSettings": [
-              {
-                "column": "pod",
-                "visible": true
-              },
-              {
-                "column": "value",
-                "displayName": "Machine share",
-                "visible": true
-              },
-              {
-                "column": "value-1",
-                "displayName": "Disk",
-                "visible": true
-              },
-              {
-                "column": "value-2",
-                "displayName": "Total",
-                "visible": true
-              }
-            ]
-          }
-        }
-      },
-      {
-        "xPos": 28,
-        "yPos": 249,
-        "width": 20,
-        "height": 10,
-        "widget": {
-          "title": "Machine cost per day, by component (USD, estimate)",
-          "timeSeriesTable": {
-            "dataSets": [
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum by (container_name) (kubernetes_io:container_cpu_request_cores{namespace_name=\"starknet-pq\"} / on (location, cluster_name) group_left () sum by (location, cluster_name) (kubernetes_io:container_cpu_request_cores{namespace_name!~\"kube-.*|gke-.*|gmp-.*\"}) * on (location, cluster_name) group_left () (sum by (location, cluster_name) (kubernetes_io:node_cpu_total_cores) * 0.804 + 2.4))",
-                  "outputFullDuration": true
-                }
-              }
-            ],
-            "metricVisualization": "BAR",
-            "columnSettings": [
-              {
-                "column": "container_name",
-                "displayName": "Component",
-                "visible": true
-              },
-              {
-                "column": "value",
-                "displayName": "USD per day",
-                "visible": true
-              }
-            ]
-          }
-        }
-      },
-      {
-        "yPos": 259,
-        "width": 8,
-        "height": 14,
-        "widget": {
-          "title": "Traffic, last 24 h (USD)",
-          "scorecard": {
-            "timeSeriesQuery": {
-              "prometheusQuery": "sum(label_replace((0.12 + 0.008) * increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"bytes\", \"lb_out\", \"\", \"\") or label_replace(0.008 * increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1d]), \"bytes\", \"lb_in\", \"\", \"\") or label_replace((0.12 + 0.045) * increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"bytes\", \"nat_out\", \"\", \"\") or label_replace(0.045 * increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1d]), \"bytes\", \"nat_in\", \"\", \"\")) / 2^30",
-              "outputFullDuration": true
-            }
-          }
-        }
-      },
-      {
-        "xPos": 8,
-        "yPos": 259,
-        "width": 20,
-        "height": 14,
-        "widget": {
-          "title": "Traffic cost per hour, by charge (USD, estimate)",
-          "xyChart": {
-            "dataSets": [
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum(label_replace(0.12 * increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"bytes\", \"lb_out\", \"\", \"\") or label_replace(0.12 * increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"bytes\", \"nat_out\", \"\", \"\")) / 2^30"
-                },
-                "plotType": "STACKED_AREA",
-                "targetAxis": "Y1",
-                "legendTemplate": "data sent out"
-              },
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum(label_replace(0.045 * increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"bytes\", \"nat_out\", \"\", \"\") or label_replace(0.045 * increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"bytes\", \"nat_in\", \"\", \"\")) / 2^30"
-                },
-                "plotType": "STACKED_AREA",
-                "targetAxis": "Y1",
-                "legendTemplate": "NAT gateways"
-              },
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum(label_replace(0.008 * increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"bytes\", \"lb_out\", \"\", \"\") or label_replace(0.008 * increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"bytes\", \"lb_in\", \"\", \"\")) / 2^30"
-                },
-                "plotType": "STACKED_AREA",
-                "targetAxis": "Y1",
-                "legendTemplate": "load balancers"
-              }
-            ],
-            "yAxis": {
-              "scale": "LINEAR"
-            },
-            "chartOptions": {
-              "mode": "COLOR"
-            }
-          }
-        }
-      },
-      {
-        "xPos": 28,
-        "yPos": 259,
-        "width": 20,
-        "height": 14,
-        "widget": {
-          "title": "Traffic cost per hour, by region (USD, estimate)",
-          "xyChart": {
-            "dataSets": [
-              {
-                "timeSeriesQuery": {
-                  "prometheusQuery": "sum by (region) (label_replace((0.12 + 0.008) * increase(loadbalancing_googleapis_com:l3_external_egress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"bytes\", \"lb_out\", \"\", \"\") or label_replace(0.008 * increase(loadbalancing_googleapis_com:l3_external_ingress_bytes_count{monitored_resource=\"tcp_lb_rule\"}[1h]), \"bytes\", \"lb_in\", \"\", \"\") or label_replace((0.12 + 0.045) * increase(router_googleapis_com:nat_sent_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"bytes\", \"nat_out\", \"\", \"\") or label_replace(0.045 * increase(router_googleapis_com:nat_received_bytes_count{monitored_resource=\"nat_gateway\"}[1h]), \"bytes\", \"nat_in\", \"\", \"\")) / 2^30"
-                },
-                "plotType": "STACKED_AREA",
-                "targetAxis": "Y1",
-                "legendTemplate": "${labels.region}"
-              }
-            ],
-            "yAxis": {
-              "scale": "LINEAR"
-            },
-            "chartOptions": {
-              "mode": "COLOR"
-            }
-          }
-        }
-      },
-      {
-        "yPos": 273,
+        "yPos": 293,
         "width": 48,
         "height": 68,
         "widget": {
@@ -1946,12 +2092,12 @@
         }
       },
       {
-        "yPos": 273,
+        "yPos": 293,
         "width": 48,
         "height": 68,
         "widget": {
           "text": {
-            "content": "The first screen is the overview: twelve numbers, four charts and a table of the processes. The groups under it start collapsed. Open one when the overview points at it. A healthy network has every process on the same head, a block about every block interval, and the transaction simulator's payments included about as fast as it sends them.\n\nThe nodes are producer-0, producer-1, producer-2 and tx-simulator-0; the producers also serve the API. Each producer's pod has a miner beside the node, which is no node: it is scraped for its hashes, its proofs and its failed calls, under the pod's name, and has no chain, peers or pool.\n\n**Overview, the numbers**\n- **Chain height**: the highest block number any node has.\n- **Last block age**: seconds since the newest head's timestamp. Red from 5 minutes: with blocks 20 seconds apart on average, a gap that long is rare.\n- **Distinct heads**: how many different heads the nodes are on, at its lowest in the last two minutes. The pods are scraped a few seconds apart, so they disagree for a moment around every block, and taking the lowest hides that. Red at 2: the nodes disagreed for two minutes on end, which is a fork or a stuck node.\n- **Processes reporting**: how many processes Prometheus scrapes. 7 for the nodes and the miners, 8 with the prover, 9 with the syncer too. Red below 7.\n- **Payments waiting**: payments the transaction simulator sent that no block includes yet. Yellow from 120, which is three blocks of 20 seconds at the default rate of 2 payments per second.\n- **Faults, last hour**: invalid signatures and invalid blocks, all processes together. It is an estimate from counters, so one fault can read as 1.02. Red above zero.\n- **Restarts, last hour**: every pod of the namespace starknet-pq. Red above zero.\n- **Network TPS**: transactions per second the chain gained over the last minute, reorgs taken off, from every sender: the transaction simulator, wallets and anyone else. A minute holds about three blocks, whose times are spread out, so it jumps above and below the mean.\n- **Fullest pool**, in transactions and in bytes: what the fullest pool holds, on a gauge that ends at the limit. Yellow from 80%. The transaction simulators and the prover are left out.\n- **Gas per block, 10-minute mean**: gas the chain used per block, on a gauge that ends at the limit.\n- **Machine cost per day**: what the clusters' machines cost for this network, with the $2.40 a day Google charges to manage each cluster and without disks. An estimate, not the bill.\n\n**Overview, the charts and the table**\n- **Time between blocks, mean against target**: the mean gap between a block's timestamp and its parent's over 30 minutes, against the network's block interval. The difficulty adjustment holds the mean at the target.\n- **Transactions per second, whole network**: what the chain gains over a minute, reorgs taken off: the transaction simulator's payments, wallets' and anyone else's.\n- **Transactions per second, sent by the simulators**: the rate the transaction simulators are set to now (their `target_tps` added up, zero when paused) against what they sent over the last minute. Each account waits for its payment to be included before it sends the next, so sent below the target is either a simulator that cannot send, such as one whose accounts cannot pay, or a chain that is not including payments. The chart of the whole network beside it shows what the chain includes: above sent is other senders' transactions or a backlog draining, below sent a backlog growing.\n- **Chain height**: the head's height.\n- **Processes**: one row per scraped pod, with its chain height, connected peers, transactions in its pool, CPU cores in use, memory, database file size, time since it started and, for a producer, its miner's hashes per second. A producer's row is its pod's: the CPU and memory are the node's and the miner's together, and the time since it started is the one that started last. A producer sees the other two producers and the transaction simulator.\n\n**Chain and mining**\n- **Time between blocks**: mean, median and 95th percentile against the target. Block times are spread out, so the median sits at about 0.7 of the target and the 95th percentile at about 3 times it.\n- **Mean transactions per block**: the transactions the chain gained divided by the blocks it gained, over 10 minutes, against the payments the transaction simulator paces per block interval. While blocks come slower than the block interval they carry more than the target, and fewer while they come faster.\n- **Difficulty**: expected hashes per block at the head. It changes with every block: it halves for every 60 block intervals the chain is behind one block per interval since genesis, and doubles for every 60 it is ahead.\n- **Share of hourly net chain growth per node**: each line divides the change in blocks the node stored from miner proofs by its net height gain. The reward address has no effect. Reorgs can push a share below 0% or above 100%. Lines may have gaps when the height fails to increase or a restart resets the count.\n- **Blocks undone by reorgs**: blocks removed by observed chain switches. It stays near zero.\n\n**Transactions**\n- **Time from payment to inclusion**: from the transaction simulator sending a payment to first seeing it in a block.\n- **Simulator payments waiting for a block**: payments the transaction simulator sent that no block includes yet. The pools are in the next group.\n- **Transaction simulator rebroadcasts and reverted payments**: payments announced again because they were not included in time, and confirmed payments a reorg undid.\n\n**Mempool** (the nodes but the transaction simulators and the prover)\n- **Transactions in the pool** and **Bytes in the pool**: one line per node, and a line at the limit. The pools should be close to each other: a node whose pool stays apart is not getting relayed transactions. A sender has at most one transaction in a pool. Transactions are large, about 17 kB each, so the byte limit is usually reached first.\n- **Transactions entering a node's pool**: the mean of the nodes, so it compares with the network TPS.\n- **Transactions a node's pool refused, by reason**: the mean of the nodes; empty when none was. nonce_too_low: the sender already used that nonce. nonce_too_high: an earlier nonce is missing. insufficient_funds: the balance does not cover it. pool_full: there is no room for it, even in place of cheaper ones. replacement_underpriced: the sender has one in the pool, and this one does not pay enough more. replacement_not_allowed: the one in the pool may not be replaced by it. rule_not_met: any other rule. One with an invalid signature is not counted here.\n\n**API** (the nodes that serve it; an empty chart means no calls)\n- **API calls**: calls answered per minute.\n- **Transactions submitted to the API, by outcome**: pool is one the node took, included one already in a block, and every other outcome an error.\n- **Unique API senders**: accounts whose transaction the node's API took in the last hour. A wallet that uses two nodes is on both lines, so the true total is between the highest line and the sum of the lines.\n- **API response time**: 95 of 100 calls were faster, over 15 minutes. A submission waits for its signatures to be verified.\n\n**Block gas and fees**\n- **Gas per block**: the mean over 10 minutes and the last block, and a line at the limit. A mean near the limit means full blocks: transactions wait in the pool.\n- **Fees per block**: what the transactions of a block pay, on top of the block reward, mean over 10 minutes.\n\n**By signature type** (a signature scheme, or mixed for a transaction signed under more than one)\n- **The three charts**: the types stacked, so the top edge is about the total, over 10 minutes. Blocks a reorg reverted are counted too, and while a node catches up its old blocks show.\n- **Signature types compared**: what one transaction of each type uses and pays, and the time of handling its messages per signature verified, which is mostly the verification. Mixed has no time of its own.\n\n**Post-quantum cost**\n- **Time to sign a payment**: on the transaction simulator.\n- **Time to verify a received transaction**: handling time of transaction messages per verified signature, on the nodes. Mostly signature verification.\n- **Bytes received per transaction**: on the nodes. Mostly the signature.\n\n**Peer-to-peer**\n- **Bytes sent, by message type**: what the nodes say to each other. Txs carries transactions, BlockAnnounce new blocks.\n- **Time spent handling messages, by type**: seconds of handling per second, all nodes together.\n\n**Miners and mining port** (the miners, then the producers that serve the mining calls; the port's panels are empty when no producer serves them)\n- **Hash rate**: SHA-256d hashes per minute of each miner, by the producer pod it runs in, over 5 minutes: per minute like the accepted proof rate, so the one over the other is the hashes per accepted proof. Miners on different machines hash at different rates: a CPU without SHA extensions is several times slower.\n- **Accepted proof rate**: proofs per minute each miner had accepted, that is blocks, over 30 minutes. Proofs are rare, so a shorter window jumps between zero and a spike.\n- **Hashes per accepted proof**: each miner's hashes over its accepted proofs in the last hour, against the difficulty, the hashes a proof takes on average. The accepted proof rate follows the hash rate when every miner's line sits on the difficulty, whatever its machine. The miners share some 180 accepted proofs an hour, so a line tens of percent either side of it is chance, the more so for a slow miner, and after a difficulty change the line takes up to the hour to follow. A line well above it for hours, with the difficulty steady, is a miner that loses proofs: Failed calls and proofs says how. A miner with no proof accepted in the hour has no point.\n- **Failed calls and proofs**: per miner, per minute. createauxblock failed: no work came back. A miner keeps hashing its last work meanwhile, and is idle only until its first answer, so this alone loses nothing until the work is stale. A producer that is starting, reading its chain back, catching up, serving no mining calls or with no cookie written yet gives none, and a burst at each restart is normal. proof failed (over 30 minutes): the submitauxblock call failed or timed out, the producer no longer knew the work (another block came first), or the miner dropped the proof without a call because its work was no longer among the producer's answers it remembers. proof refused (over 30 minutes): the producer answered submitauxblock with no; the proof fails its check, a transaction of its block is gone, or its block does not join the main chain, and the producer's submitauxblock outcomes below say which.\n- **Calls per minute, by method**: createauxblock, submitauxblock, help, getnetworkinfo, and other for every method the port does not serve.\n- **Calls of submitauxblock per minute, by outcome**: stored is a block that joined the chain; every other line is one reason a call made no block, a call that hands in no proof included.\n- **Requests refused per minute, by reason**: requests that reached no method: no credential or a wrong one, not a call or another path or HTTP method, too large, too slow to arrive, or beyond the connections served at once.\n\n**Resources** (CPU and memory from GKE's own metrics, database size from the processes)\n- **CPU cores used, per scraped pod**: no proving worker. The transaction simulator keeps one core busy signing and each miner one per hashing thread, in its producer's pod.\n- **Memory used, per scraped pod**: no proving worker. The limit is 2 GiB for a node, and 256 MiB more for the miner in a producer's pod.\n- **Database file size**: each persistent volume is 20 GiB. The syncer keeps its chain in an emptyDir, bounded by its machine's disk alone.\n\n**Cloud cost, estimated** (from list prices, not the bill)\n- **How it is worked out**: each cluster's machines and management fee are shared among the containers in it, by the CPU each one asks for. So idle machines are charged to whoever runs there, and a share changes when another container is added or removed.\n- **Cost per day of each producer**: its machine share and its data disk, without the miner beside it.\n- **Machine cost per day, by component**: the same shares over all clusters, without disks.\n- **Traffic cost**: the bytes measured at the load balancers and NAT gateways, times their prices per GiB. It rises and falls with the transactions relayed between regions. No fixed fees.\n- **Prices**: Google's on-demand ones for a US region in December 2026, for every cluster: $0.804 a day for a vCPU with its memory (E2), $2.40 a day for a cluster, $0.0033 a day for a GiB of balanced disk; and for a GiB of traffic, $0.12 sent out, $0.045 through a NAT gateway and $0.008 through a load balancer. Hourly fees of gateways, load balancers and addresses, monitoring, the machines' own disks and discounts are left out.",
+            "content": "The first screen is the overview: twelve numbers, four charts and a table of the processes. Under it, what the network costs is open and the other groups start collapsed. Open one when the overview points at it. A healthy network has every process on the same head, a block about every block interval, and the transaction simulator's payments included about as fast as it sends them.\n\nThe nodes are producer-0, producer-1, producer-2 and tx-simulator-0; the producers also serve the API. Each producer's pod has a miner beside the node, which is no node: it is scraped for its hashes, its proofs and its failed calls, under the pod's name, and has no chain, peers or pool.\n\n**Overview, the numbers**\n- **Chain height**: the highest block number any node has.\n- **Last block age**: seconds since the newest head's timestamp. Red from 5 minutes: with blocks 20 seconds apart on average, a gap that long is rare.\n- **Distinct heads**: how many different heads the nodes are on, at its lowest in the last two minutes. The pods are scraped a few seconds apart, so they disagree for a moment around every block, and taking the lowest hides that. Red at 2: the nodes disagreed for two minutes on end, which is a fork or a stuck node.\n- **Processes reporting**: how many processes Prometheus scrapes. 7 for the nodes and the miners, 8 with the prover, 9 with the syncer too. Red below 7.\n- **Simulator backlog**: payments the transaction simulator sent that no block includes yet. Yellow from 120, which is three blocks of 20 seconds at the default rate of 2 payments per second.\n- **Faults, last hour**: invalid signatures and invalid blocks, all processes together. It is an estimate from counters, so one fault can read as 1.02. Red above zero.\n- **Restarts, last hour**: every pod of the namespace starknet-pq. Red above zero.\n- **Network TPS**: transactions per second the chain gained over the last minute, reorgs taken off, from every sender: the transaction simulator, wallets and anyone else. A minute holds about three blocks, whose times are spread out, so it jumps above and below the mean.\n- **Mempool waiting txs** and **Mempool bytes**, fullest node: the transactions waiting for a block in the node that holds the most, on a gauge that ends at the limit. Yellow from 80%. The transaction simulators and the prover are left out.\n- **Gas per block, 10-minute mean**: gas the chain used per block, on a gauge that ends at the limit.\n- **Cost per day, without traffic**: the clusters' machines, management fees and disks, of the clusters that run the network. An estimate, not the bill.\n\n**Overview, the charts and the table**\n- **Time between blocks, mean against target**: the mean gap between a block's timestamp and its parent's over 30 minutes, against the network's block interval. The difficulty adjustment holds the mean at the target.\n- **Transactions per second, whole network**: what the chain gains over a minute, reorgs taken off: the transaction simulator's payments, wallets' and anyone else's.\n- **Transactions per second, sent by the simulators**: the rate the transaction simulators are set to now (their `target_tps` added up, zero when paused) against what they sent over the last minute. Each account waits for its payment to be included before it sends the next, so sent below the target is either a simulator that cannot send, such as one whose accounts cannot pay, or a chain that is not including payments. The chart of the whole network beside it shows what the chain includes: above sent is other senders' transactions or a backlog draining, below sent a backlog growing.\n- **Chain height**: the head's height.\n- **Processes**: one row per scraped pod, with its chain height, connected peers, transactions in its pool, CPU cores in use, memory, database file size, time since it started and, for a producer, its miner's hashes per second. A producer's row is its pod's: the CPU and memory are the node's and the miner's together, and the time since it started is the one that started last. A producer sees the other two producers and the transaction simulator.\n\n**Cloud cost, estimated** (from list prices, not the bill)\n- **Cost per month**: the cost per day of the overview, times 365 / 12.\n- **One producer per day** and **One producer's traffic**: the mean of the producers in the table beside.\n- **Cost per day, by component** and **by region and component**: the CPU that the producers, the miners, the transaction simulators and the other pods ask for, the machine capacity nobody asks for, the fee for managing each cluster, and the disks, of the clusters that run the network. Together they are the cost per day.\n- **Cost per day of each producer**: the CPU it asks for, its data disk and its traffic of the last 24 hours, without the miner beside it.\n- **Traffic cost per hour**: of each producer, and of the mean producer by charge. It follows the transactions relayed between regions.\n- **How a producer's traffic is worked out**: all bytes of its cluster's P2P load balancer are its own. The NAT gateway is shared, so it is charged what the gateway carries beyond the bytes of the transaction simulator's pod.\n- **Prices**: Google's on-demand ones for a US region in December 2026, for every cluster: $0.804 a day for a vCPU with its memory (E2), $2.40 a day for a cluster, $0.0033 a day for a GiB of balanced disk, $0.13 a day for a machine's own disk (100 GB, standard); and for a GiB of traffic, $0.12 sent out, $0.045 through a NAT gateway and $0.008 through a load balancer. Hourly fees of gateways, load balancers and addresses, monitoring and discounts are left out.\n\n**Chain and mining**\n- **Time between blocks**: mean, median and 95th percentile against the target. Block times are spread out, so the median sits at about 0.7 of the target and the 95th percentile at about 3 times it.\n- **Mean transactions per block**: the transactions the chain gained divided by the blocks it gained, over 10 minutes, against the payments the transaction simulator paces per block interval. While blocks come slower than the block interval they carry more than the target, and fewer while they come faster.\n- **Difficulty**: expected hashes per block at the head. It changes with every block: it halves for every 60 block intervals the chain is behind one block per interval since genesis, and doubles for every 60 it is ahead.\n- **Share of hourly net chain growth per node**: each line divides the change in blocks the node stored from miner proofs by its net height gain. The reward address has no effect. Reorgs can push a share below 0% or above 100%. Lines may have gaps when the height fails to increase or a restart resets the count.\n- **Blocks undone by reorgs**: blocks removed by observed chain switches. It stays near zero.\n\n**Transactions**\n- **Time from payment to inclusion**: from the transaction simulator sending a payment to first seeing it in a block.\n- **Simulator payments waiting for a block**: payments the transaction simulator sent that no block includes yet. The pools are in the next group.\n- **Transaction simulator rebroadcasts and reverted payments**: payments announced again because they were not included in time, and confirmed payments a reorg undid.\n\n**Mempool** (the nodes but the transaction simulators and the prover)\n- **Mempool waiting txs** and **Mempool bytes** per node: one line per node, and a line at the limit. The pools should be close to each other: a node whose pool stays apart is not getting relayed transactions. A sender has at most one transaction in a pool. Transactions are large, about 17 kB each, so the byte limit is usually reached first.\n- **Transactions entering a node's pool**: the mean of the nodes, so it compares with the network TPS.\n- **Transactions a node's pool refused, by reason**: the mean of the nodes; empty when none was. nonce_too_low: the sender already used that nonce. nonce_too_high: an earlier nonce is missing. insufficient_funds: the balance does not cover it. pool_full: there is no room for it, even in place of cheaper ones. replacement_underpriced: the sender has one in the pool, and this one does not pay enough more. replacement_not_allowed: the one in the pool may not be replaced by it. rule_not_met: any other rule. One with an invalid signature is not counted here.\n\n**API** (the nodes that serve it; an empty chart means no calls)\n- **API calls**: calls answered per minute.\n- **Transactions submitted to the API, by outcome**: pool is one the node took, included one already in a block, and every other outcome an error.\n- **Unique API senders**: accounts whose transaction the node's API took in the last hour. A wallet that uses two nodes is on both lines, so the true total is between the highest line and the sum of the lines.\n- **API response time**: 95 of 100 calls were faster, over 15 minutes. A submission waits for its signatures to be verified.\n\n**Block gas and fees**\n- **Gas per block**: the mean over 10 minutes and the last block, and a line at the limit. A mean near the limit means full blocks: transactions wait in the pool.\n- **Fees per block**: what the transactions of a block pay, on top of the block reward, mean over 10 minutes.\n\n**By signature type** (a signature scheme, or mixed for a transaction signed under more than one)\n- **The three charts**: the types stacked, so the top edge is about the total, over 10 minutes. Blocks a reorg reverted are counted too, and while a node catches up its old blocks show.\n- **Signature types compared**: what one transaction of each type uses and pays, and the time of handling its messages per signature verified, which is mostly the verification. Mixed has no time of its own.\n\n**Post-quantum cost**\n- **Time to sign a payment**: on the transaction simulator.\n- **Time to verify a received transaction**: handling time of transaction messages per verified signature, on the nodes. Mostly signature verification.\n- **Bytes received per transaction**: on the nodes. Mostly the signature.\n\n**Peer-to-peer**\n- **Bytes sent, by message type**: what the nodes say to each other. Txs carries transactions, BlockAnnounce new blocks.\n- **Time spent handling messages, by type**: seconds of handling per second, all nodes together.\n\n**Miners and mining port** (the miners, then the producers that serve the mining calls; the port's panels are empty when no producer serves them)\n- **Hash rate**: SHA-256d hashes per minute of each miner, by the producer pod it runs in, over 5 minutes: per minute like the accepted proof rate, so the one over the other is the hashes per accepted proof. Miners on different machines hash at different rates: a CPU without SHA extensions is several times slower.\n- **Accepted proof rate**: proofs per minute each miner had accepted, that is blocks, over 30 minutes. Proofs are rare, so a shorter window jumps between zero and a spike.\n- **Hashes per accepted proof**: each miner's hashes over its accepted proofs in the last hour, against the difficulty, the hashes a proof takes on average. The accepted proof rate follows the hash rate when every miner's line sits on the difficulty, whatever its machine. The miners share some 180 accepted proofs an hour, so a line tens of percent either side of it is chance, the more so for a slow miner, and after a difficulty change the line takes up to the hour to follow. A line well above it for hours, with the difficulty steady, is a miner that loses proofs: Failed calls and proofs says how. A miner with no proof accepted in the hour has no point.\n- **Failed calls and proofs**: per miner, per minute. createauxblock failed: no work came back. A miner keeps hashing its last work meanwhile, and is idle only until its first answer, so this alone loses nothing until the work is stale. A producer that is starting, reading its chain back, catching up, serving no mining calls or with no cookie written yet gives none, and a burst at each restart is normal. proof failed (over 30 minutes): the submitauxblock call failed or timed out, the producer no longer knew the work (another block came first), or the miner dropped the proof without a call because its work was no longer among the producer's answers it remembers. proof refused (over 30 minutes): the producer answered submitauxblock with no; the proof fails its check, a transaction of its block is gone, or its block does not join the main chain, and the producer's submitauxblock outcomes below say which.\n- **Calls per minute, by method**: createauxblock, submitauxblock, help, getnetworkinfo, and other for every method the port does not serve.\n- **Calls of submitauxblock per minute, by outcome**: stored is a block that joined the chain; every other line is one reason a call made no block, a call that hands in no proof included.\n- **Requests refused per minute, by reason**: requests that reached no method: no credential or a wrong one, not a call or another path or HTTP method, too large, too slow to arrive, or beyond the connections served at once.\n\n**Resources** (CPU and memory from GKE's own metrics, database size from the processes)\n- **CPU cores used, per scraped pod**: no proving worker. The transaction simulator keeps one core busy signing and each miner one per hashing thread, in its producer's pod.\n- **Memory used, per scraped pod**: no proving worker. The limit is 2 GiB for a node, and 256 MiB more for the miner in a producer's pod.\n- **Database file size**: each persistent volume is 20 GiB. The syncer keeps its chain in an emptyDir, bounded by its machine's disk alone.",
             "format": "MARKDOWN",
             "style": {}
           }
