@@ -386,26 +386,27 @@ restart, which `rate()` and `increase()` allow for.
 `dashboard.json` is a Cloud Monitoring dashboard, "Starknet L1 devnet". Its first screen is an
 overview:
 
-- eleven numbers: the chain height, the time since the last block, whether the nodes agree on
+- twelve numbers: the chain height, the time since the last block, whether the nodes agree on
   the head, the processes reporting, the transaction simulator's payments waiting, the faults
   and the container restarts of the last hour, the transactions per second the chain includes,
-  the fullest pool in transactions and in bytes, and the gas per block;
+  the fullest pool in transactions and in bytes, the gas per block, and an estimate of what the
+  machines cost per day;
 - four charts: the block interval against its target, the transactions per second the chain
   includes from every sender, the transaction simulators' target and sent rates, and the head's
   height;
 - a table with one row per scraped pod: height, peers, pool, CPU, memory, database size,
   time up and, for a producer, its miner's hashes per second.
 
-Under it are ten groups of panels that start collapsed: chain and mining, transactions, the
+Under it are eleven groups of panels that start collapsed: chain and mining, transactions, the
 mempool against its limits, the API's calls and senders, block gas and fees, the chain by
 signature type, what the signature scheme costs, peer-to-peer traffic, the miners and the
-producers' mining port, and the pods' resources. A panel that draws one line per process
-where the lines should overlap, or a line that should stay at zero, belongs in the overview as a
-number or a table column, not in a group as a chart.
+producers' mining port, the pods' resources, and an estimate of what the network costs. A panel
+that draws one line per process where the lines should overlap, or a line that should stay at
+zero, belongs in the overview as a number or a table column, not in a group as a chart.
 
 It reads the metrics Managed Prometheus collects, so `pod-monitoring.yaml` must be applied
 first. A dashboard widget has a title and no description, so what each panel shows is written
-in "How to read this dashboard", an eleventh collapsed group at the end; keep it in step with
+in "How to read this dashboard", a twelfth collapsed group at the end; keep it in step with
 the panels.
 
 The Helm chart's dashboard, `deploy/helm/starknet-l1/dashboard.json`, is this file for a devnet
@@ -429,11 +430,11 @@ gcloud monitoring dashboards update <dashboard id> --project <project> --config-
 `gcloud monitoring dashboards create --validate-only` checks a file without saving it. It
 prints "Created" and an id all the same, and no dashboard has that id.
 
-The file is about one devnet: the resource charts, the table, the restarts and the guide name
-the namespace `starknet-pq`, and the event annotations' filters name the cluster `dev-01` and
-the namespace. Change all of them for another devnet. The file is in the form the API returns
-it (`gcloud monitoring dashboards describe`, without `name` and `etag`): the API drops a zero
-`xPos` or `yPos` and adds an empty `style` to text tiles.
+The file is about one devnet: the resource charts, the cost panels, the table, the restarts and
+the guide name the namespace `starknet-pq`, and the event annotations' filters name the cluster
+`dev-01` and the namespace. Change all of them for another devnet. The file is in the form the
+API returns it (`gcloud monitoring dashboards describe`, without `name` and `etag`): the API
+drops a zero `xPos` or `yPos` and adds an empty `style` to text tiles.
 
 The limits of the pools and of block gas are written in the dashboard as numbers, so that they
 show as lines and gauges; a test of `starknet-pq-devnet` holds them to the code's.
@@ -472,6 +473,12 @@ and `prover-0`. To check a change to the file,
 ask Managed Prometheus each of its queries directly (each should return data, and the
 table's should return `pod` as their only label), update the dashboard, and see that
 `describe` returns the file as it is.
+
+The cost panels multiply the vCPUs of the clusters' machines by one list price written in their
+queries, that of an on-demand E2 machine in a US region, and add each cluster's management fee.
+The table per producer adds its data disk, at the list price of a GiB of balanced disk. The
+machine costs follow the number of vCPUs and the CPU the pods ask for, not the region, the
+machine family, spot prices or a change of Google's prices.
 
 The two panels on what a received transaction costs (time to verify it, bytes received) read the
 producers only and divide by `spq_signatures_verified_total`. The transaction simulator's node also
