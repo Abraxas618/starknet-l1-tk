@@ -8,7 +8,7 @@
 #   2. deletes the devnet's workloads and the volumes of the producers and the transaction
 #      simulator, so the chain and every account's history are gone, and what a devnet applied
 #      before this directory dropped it still has (`dropped_objects` below);
-#   3. applies the manifests with the new images;
+#   3. applies the manifests with the new images and the time now as the genesis timestamp;
 #   4. waits until every pod is ready and the chain has grown by a few blocks.
 #
 # It acts only on the context and the namespace named on its command line, never on what
@@ -217,6 +217,7 @@ change_in_namespace "$namespace" delete -k "$devnet_dir" --ignore-not-found --ti
 delete_named "$dropped_objects_to_delete"
 delete_named "$volumes_to_delete"
 
+start_network_now
 apply_manifests "$namespace"
 wait_for_devnet "$namespace"
 

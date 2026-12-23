@@ -30,7 +30,9 @@
 #   render_manifests       after name_the_images: makes `work_dir` with the copy of this
 #                          directory (`devnet_dir`, `prover_dir`) that names the images, and
 #                          sets `metrics_port`
-#   build_and_push, apply_manifests, wait_for_devnet
+#   build_and_push
+#   start_network_now      before the apply that starts a new chain: stamps its genesis
+#   apply_manifests, wait_for_devnet
 
 # The variables above are the sourcing script's.
 # shellcheck disable=SC2154
@@ -263,6 +265,38 @@ read_metrics_port() {
     if [ "$num_blocks" -gt 0 ] && { [ -z "$metrics_port" ] || [ "$metrics_port" -eq 0 ]; }; then
         echo "config.yaml sets no METRICS_PORT, which is where the chain's height is read: set one, or give --blocks 0" >&2
         exit 1
+    fi
+}
+
+# Gives the copy of config.yaml the entry `<name>: "<value>"`, right after `data:`, in place of
+# the one it has, if any.
+set_network_setting() {
+    local entry="  $1: \"$2\"" config="$devnet_dir/config.yaml"
+    awk -v prefix="  $1: " -v entry="$entry" \
+        'index($0, prefix) == 1 { next } { print } /^data:$/{ print entry }' \
+        "$config" >"$config.new"
+    mv "$config.new" "$config"
+    if [ "$(grep -cxF "$entry" "$config")" != 1 ]; then
+        echo "config.yaml has no line 'data:' to give the network its $1 under" >&2
+        return 1
+    fi
+}
+
+# Stamps the genesis block of the development network about to be applied with the time now,
+# which is not the time the run began: the images are built and pushed in between. The testnet's
+# is compiled into the node, which refuses another.
+start_network_now() {
+    if ! grep -qxF '  DEVNET: "true"' "$devnet_dir/config.yaml"; then
+        echo "config.yaml sets no DEVNET \"true\": the nodes keep the testnet's genesis timestamp"
+        return 0
+    fi
+    genesis_timestamp=$(date +%s)
+    begin "stamp the genesis block with the time now"
+    set_network_setting GENESIS_TIMESTAMP "$genesis_timestamp"
+    if "$dry_run"; then
+        echo "would set: GENESIS_TIMESTAMP in config.yaml, to the time of the apply"
+    else
+        echo "GENESIS_TIMESTAMP: \"$genesis_timestamp\" is part of this network: keep it in config.yaml for every later apply"
     fi
 }
 

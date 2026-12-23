@@ -28,7 +28,9 @@ produces no blocks.
 The script also starts a late joiner and writes logs in `devnet-logs/`.
 Set `DATA_DIR=<dir>` to retain node state between runs. The node checks the
 storage format and network settings when opening its database. Start each new
-chain with a fresh directory on every node.
+chain with a fresh directory on every node. The run that starts a chain stamps the genesis
+block with its own time (`--genesis-timestamp`), which `DATA_DIR` keeps in the file
+`genesis-timestamp` for the runs that continue it.
 
 If startup reports `inconsistent stored chain`, stop the affected node and preserve its
 data directory for diagnosis. Restart only that node with an empty `--data-dir`, the same

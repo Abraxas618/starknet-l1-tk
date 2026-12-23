@@ -483,6 +483,7 @@ fn test_the_network_s_block_interval_and_start_difficulty_reach_every_pod() {
     let settings = [
         ("DEVNET", "true"),
         ("NETWORK", "7"),
+        ("GENESIS_TIMESTAMP", "1800000000"),
         ("SCHEME", "SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s"),
         ("BLOCK_INTERVAL_SECS", "60"),
         ("DIFFICULTY", "5000"),
@@ -499,6 +500,7 @@ fn test_the_network_s_block_interval_and_start_difficulty_reach_every_pod() {
     // All are of the same network.
     assert_eq!(producer.params, tx_simulator.params);
     assert_eq!(producer.params.network, NetworkId(7));
+    assert_eq!(producer.params.genesis_timestamp, 1_800_000_000);
     assert_eq!(
         producer.params.schemes,
         SchemeSet::new(&[

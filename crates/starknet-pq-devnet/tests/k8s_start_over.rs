@@ -14,6 +14,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Stands in for `kubectl`. It appends its arguments to `$STUB_DIR/calls`, answers the reads
 /// the script makes from `STUB_*` variables.
@@ -76,7 +77,11 @@ case "$1 $2" in
             exit 1
         fi
         ;;
-    "delete -k" | "delete persistentvolumeclaim/"* | "delete statefulset.apps/api" | "apply -k") ;;
+    "delete -k" | "delete persistentvolumeclaim/"* | "delete statefulset.apps/api") ;;
+    "apply -k")
+        # The genesis timestamp the applied manifests carry; the prover's have no config.yaml.
+        [ ! -e "$3/config.yaml" ] || grep 'GENESIS_TIMESTAMP:' "$3/config.yaml"
+        ;;
     *) echo "the stand-in for kubectl has no answer to: $*" >&2; exit 1 ;;
 esac
 "##;
@@ -109,6 +114,14 @@ const REGISTRY: &str = "registry.test:5000/team";
 /// What every call on the cluster starts with.
 const HERE: &str = "kubectl --context test-context --namespace test-namespace";
 const COPY: &str = "<copy of deploy/k8s>";
+
+/// The clock, in seconds since the Unix epoch, as `date +%s` prints it.
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
 
 fn repository_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -329,6 +342,7 @@ fn a_dry_run_prints_every_change_and_makes_none() {
         format!(
             "would run: {HERE} delete persistentvolumeclaim/data-producer-0 persistentvolumeclaim/data-tx-simulator-0 --ignore-not-found --timeout=1200s"
         ),
+        "would set: GENESIS_TIMESTAMP in config.yaml, to the time of the apply".to_string(),
         format!("would run: {HERE} apply -k {COPY}"),
     ];
     for workload in ["producer", "tx-simulator"] {
@@ -405,6 +419,7 @@ fn a_dry_run_with_the_prover_and_a_platform_prints_their_changes_too() {
         format!(
             "would run: {HERE} delete persistentvolumeclaim/data-producer-0 persistentvolumeclaim/data-tx-simulator-0 --ignore-not-found --timeout=90s"
         ),
+        "would set: GENESIS_TIMESTAMP in config.yaml, to the time of the apply".to_string(),
         format!("would run: {HERE} apply -k {COPY}"),
         format!("would run: {HERE} apply -k {COPY}/prover"),
     ];
@@ -610,6 +625,7 @@ fn typing_the_namespace_starts_over_in_order_and_waits_for_the_chain() {
     let kustomization = repository_root().join("deploy/k8s/kustomization.yaml");
     let kustomization_before = fs::read_to_string(&kustomization).unwrap();
 
+    let started = unix_seconds();
     let run = start_over(
         &named(&["--tag", "v1"]),
         "test-namespace\n",
@@ -619,6 +635,20 @@ fn typing_the_namespace_starts_over_in_order_and_waits_for_the_chain() {
 
     // The image is pushed before anything is deleted, and applied after the volumes are gone.
     assert_eq!(run.changes(), changes_of_a_whole_run("v1"));
+    // The applied config stamps the genesis block with a time of this run.
+    let genesis_timestamps: Vec<u64> = run
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("  GENESIS_TIMESTAMP: \"")?
+                .strip_suffix('"')
+        })
+        .map(|value| value.parse().unwrap())
+        .collect();
+    let [genesis_timestamp] = genesis_timestamps[..] else {
+        panic!("one genesis timestamp, got {genesis_timestamps:?}");
+    };
+    assert!((started..=unix_seconds()).contains(&genesis_timestamp));
 
     // Then every workload is waited for, and the height is read until it has grown by 3.
     let after_apply: Vec<&str> = run
@@ -655,6 +685,43 @@ fn typing_the_namespace_starts_over_in_order_and_waits_for_the_chain() {
         fs::read_to_string(&kustomization).unwrap(),
         kustomization_before
     );
+}
+
+#[test]
+fn only_a_development_network_is_stamped_with_the_time() {
+    let stamped = |config: &str| {
+        let devnet_dir = tempfile::tempdir().unwrap();
+        let config_file = devnet_dir.path().join("config.yaml");
+        fs::write(&config_file, config).unwrap();
+        let output = Process::new("bash")
+            .args([
+                "-euc",
+                ". deploy/k8s/devnet-steps.sh; devnet_dir=$1; dry_run=false; start_network_now",
+                "bash",
+            ])
+            .arg(devnet_dir.path())
+            .current_dir(repository_root())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        fs::read_to_string(&config_file).unwrap()
+    };
+    // The testnet's timestamp is the node's own, and the node refuses another.
+    for testnet in [
+        "data:\n  DEVNET: \"false\"\n",
+        "data:\n  PRODUCERS: \"3\"\n",
+    ] {
+        assert_eq!(stamped(testnet), testnet);
+    }
+    let started = unix_seconds();
+    let devnet =
+        stamped("data:\n  DEVNET: \"true\"\n  GENESIS_TIMESTAMP: \"5\"\n  PRODUCERS: \"3\"\n");
+    let genesis_timestamp: u64 = devnet
+        .strip_prefix("data:\n  GENESIS_TIMESTAMP: \"")
+        .and_then(|rest| rest.strip_suffix("\"\n  DEVNET: \"true\"\n  PRODUCERS: \"3\"\n"))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("the old timestamp replaced, got {devnet:?}"));
+    assert!((started..=unix_seconds()).contains(&genesis_timestamp));
 }
 
 #[test]

@@ -24,14 +24,31 @@
 # SIMULATOR_ID (stable instance number), SIMULATOR_SETTINGS (live JSON settings path),
 # API_PORT (the first producer serves the JSON-RPC API on 127.0.0.1:API_PORT; unset = no API), DATA_DIR (a directory
 # where every node keeps its chain and state, in a subdirectory of its own, and continues
-# from them on the next run; unset = in memory, every run starts from genesis).
+# from them on the next run; unset = in memory, every run starts from genesis). The genesis
+# block is stamped with the time of the run that starts the chain, which DATA_DIR keeps in the
+# file genesis-timestamp for the runs that continue it.
 #
 # Written for bash 3.2, the one macOS ships: no negative array indices, and arrays that may be
 # empty are expanded as ${array[@]+"${array[@]}"}, which `set -u` allows.
 set -euo pipefail
 
+# First of all, so that a relative DATA_DIR is one directory for this script and the nodes.
+cd "$(dirname "$0")/.."
+
 count=${1:-3}
-network_args=(--devnet --network 1 --difficulty "${DIFFICULTY:-90000000}"
+data_dir=${DATA_DIR:-}
+genesis_timestamp=$(date +%s)
+if [ -n "$data_dir" ]; then
+    genesis_file="$data_dir/genesis-timestamp"
+    if [ -s "$genesis_file" ]; then
+        genesis_timestamp=$(cat "$genesis_file")
+    else
+        mkdir -p "$data_dir"
+        echo "$genesis_timestamp" >"$genesis_file"
+    fi
+fi
+network_args=(--devnet --network 1 --genesis-timestamp "$genesis_timestamp"
+    --difficulty "${DIFFICULTY:-90000000}"
     --block-interval-secs "${BLOCK_INTERVAL_SECS:-10}")
 if [ -n "${MIN_PRICE:-}" ]; then
     network_args+=(--min-price "$MIN_PRICE")
@@ -44,7 +61,6 @@ base_port=${BASE_PORT:-9000}
 run_secs=${RUN_SECS:-0}
 late_joiner_after=${LATE_JOINER_AFTER_SECS:-60}
 txs_per_block=${TXS_PER_BLOCK:-5}
-data_dir=${DATA_DIR:-}
 tx_simulator_peer_count=${TX_SIMULATOR_PEERS:-1}
 miner_threads=${MINER_THREADS:-1}
 # How long a producer may take to write its cookie file.
@@ -61,7 +77,6 @@ if [ "$tx_simulator_peer_count" -lt 1 ] || [ "$tx_simulator_peer_count" -gt "$co
     exit 1
 fi
 
-cd "$(dirname "$0")/.."
 cargo build --release -p starknet-pq-devnet -p starknet-pq-tx-simulator
 node_bin=target/release/spq-devnet
 miner_bin=target/release/spq-miner

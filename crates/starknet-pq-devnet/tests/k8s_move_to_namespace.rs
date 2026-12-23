@@ -15,6 +15,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Stands in for `kubectl` on a cluster whose namespace `old` holds a devnet of network 7 with
 /// an Ingress, its issuer and its certificate. It appends its arguments to `$STUB_DIR/calls`
@@ -96,6 +97,8 @@ case "$1 $2" in
     "apply -k")
         # Whether the applied manifests carry a development network, and its number.
         grep -E '^  (DEVNET|NETWORK):' "$3/config.yaml" >>"$STUB_DIR/applied-networks" || true
+        # And the genesis timestamp.
+        grep 'GENESIS_TIMESTAMP:' "$3/config.yaml" >>"$STUB_DIR/applied-genesis" || true
         ;;
     "apply -f")
         case "$3" in
@@ -153,6 +156,14 @@ const OLD: &str = "kubectl --context test-context --namespace old";
 const NEW: &str = "kubectl --context test-context --namespace new";
 const COPY: &str = "<copy of deploy/k8s>";
 const INGRESS: &str = "<ingress file>";
+
+/// The clock, in seconds since the Unix epoch, as `date +%s` prints it.
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
 
 fn repository_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -452,6 +463,7 @@ fn a_dry_run_prints_every_change_and_makes_none() {
         ),
         format!("would run: docker push {TOOLS_IMAGE}"),
         "would run: kubectl --context test-context create namespace new".to_string(),
+        "would set: GENESIS_TIMESTAMP in config.yaml, to the time of the apply".to_string(),
         format!("would run: {NEW} apply -k {COPY}"),
     ];
     for workload in ["producer", "tx-simulator"] {
@@ -650,6 +662,7 @@ fn a_namespace_that_is_not_named_or_an_option_out_of_range_is_refused_before_any
 
 #[test]
 fn both_confirmations_start_the_new_network_move_the_address_and_delete_the_old_namespace() {
+    let started = unix_seconds();
     let run = move_devnet(&BUILD_ARGS, Ingress::ReservedAddress, "new\nold\n", &[]);
     assert_eq!(run.exit_code, 0, "{}", run.stderr);
 
@@ -663,6 +676,14 @@ fn both_confirmations_start_the_new_network_move_the_address_and_delete_the_old_
         run.kept("applied-networks"),
         "  DEVNET: \"true\"\n  NETWORK: \"8\"\n"
     );
+    // And a genesis block stamped during the run.
+    let applied_genesis = run.kept("applied-genesis");
+    let genesis_timestamp: u64 = applied_genesis
+        .strip_prefix("  GENESIS_TIMESTAMP: \"")
+        .and_then(|rest| rest.strip_suffix("\"\n"))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("one genesis timestamp, got {applied_genesis:?}"));
+    assert!((started..=unix_seconds()).contains(&genesis_timestamp));
     // Both networks were shown side by side before the first question.
     let table: Vec<&str> = run
         .stdout

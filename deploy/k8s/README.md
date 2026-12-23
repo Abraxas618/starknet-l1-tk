@@ -123,9 +123,9 @@ named, with what the failing command printed.
 - `--platform linux/amd64` builds for a cluster of x86-64 machines from an Apple silicon
   laptop. `--tag`, `--blocks` and `--timeout-secs` are described at the top of the script.
 
-It does not set `config.yaml` (below) or apply `pod-monitoring.yaml` or `api-ingress.yaml`,
-and of the miner of "A devnet deployed before the miner was on the mining calls" it deletes
-the StatefulSet alone, not its Service or volume. By hand, the steps are:
+Of `config.yaml` (below) it sets `GENESIS_TIMESTAMP` alone. It does not apply
+`pod-monitoring.yaml` or `api-ingress.yaml`, and of the miner of "A devnet deployed before the
+miner was on the mining calls" it deletes the StatefulSet alone, not its Service or volume. By hand, the steps are:
 
 ```
 # From the repository root. The build argument is the commit the API's spq_getNetwork reports.
@@ -153,6 +153,12 @@ other values, add any of these to `config.yaml`; each must be the same on every 
 changing one starts a different chain:
 
 - `NETWORK`: any number; processes of different networks refuse each other. Default 1.
+- `GENESIS_TIMESTAMP`: the genesis block's timestamp, in seconds since the Unix epoch: when the
+  network starts. `start-devnet-over.sh` and `move-devnet-to-namespace.sh` set a development
+  network's to the time they apply, in their copy of `config.yaml`, and print it. Add the line
+  they print to your `config.yaml` before any later `kubectl apply -k`: without it the pods
+  restart on another genesis block, which their volumes refuse. A first deployment by hand
+  sets it to `date +%s`. Default 1762000000. The testnet's is compiled into the node.
 - `SCHEME`: the signature schemes, names separated by commas. Default all four:
   `SLH-DSA-SHA2-128s`, `SLH-BLAKE2s-128s`, `SLH-BLAKE2s-128f` and `SLH-DSA-SHA2-128f`.
 - `BLOCK_INTERVAL_SECS`: see "Tune" below. Default 20.
@@ -730,8 +736,8 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   the others, with a miner of its own; restart the transaction simulator (`kubectl delete pod
   tx-simulator-0`) so it dials the new one. Blocks come faster until the period ends, then the
   difficulty takes the new miner in.
-- **Start over** with fresh volumes when changing `BLOCK_INTERVAL_SECS`, `DIFFICULTY`,
-  `MIN_PRICE`, `MAX_PRICE`, `SCHEME`, `NETWORK`, genesis accounts, delay parameters, block limits or
+- **Start over** with fresh volumes when changing `GENESIS_TIMESTAMP`, `BLOCK_INTERVAL_SECS`,
+  `DIFFICULTY`, `MIN_PRICE`, `MAX_PRICE`, `SCHEME`, `NETWORK`, genesis accounts, delay parameters, block limits or
   storage format. Also start over if a build changes circuit keys under the same proof
   format tag. No pod detects that change (see "Deploy the prover").
   An incompatible volume puts a pod in a restart loop. A different genesis hash, including
@@ -747,6 +753,7 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   kubectl delete -n <namespace> -k .
   kubectl delete -n <namespace> pvc -l app=spq-producer
   kubectl delete -n <namespace> pvc -l app=spq-tx-simulator
+  # Set GENESIS_TIMESTAMP in config.yaml to the output of `date +%s`, then:
   kubectl apply -n <namespace> -k .
   ```
   On a devnet deployed before the transaction simulator was renamed, or before the miners ran
@@ -773,7 +780,7 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
 - The miner works on a simulated Bitcoin mining job inside the binary. No Bitcoin node or
   pool is involved.
 - Processes started with different block intervals, or one of them with a fixed difficulty,
-  can still connect. The genesis block binds the network id, starting target, both price bounds,
+  can still connect. The genesis block binds the network id, its timestamp, starting target, both price bounds,
   signature schemes, funded accounts, delay parameters and block limits. The difficulty
   adjustment is separate. These processes agree on the first
   60 blocks, then each drops the other for a wrong target, again at every redial. Every pod

@@ -311,16 +311,10 @@ if ! "$resume"; then
     advice_on_failure="$old_namespace was not touched. To remove the namespace this run made: $remove_new_namespace"
 
     begin "give the new network the number $new_network"
-    # A network of a number of its own is a development network. Both lines, in place of the ones
-    # config.yaml has, if it has them, right after `data:`.
-    awk -v devnet='  DEVNET: "true"' -v network="  NETWORK: \"$new_network\"" \
-        '/^  (DEVNET|NETWORK): /{ next } { print } /^data:$/{ print devnet; print network }' \
-        "$devnet_dir/config.yaml" >"$devnet_dir/config.yaml.new"
-    mv "$devnet_dir/config.yaml.new" "$devnet_dir/config.yaml"
-    if [ "$(grep -c "^  NETWORK: \"$new_network\"\$" "$devnet_dir/config.yaml")" != 1 ]; then
-        echo "config.yaml has no line 'data:' to give the new network its number under" >&2
-        exit 1
-    fi
+    set_network_setting NETWORK "$new_network"
+    # A network of a number of its own is a development network.
+    set_network_setting DEVNET true
+    start_network_now
     apply_manifests "$new_namespace"
 fi
 
