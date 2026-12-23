@@ -1,3 +1,6 @@
+use std::time::Instant;
+
+use starknet_pq_api::api_counters::ApiCounters;
 use starknet_pq_ledger_core::GasAmount;
 use starknet_pq_p2p::hash::{Address, Digest};
 use starknet_pq_p2p::refusal_counts::RefusalCounts;
@@ -601,6 +604,73 @@ fn a_mining_port_exposes_every_count_under_its_label() {
     );
 }
 
+#[test]
+fn an_api_exposes_every_count_under_its_label() {
+    let counters = ApiCounters::default();
+    let now = Instant::now();
+    counters.count_call(ApiMethod::GetHead, Duration::from_millis(1));
+    counters.count_call(ApiMethod::GetHead, Duration::from_millis(6_000));
+    counters.count_sender(Address::from([1; 32]), now);
+    let counts = ApiCounts {
+        submissions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        ..counters.counts(now)
+    };
+    let exposition = render_api(&counts);
+    let samples: Vec<&str> = exposition
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    // Twelve bounds, the unbounded bucket, the sum and the count of each of seven methods,
+    // the second of which was called.
+    assert_eq!(samples.len(), 7 * 15 + 11 + 1);
+    assert_eq!(
+        samples[14],
+        "spq_api_call_seconds_count{method=\"spq_getNetwork\"} 0"
+    );
+    assert_eq!(
+        samples[15],
+        "spq_api_call_seconds_bucket{method=\"spq_getHead\",le=\"0.001\"} 1"
+    );
+    assert_eq!(
+        samples[26..30],
+        [
+            "spq_api_call_seconds_bucket{method=\"spq_getHead\",le=\"5\"} 1",
+            "spq_api_call_seconds_bucket{method=\"spq_getHead\",le=\"+Inf\"} 2",
+            "spq_api_call_seconds_sum{method=\"spq_getHead\"} 6.001",
+            "spq_api_call_seconds_count{method=\"spq_getHead\"} 2",
+        ]
+    );
+    assert_eq!(
+        samples[7 * 15..],
+        [
+            "spq_api_submissions_total{outcome=\"pool\"} 1",
+            "spq_api_submissions_total{outcome=\"included\"} 2",
+            "spq_api_submissions_total{outcome=\"malformed\"} 3",
+            "spq_api_submissions_total{outcome=\"authorization\"} 4",
+            "spq_api_submissions_total{outcome=\"nonce\"} 5",
+            "spq_api_submissions_total{outcome=\"insufficient_funds\"} 6",
+            "spq_api_submissions_total{outcome=\"price\"} 7",
+            "spq_api_submissions_total{outcome=\"pool_full\"} 8",
+            "spq_api_submissions_total{outcome=\"replacement\"} 9",
+            "spq_api_submissions_total{outcome=\"rule_not_met\"} 10",
+            "spq_api_submissions_total{outcome=\"internal\"} 11",
+            "spq_api_recent_senders 1",
+        ]
+    );
+    let declared: Vec<&str> = exposition
+        .lines()
+        .filter(|line| line.starts_with("# TYPE "))
+        .collect();
+    assert_eq!(
+        declared,
+        [
+            "# TYPE spq_api_call_seconds histogram",
+            "# TYPE spq_api_submissions_total counter",
+            "# TYPE spq_api_recent_senders gauge",
+        ]
+    );
+}
+
 /// The dashboard in `deploy/k8s/dashboard.json` queries metrics by name: every `spq_` name
 /// in it must be one a process exposes, or its panel stays empty without anyone noticing. The
 /// transaction simulator's own, `spq_tx_simulator_`, are its crate's to check.
@@ -611,6 +681,7 @@ fn the_dashboard_queries_only_metrics_a_process_exposes() {
         ..snapshot(Some(head_header()))
     };
     let mut exposition = render(&info(Role::TxSimulator), &everything);
+    exposition.push_str(&render_api(&ApiCounters::default().counts(Instant::now())));
     exposition.push_str(&render_mining_port(&MiningCounts::default()));
     let miner_info = MinerInfo {
         num_threads: NonZeroU16::MIN,

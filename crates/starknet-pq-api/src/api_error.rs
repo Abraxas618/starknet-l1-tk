@@ -2,7 +2,9 @@
 //! wallet acts on the code and never on the words.
 
 use jsonrpsee::types::ErrorObjectOwned;
-use jsonrpsee::types::error::{INTERNAL_ERROR_CODE, INTERNAL_ERROR_MSG};
+use jsonrpsee::types::error::{
+    INTERNAL_ERROR_CODE, INTERNAL_ERROR_MSG, INVALID_PARAMS_CODE, INVALID_PARAMS_MSG,
+};
 use serde_json::{Value, json};
 use starknet_pq_ledger_core::Nonce;
 use starknet_pq_net::service::{BlockReadError, ServiceStopped};
@@ -27,6 +29,8 @@ pub enum Role {
 /// A JSON-RPC failure. Clients branch on the code and use the optional data for details.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
+    /// The parameters are not those of the method.
+    InvalidParams,
     /// The submitted bytes do not decode to one complete transaction.
     MalformedTransaction,
     /// A signature does not verify over the network-bound transaction hash.
@@ -103,6 +107,7 @@ impl ApiError {
     /// Numeric JSON-RPC error code.
     pub const fn code(&self) -> i32 {
         match self {
+            Self::InvalidParams => INVALID_PARAMS_CODE,
             Self::MalformedTransaction => 1,
             Self::InvalidSignature { .. } => 2,
             Self::DuplicateSigner { .. } => 3,
@@ -141,6 +146,7 @@ impl ApiError {
     /// Error name sent in the JSON-RPC message field.
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::InvalidParams => INVALID_PARAMS_MSG,
             Self::MalformedTransaction => "MALFORMED_TRANSACTION",
             Self::InvalidSignature { .. } => "INVALID_SIGNATURE",
             Self::DuplicateSigner { .. } => "DUPLICATE_SIGNER",
@@ -220,7 +226,8 @@ impl ApiError {
             }
             Self::HeadMoved { head } => Some(json!({"head":head})),
             Self::WrongPath { path } => Some(json!({"path":path})),
-            Self::MalformedTransaction
+            Self::InvalidParams
+            | Self::MalformedTransaction
             | Self::InvalidTripletIndex
             | Self::InsufficientFunds
             | Self::ArithmeticOverflow

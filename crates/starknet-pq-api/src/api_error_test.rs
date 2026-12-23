@@ -21,6 +21,7 @@ fn errors() -> Vec<(ApiError, i32, &'static str, Option<Value>)> {
     let pool_tx_hash = TxHash(Digest([2; 32]));
     let replacement = Some(json!({"pool_tx_hash": format!("0x{}", "02".repeat(32))}));
     vec![
+        (ApiError::InvalidParams, -32602, "Invalid params", None),
         (
             ApiError::MalformedTransaction,
             1,
@@ -260,10 +261,11 @@ fn no_two_reasons_share_a_code_and_none_is_a_code_json_rpc_reserves() {
     let distinct_codes: std::collections::BTreeSet<i32> =
         codes.iter().map(|(code, _)| *code).collect();
     assert_eq!(distinct_codes.len(), codes.len(), "{codes:?}");
-    // JSON-RPC reserves -32768 to -32000; only the internal error is one of them.
+    // JSON-RPC reserves -32768 to -32000; only the two errors it defines are of them.
     for (code, name) in codes {
         assert!(
-            !(-32768..=-32000).contains(&code) || name == "Internal error",
+            !(-32768..=-32000).contains(&code)
+                || ["Internal error", "Invalid params"].contains(&name),
             "{name} has the reserved code {code}"
         );
     }

@@ -26,6 +26,8 @@
 //! - [`http_layer`]: the paths, the health check and the CORS headers in front of the methods.
 //! - [`path_rules`]: which methods each JSON-RPC path serves.
 //! - [`api_server`]: the server and its limits.
+//! - [`api_counters`]: the time its calls took, the outcomes of submissions and, with
+//!   [`sender_window`], how many accounts sent one lately.
 //!
 //! The calls of mining pools (design §6.8) are served apart, on a port of their own that asks
 //! its callers for a credential:
@@ -45,6 +47,7 @@
 //! - [`mining_server`]: their server.
 //! - [`node_build`]: `getnetworkinfo`, which tells a caller the node's build and connections.
 
+pub mod api_counters;
 pub mod api_error;
 pub mod api_server;
 pub mod aux_calls;
@@ -67,3 +70,4 @@ pub mod node_build;
 pub mod path_rules;
 pub mod policy_state_result;
 pub mod rpc_methods;
+pub mod sender_window;

@@ -2653,6 +2653,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "starknet-pq-ledger-core",
+ "starknet-pq-metrics",
  "starknet-pq-net",
  "starknet-pq-p2p",
  "starknet-pq-pow",

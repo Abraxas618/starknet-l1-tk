@@ -9,6 +9,7 @@ use core::num::NonZeroU16;
 use std::io;
 use std::time::Duration;
 
+use starknet_pq_api::api_counters::{ApiCounts, ApiMethod, SubmitAnswer};
 use starknet_pq_api::mining_counters::{
     CalledMethod, MiningCounts, RequestRefusal, SubmissionOutcome,
 };
@@ -168,18 +169,33 @@ impl Exposition {
     /// sum and the count.
     pub fn histogram(&mut self, name: &str, help: &str, histogram: &Histogram) {
         self.open(name, "histogram", help);
+        self.histogram_samples(name, "", histogram);
+    }
+
+    /// The samples of one histogram of the metric `name`, `labels` being what tells it from
+    /// the metric's others, or empty for its only one.
+    fn histogram_samples(&mut self, name: &str, labels: &str, histogram: &Histogram) {
         let bucket = format!("{name}_bucket");
+        let separator = if labels.is_empty() { "" } else { "," };
         for (upper_bound_ms, cumulative_count) in histogram.cumulative_counts() {
-            let labels = format!("le=\"{}\"", seconds_from_millis(upper_bound_ms));
-            self.sample(&bucket, &labels, cumulative_count);
+            let upper_bound = seconds_from_millis(upper_bound_ms);
+            self.sample(
+                &bucket,
+                &format!("{labels}{separator}le=\"{upper_bound}\""),
+                cumulative_count,
+            );
         }
-        self.sample(&bucket, "le=\"+Inf\"", histogram.count());
+        self.sample(
+            &bucket,
+            &format!("{labels}{separator}le=\"+Inf\""),
+            histogram.count(),
+        );
         self.sample(
             &format!("{name}_sum"),
-            "",
+            labels,
             seconds_from_millis(histogram.sum_ms()),
         );
-        self.sample(&format!("{name}_count"), "", histogram.count());
+        self.sample(&format!("{name}_count"), labels, histogram.count());
     }
 
     /// One histogram per kind of message: the time its messages took from being queued to a
@@ -244,6 +260,36 @@ impl Exposition {
             }
         }
     }
+}
+
+/// The figures of the JSON-RPC API, for a process that serves it.
+pub fn render_api(counts: &ApiCounts) -> String {
+    let mut out = Exposition::new();
+    let name = "spq_api_call_seconds";
+    out.open(
+        name,
+        "histogram",
+        "Time from an API method being called to its answer, by method.",
+    );
+    for (method, call_times) in ApiMethod::ALL.into_iter().zip(&counts.call_times) {
+        out.histogram_samples(name, &format!("method=\"{}\"", method.name()), call_times);
+    }
+    let name = "spq_api_submissions_total";
+    out.open(
+        name,
+        "counter",
+        "Transactions submitted to the API, by outcome: pool or included, where the node holds \
+         it; else the kind of the error.",
+    );
+    for (answer, count) in SubmitAnswer::ALL.into_iter().zip(counts.submissions) {
+        out.sample(name, &format!("outcome=\"{}\"", answer.label()), count);
+    }
+    out.gauge(
+        "spq_api_recent_senders",
+        "Accounts whose transaction, submitted to this API, entered the pool in the last hour.",
+        counts.num_recent_senders,
+    );
+    out.0
 }
 
 /// The counts of a mining calls' port in the Prometheus text exposition format: what a

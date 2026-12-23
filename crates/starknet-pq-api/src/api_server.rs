@@ -2,6 +2,8 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Instant;
 
 use jsonrpsee::core::middleware::RpcServiceBuilder;
 use jsonrpsee::server::{BatchRequestConfig, Server, ServerConfig, ServerHandle};
@@ -10,6 +12,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tracing::info;
 
+use crate::api_counters::{ApiCounters, ApiCounts};
 use crate::http_layer::ApiHttpLayer;
 use crate::network_info::NetworkInfo;
 use crate::path_rules::PathRulesLayer;
@@ -48,12 +51,18 @@ impl Default for ApiLimits {
 pub struct ApiServer {
     local_addr: SocketAddr,
     server: ServerHandle,
+    counters: Arc<ApiCounters>,
 }
 
 impl ApiServer {
     /// The address the server listens on.
     pub const fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// What the server's methods were asked and answered so far.
+    pub fn counts(&self) -> ApiCounts {
+        self.counters.counts(Instant::now())
     }
 
     /// Stops the server and waits until its connections have closed.
@@ -77,7 +86,13 @@ pub fn serve(
     limits: ApiLimits,
 ) -> io::Result<ApiServer> {
     let local_addr = listener.local_addr()?;
-    let methods = rpc_module(node.clone(), network, limits.max_signature_checks)?;
+    let counters = Arc::new(ApiCounters::default());
+    let methods = rpc_module(
+        node.clone(),
+        network,
+        limits.max_signature_checks,
+        Arc::clone(&counters),
+    )?;
     let config = ServerConfig::builder()
         .http_only()
         .max_connections(limits.max_connections)
@@ -93,7 +108,11 @@ pub fn serve(
         .build_from_tcp(listener.into_std()?)?;
     let server = server.start(methods);
     info!(target: "api", %local_addr, "API listening");
-    Ok(ApiServer { local_addr, server })
+    Ok(ApiServer {
+        local_addr,
+        server,
+        counters,
+    })
 }
 
 pub(crate) fn concurrency_limit(name: &str, limit: usize) -> io::Result<Semaphore> {

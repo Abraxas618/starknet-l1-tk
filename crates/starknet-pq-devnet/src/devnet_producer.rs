@@ -40,7 +40,7 @@ use crate::chain_params::{
 use crate::difficulty_adjustment::DifficultyAdjustment;
 use crate::metrics_endpoint::{
     ACCEPT_RETRY_DELAY, MAX_CONCURRENT_SCRAPES, MetricsSnapshot, ProcessInfo, Role, answer_scrape,
-    next_scrape, render, render_mining_port,
+    next_scrape, render, render_api, render_mining_port,
 };
 use crate::mining_rpc_config::MiningRpcConfig;
 use crate::testnet_preset::{
@@ -547,6 +547,9 @@ pub async fn run_with(
                         // Beyond the slots the connection is dropped: the scraper asks again.
                         if let Ok(slot) = Arc::clone(&scrape_slots).try_acquire_owned() {
                             let mut metrics = render(&info, &producer.metrics_snapshot().await?);
+                            if let Some(api_server) = &api_server {
+                                metrics.push_str(&render_api(&api_server.counts()));
+                            }
                             if mining.is_some() {
                                 metrics.push_str(&render_mining_port(&mining_counters.counts()));
                             }

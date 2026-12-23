@@ -2500,7 +2500,7 @@ or body takes longer is closed without an answer, so one that is open and sends 
 seconds. The value is the default of Bitcoin Core's `-rpcservertimeout`, which there is the longest a connection
 may be silent; here a request is bounded as a whole, at twice that. The port counts, for the process's
 metrics, its calls by method, each `submitauxblock` by its outcome (stored, or the one reason it was not), and
-the requests it refused before it read a method, by reason (`mining_counters`). The two calls are built on it (`aux_calls`), and a devnet node's port serves them. `createauxblock`
+the requests it refused before it read a method, by reason (`mining_counters`). The API counts, for the same metrics, the time its methods took, each submission by its outcome, and the accounts whose transaction the pool took from it in the last hour, without naming one (`api_counters`). The two calls are built on it (`aux_calls`), and a devnet node's port serves them. `createauxblock`
 takes one string, the address as the API writes it (`0x` and 64 lowercase hex digits; -5 otherwise), and answers
 Namecoin's seven fields, the full target under the name `target`, or under `_target` on a port told so
 (`aux_calls::TargetName`; `--mining-target-name` on a devnet node): Namecoin Core answers `_target`, and Dogecoin

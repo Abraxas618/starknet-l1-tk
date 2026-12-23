@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use starknet_pq_api::api_counters::{ApiMethod, SubmitAnswer};
 use starknet_pq_api::hex_param::from_hex;
 use starknet_pq_devnet::chain_params::{
     CHAIN_ID, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, FUNDED_BALANCE, FundedAccounts,
@@ -1009,8 +1010,12 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
     // --- Batches: answered call by call, up to the cap.
     let head_call = |id: usize| json!({"jsonrpc": "2.0", "id": id, "method": "spq_getHead"});
     let batch = Value::Array((0..50).map(head_call).collect());
+    let num_head_calls = || api_server.counts().call_times[ApiMethod::GetHead as usize].count();
+    let num_head_calls_before = num_head_calls();
     let answer = http(api, "POST", "/v0", &[], Some(&batch.to_string())).await;
     let answers: Value = serde_json::from_str(&answer.body).unwrap();
+    // The batch is counted call by call.
+    assert_eq!(num_head_calls() - num_head_calls_before, 50);
     assert_eq!(answers.as_array().unwrap().len(), 50);
     assert!(
         answers
@@ -1113,6 +1118,32 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
         .await
         .0,
         -32602
+    );
+
+    let counts = api_server.counts();
+    // The payer alone had a transaction pooled.
+    assert_eq!(counts.num_recent_senders, 1);
+    let num_calls = |method: ApiMethod| counts.call_times[method as usize].count();
+    // Every submission that reached the method is counted once, under its outcome.
+    let answers = [
+        (SubmitAnswer::Pool, 2),
+        (SubmitAnswer::Included, 1),
+        (SubmitAnswer::Malformed, 5),
+        (SubmitAnswer::Authorization, 6),
+        (SubmitAnswer::Nonce, 3),
+        (SubmitAnswer::InsufficientFunds, 1),
+        (SubmitAnswer::Price, 2),
+        (SubmitAnswer::PoolFull, 0),
+        (SubmitAnswer::Replacement, 2),
+        (SubmitAnswer::RuleNotMet, 1),
+        (SubmitAnswer::Internal, 0),
+    ];
+    for ((answer, count), counted) in answers.into_iter().zip(counts.submissions) {
+        assert_eq!(counted, count, "{answer:?}");
+    }
+    assert_eq!(
+        counts.submissions.iter().sum::<u64>(),
+        num_calls(ApiMethod::SubmitTransaction)
     );
 
     api_server.stop().await;

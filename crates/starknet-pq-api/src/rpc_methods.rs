@@ -2,11 +2,12 @@
 
 use std::io;
 use std::sync::Arc;
+use std::time::Instant;
 
 use jsonrpsee::RpcModule;
 use jsonrpsee::core::RegisterMethodError;
-use jsonrpsee::types::error::ErrorCode;
 use jsonrpsee::types::{ErrorObjectOwned, Params};
+use serde::Serialize;
 use starknet_pq_ledger_core::{
     AlertTransitionError, DecodeError, PolicyAction, PolicyChangeError, PreparationError,
     RoleListError, SignaturePosition, SignerError, TransactionDecodeError, TxBodyError,
@@ -20,6 +21,7 @@ use starknet_pq_p2p::tx_execution::TxFailure;
 use tokio::sync::Semaphore;
 use tracing::debug;
 
+use crate::api_counters::{ApiCounters, ApiMethod, SubmitAnswer};
 use crate::api_error::{ApiError, Role};
 use crate::api_server::concurrency_limit;
 use crate::hex_param::{DigestParam, from_hex};
@@ -36,7 +38,7 @@ pub(crate) const GET_NETWORK: &str = "spq_getNetwork";
 /// The canonical head.
 pub(crate) const GET_HEAD: &str = "spq_getHead";
 /// The current chain and competing blocks at one head.
-const GET_FORKS: &str = "spq_getForks";
+pub(crate) const GET_FORKS: &str = "spq_getForks";
 /// An account's record and policy state at one head.
 pub(crate) const GET_ACCOUNT: &str = "spq_getAccount";
 /// Hands the node a transaction.
@@ -53,10 +55,12 @@ pub struct ApiContext {
     /// One permit per signature being verified: a submission waits for one, so submissions
     /// cannot take every core.
     signature_checks: Arc<Semaphore>,
+    counters: Arc<ApiCounters>,
 }
 
 /// The API's methods on `node`, answering `spq_getNetwork` with `network` and verifying at
-/// most `max_signature_checks` submitted signatures at once.
+/// most `max_signature_checks` submitted signatures at once. The calls are counted in
+/// `counters`.
 ///
 /// # Errors
 ///
@@ -65,6 +69,7 @@ pub fn rpc_module(
     node: NodeHandle,
     network: NetworkInfo,
     max_signature_checks: usize,
+    counters: Arc<ApiCounters>,
 ) -> io::Result<RpcModule<ApiContext>> {
     let mut module = RpcModule::new(ApiContext {
         node,
@@ -73,62 +78,86 @@ pub fn rpc_module(
             "max_signature_checks",
             max_signature_checks,
         )?),
+        counters,
     });
     register_methods(&mut module).map_err(io::Error::other)?;
     Ok(module)
 }
 
 fn register_methods(module: &mut RpcModule<ApiContext>) -> Result<(), RegisterMethodError> {
-    module.register_async_method(
-        GET_NETWORK,
-        |params: Params<'static>, context, _| async move {
+    register_method(
+        module,
+        ApiMethod::GetNetwork,
+        |context, params| async move {
             params.parse::<Option<NoParams>>()?;
-            Ok::<_, ErrorObjectOwned>(context.network.clone())
+            Ok(context.network.clone())
         },
     )?;
-    module.register_async_method(GET_HEAD, |params: Params<'static>, context, _| async move {
+    register_method(module, ApiMethod::GetHead, |context, params| async move {
         params.parse::<Option<NoParams>>()?;
-        Ok::<_, ErrorObjectOwned>(get_head(&context).await?)
+        Ok(get_head(&context).await?)
     })?;
-    module.register_async_method(
-        GET_FORKS,
-        |params: Params<'static>, context, _| async move {
-            let range = params.parse::<ForkParams>()?.range;
-            let forks = context.node.forks(range).await.map_err(ApiError::from)?;
-            Ok::<_, ErrorObjectOwned>(ForksResult::from(forks))
-        },
-    )?;
-    module.register_async_method(
-        GET_ACCOUNT,
-        |params: Params<'static>, context, _| async move {
+    register_method(module, ApiMethod::GetForks, |context, params| async move {
+        let range = params.parse::<ForkParams>()?.range;
+        let forks = context.node.forks(range).await.map_err(ApiError::from)?;
+        Ok(ForksResult::from(forks))
+    })?;
+    register_method(
+        module,
+        ApiMethod::GetAccount,
+        |context, params| async move {
             let params = params.parse::<AccountParams>()?;
-            Ok::<_, ErrorObjectOwned>(get_account(&context, params).await?)
+            Ok(get_account(&context, params).await?)
         },
     )?;
-    module.register_async_method(
-        SUBMIT_TRANSACTION,
-        |params: Params<'static>, context, _| async move {
-            let params = params.parse::<SubmitParams>().map_err(|error| {
-                debug!(target: "api", ?error, "invalid submission parameters");
-                ErrorCode::InvalidParams
-            })?;
-            submit_transaction(&context, params).await
+    register_method(
+        module,
+        ApiMethod::SubmitTransaction,
+        |context, params| async move {
+            let submitted = submit_transaction(&context, &params).await;
+            context.counters.count_submission(match &submitted {
+                Ok(result) => SubmitAnswer::from(result.status),
+                Err(error) => SubmitAnswer::from(error),
+            });
+            Ok(submitted?)
         },
     )?;
-    module.register_async_method(
-        GET_TRANSACTION_STATUS,
-        |params: Params<'static>, context, _| async move {
+    register_method(
+        module,
+        ApiMethod::GetTransactionStatus,
+        |context, params| async move {
             let params = params.parse::<StatusParams>()?;
-            Ok::<_, ErrorObjectOwned>(get_transaction_status(&context, params).await?)
+            Ok(get_transaction_status(&context, params).await?)
         },
     )?;
-    module.register_async_method(
-        GET_BLOCK,
-        |params: Params<'static>, context, _| async move {
-            let params = params.parse::<BlockParams>()?;
-            Ok::<_, ErrorObjectOwned>(get_block(&context, params).await?)
-        },
-    )?;
+    register_method(module, ApiMethod::GetBlock, |context, params| async move {
+        let params = params.parse::<BlockParams>()?;
+        Ok(get_block(&context, params).await?)
+    })
+}
+
+/// Registers `method`, answered by `answer`, with the time each call takes counted. The count
+/// is here and not in a layer in front of the methods, which does not see the calls of a batch
+/// one by one.
+fn register_method<Answer, Answering, Answered>(
+    module: &mut RpcModule<ApiContext>,
+    method: ApiMethod,
+    answer: Answer,
+) -> Result<(), RegisterMethodError>
+where
+    Answer: Fn(Arc<ApiContext>, Params<'static>) -> Answering + Clone + Send + Sync + 'static,
+    Answering: Future<Output = Result<Answered, ErrorObjectOwned>> + Send + 'static,
+    Answered: Serialize + Clone + Send + 'static,
+{
+    module.register_async_method(method.name(), move |params, context, _| {
+        let started = Instant::now();
+        let answering = answer(Arc::clone(&context), params);
+        async move {
+            let answered = answering.await;
+            context.counters.count_call(method, started.elapsed());
+            answered
+        }
+    })?;
     Ok(())
 }
 
@@ -343,11 +372,15 @@ fn rule_error(action: PolicyAction, failure: TxFailure) -> ApiError {
 
 async fn submit_transaction(
     context: &ApiContext,
-    params: SubmitParams,
-) -> Result<SubmitResult, ErrorObjectOwned> {
+    params: &Params<'static>,
+) -> Result<SubmitResult, ApiError> {
+    let params = params.parse::<SubmitParams>().map_err(|error| {
+        debug!(target: "api", ?error, "invalid submission parameters");
+        ApiError::InvalidParams
+    })?;
     let bytes = from_hex(&params.transaction, MAX_TRANSACTION_BYTES).map_err(|error| {
         debug!(target: "api", %error, "invalid transaction hex");
-        ErrorCode::InvalidParams
+        ApiError::InvalidParams
     })?;
     let transaction = Transaction::decode_exact(&bytes).map_err(|error| {
         debug!(target: "api", %error, "malformed transaction");
@@ -362,6 +395,7 @@ async fn submit_transaction(
             TransactionDecodeError::Encoding(_) => ApiError::MalformedTransaction,
         }
     })?;
+    let sender = transaction.body.sender;
     let action = transaction.body.action.policy_action();
     let network = context.network.network_id;
     let rules = context.node.admission_rules();
@@ -382,8 +416,7 @@ async fn submit_transaction(
     if let Some(outcome) = context
         .node
         .outcome_before_authorization(transaction.clone())
-        .await
-        .map_err(ApiError::from)?
+        .await?
     {
         return submit_result(tx_hash, action, outcome);
     }
@@ -408,11 +441,12 @@ async fn submit_transaction(
         reason: format!("signature verification task failed: {error}"),
     })?;
     verifies.map_err(|error| signature_error(action, error))?;
-    let outcome = context
-        .node
-        .submit_transaction(transaction)
-        .await
-        .map_err(ApiError::from)?;
+    let outcome = context.node.submit_transaction(transaction).await?;
+    // Here alone: the answers above come before the signatures are looked at, so counting
+    // their senders would let a caller make senders up.
+    if outcome == SubmitOutcome::Pool {
+        context.counters.count_sender(sender, Instant::now());
+    }
     submit_result(tx_hash, action, outcome)
 }
 
@@ -420,18 +454,17 @@ fn submit_result(
     tx_hash: TxHash,
     action: PolicyAction,
     outcome: SubmitOutcome,
-) -> Result<SubmitResult, ErrorObjectOwned> {
+) -> Result<SubmitResult, ApiError> {
     let status = match outcome {
         SubmitOutcome::Pool => StatusName::Pool,
         SubmitOutcome::AlreadyIncluded => StatusName::Included,
-        SubmitOutcome::Refused(refusal) => return Err(refusal_error(refusal, action).into()),
+        SubmitOutcome::Refused(refusal) => return Err(refusal_error(refusal, action)),
         SubmitOutcome::InvalidSignature => {
             return Err(ApiError::Internal {
                 reason: "the node rejected a signature that passed native verification".to_owned(),
-            }
-            .into());
+            });
         }
-        SubmitOutcome::NeverIncludable(failure) => return Err(rule_error(action, failure).into()),
+        SubmitOutcome::NeverIncludable(failure) => return Err(rule_error(action, failure)),
     };
     Ok(SubmitResult::new(tx_hash, status))
 }
