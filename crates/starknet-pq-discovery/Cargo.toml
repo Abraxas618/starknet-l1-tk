@@ -1,0 +1,17 @@
+[package]
+name = "starknet-pq-discovery"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Starknet L1 peer discovery without I/O: peer addresses, their encoding and their network groups"
+
+[dependencies]
+starknet-pq-primitives = { path = "../starknet-pq-primitives" }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

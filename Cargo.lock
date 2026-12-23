@@ -2706,6 +2706,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "starknet-pq-discovery"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "starknet-pq-primitives",
+]
+
+[[package]]
 name = "starknet-pq-key-file"
 version = "0.1.0"
 dependencies = [

@@ -103,6 +103,7 @@ for wallet, explorer and mining calls.
 | `crates/starknet-pq-pow` | Proof of work: the merge-mined AuxPoW and its check, targets and work, a simulated mining job. |
 | `crates/starknet-pq-authorization-proof` | Authorization proof values and the verifier trait, shared by the protocol, the prover and the verifier. |
 | `crates/starknet-pq-proof-verifier` | Verifier for authorization proofs. |
+| `crates/starknet-pq-discovery` | Peer addresses and their network groups, for peer discovery. Nothing uses it yet. |
 | `crates/starknet-pq-devnet` | The `spq-devnet` binary, a node, and the `spq-miner` binary, a miner. |
 | `crates/starknet-pq-tx-simulator` | The `spq-tx-simulator` binary, the transaction simulator, which the node does not link. |
 | `crates/starknet-pq-devnet-accounts` | The accounts a devnet funds at genesis, shared with the demo wallet's signer. |
