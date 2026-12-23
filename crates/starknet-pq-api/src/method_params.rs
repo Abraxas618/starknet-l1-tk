@@ -14,7 +14,7 @@ use crate::hex_param::{DigestParam, digest_from_hex};
 /// Empty named or positional parameters for methods without arguments.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct NoParams {}
+pub struct NoParams {}
 
 /// The parameters of `spq_getAccount`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

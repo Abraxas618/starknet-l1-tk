@@ -34,17 +34,17 @@ use crate::method_results::{
 use crate::network_info::NetworkInfo;
 
 /// The network's parameters and the build.
-pub(crate) const GET_NETWORK: &str = "spq_getNetwork";
+pub const GET_NETWORK: &str = "spq_getNetwork";
 /// The canonical head.
 pub(crate) const GET_HEAD: &str = "spq_getHead";
 /// The current chain and competing blocks at one head.
 pub(crate) const GET_FORKS: &str = "spq_getForks";
 /// An account's record and policy state at one head.
-pub(crate) const GET_ACCOUNT: &str = "spq_getAccount";
+pub const GET_ACCOUNT: &str = "spq_getAccount";
 /// Hands the node a transaction.
-pub(crate) const SUBMIT_TRANSACTION: &str = "spq_submitTransaction";
+pub const SUBMIT_TRANSACTION: &str = "spq_submitTransaction";
 /// Where the node holds a transaction.
-pub(crate) const GET_TRANSACTION_STATUS: &str = "spq_getTransactionStatus";
+pub const GET_TRANSACTION_STATUS: &str = "spq_getTransactionStatus";
 /// A stored block's header and transaction list.
 pub(crate) const GET_BLOCK: &str = "spq_getBlock";
 

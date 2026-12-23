@@ -1,3 +1,7 @@
+use http::Request;
+use http_body_util::BodyExt;
+use jsonrpsee::Methods;
+use jsonrpsee::server::{Server, stop_channel};
 use starknet_pq_p2p::units::Height;
 
 use super::*;
@@ -105,4 +109,36 @@ fn a_stopped_node_answers_a_status_and_nothing_else() {
         serde_json::from_str::<serde_json::Value>(STOPPED_BODY).unwrap(),
         serde_json::json!({"status": "stopped"})
     );
+}
+
+/// The health check of a service that is no node.
+#[derive(Clone)]
+struct NeverReady;
+
+impl HealthCheck for NeverReady {
+    async fn check(&self) -> (StatusCode, String) {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{\"status\":\"not_ready\"}".to_owned(),
+        )
+    }
+}
+
+#[tokio::test]
+async fn the_layer_answers_with_the_health_check_it_is_given() {
+    let (stop_handle, _server_handle) = stop_channel();
+    let mut service = Server::builder()
+        .set_http_middleware(tower::ServiceBuilder::new().layer(ApiHttpLayer::new(NeverReady)))
+        .to_service_builder()
+        .build(Methods::new(), stop_handle);
+    let request = Request::get("/health").body(HttpBody::empty()).unwrap();
+    let answer = service.call(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(answer.headers().get(CONTENT_TYPE).unwrap(), JSON);
+    assert_eq!(
+        answer.headers().get(ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+        "*"
+    );
+    let body = answer.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body, "{\"status\":\"not_ready\"}");
 }

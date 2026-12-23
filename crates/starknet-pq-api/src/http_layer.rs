@@ -6,6 +6,9 @@
 //! - `GET /health`: 200 when the API is ready for traffic, 503 otherwise.
 //! - `OPTIONS` on any of the three: the answer to a browser's CORS preflight.
 //!
+//! Another service with methods of its own can stand behind the same layer: it brings its
+//! [`HealthCheck`].
+//!
 //! Any origin is allowed: the API has no cookies and no credentials, so a page gains nothing
 //! by calling it that it could not get by any other client.
 
@@ -82,41 +85,69 @@ impl HealthBody {
     }
 }
 
-/// The layer that puts [`ApiHttp`] in front of the JSON-RPC service.
-#[derive(Clone)]
-pub struct ApiHttpLayer {
-    node: NodeHandle,
+/// What answers `GET /health`.
+pub trait HealthCheck {
+    /// The answer's status, 200 when the service is ready for traffic, and its body, JSON.
+    fn check(&self) -> impl Future<Output = (StatusCode, String)> + Send;
 }
 
-impl ApiHttpLayer {
-    /// A layer whose health check asks `node`.
-    pub const fn new(node: NodeHandle) -> Self {
-        Self { node }
+/// Answers 200 when the node [`is_healthy`] and 503 otherwise, with a [`HealthBody`]. A node that
+/// has stopped answers 503 with the status `stopped` alone.
+impl HealthCheck for NodeHandle {
+    async fn check(&self) -> (StatusCode, String) {
+        match self.sync_state().await {
+            Ok(state) => {
+                let healthy = is_healthy(&state);
+                let body = serde_json::to_string(&HealthBody::new(&state))
+                    .unwrap_or_else(|_| String::from("{}"));
+                let status = if healthy {
+                    StatusCode::OK
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                };
+                (status, body)
+            }
+            Err(_stopped) => (StatusCode::SERVICE_UNAVAILABLE, STOPPED_BODY.to_string()),
+        }
     }
 }
 
-impl<S> Layer<S> for ApiHttpLayer {
-    type Service = ApiHttp<S>;
+/// The layer that puts [`ApiHttp`] in front of the JSON-RPC service.
+#[derive(Clone)]
+pub struct ApiHttpLayer<H> {
+    health_check: H,
+}
+
+impl<H> ApiHttpLayer<H> {
+    /// A layer that answers `GET /health` with `health_check`.
+    pub const fn new(health_check: H) -> Self {
+        Self { health_check }
+    }
+}
+
+impl<S, H: Clone> Layer<S> for ApiHttpLayer<H> {
+    type Service = ApiHttp<S, H>;
 
     fn layer(&self, inner: S) -> Self::Service {
         ApiHttp {
             inner,
-            node: self.node.clone(),
+            health_check: self.health_check.clone(),
         }
     }
 }
 
 /// The HTTP service of the API port: see the module's documentation.
 #[derive(Clone)]
-pub struct ApiHttp<S> {
+pub struct ApiHttp<S, H> {
     inner: S,
-    node: NodeHandle,
+    health_check: H,
 }
 
-impl<S> Service<HttpRequest> for ApiHttp<S>
+impl<S, H> Service<HttpRequest> for ApiHttp<S, H>
 where
     S: Service<HttpRequest, Response = HttpResponse, Error = BoxError>,
     S::Future: Send + 'static,
+    H: HealthCheck + Clone + Send + Sync + 'static,
 {
     type Response = HttpResponse;
     type Error = BoxError;
@@ -144,8 +175,11 @@ where
             if request.method() != Method::GET {
                 return Box::pin(async move { Ok(method_not_allowed("GET, OPTIONS")) });
             }
-            let node = self.node.clone();
-            return Box::pin(async move { Ok(health(node).await) });
+            let health_check = self.health_check.clone();
+            return Box::pin(async move {
+                let (status, body) = health_check.check().await;
+                Ok(json_response(status, body))
+            });
         }
         if request.method() != Method::POST {
             return Box::pin(async move { Ok(method_not_allowed("POST, OPTIONS")) });
@@ -178,23 +212,6 @@ fn json_response(status: StatusCode, body: String) -> HttpResponse {
     let mut response = response(status, HttpBody::from(body));
     response.headers_mut().insert(CONTENT_TYPE, JSON);
     response
-}
-
-async fn health(node: NodeHandle) -> HttpResponse {
-    match node.sync_state().await {
-        Ok(state) => {
-            let healthy = is_healthy(&state);
-            let body = serde_json::to_string(&HealthBody::new(&state))
-                .unwrap_or_else(|_| String::from("{}"));
-            let status = if healthy {
-                StatusCode::OK
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_response(status, body)
-        }
-        Err(_stopped) => json_response(StatusCode::SERVICE_UNAVAILABLE, STOPPED_BODY.to_string()),
-    }
 }
 
 /// The answer to a CORS preflight.
