@@ -121,6 +121,9 @@ const NETWORK_PARAMS_KEY: &str = "network_params";
 /// File signature and version of the tables and row encodings.
 const FORMAT_VERSION_KEY: &str = "storage_format";
 pub const FORMAT_VERSION: u64 = 1;
+/// The most bytes redb caches of the file in memory: 256 MiB. Its own default is 1 GiB, which a
+/// node under load fills and then keeps.
+const CACHE_MAX_BYTES: usize = 1 << 28;
 
 fn format_marker(version: u64) -> [u8; 12] {
     let mut marker = [0; 12];
@@ -189,7 +192,10 @@ impl RedbStorage {
     ///
     /// See [`OpenError`].
     pub fn open(path: impl AsRef<Path>) -> Result<Self, OpenError> {
-        let database = Database::create(path).map_err(OpenError::Database)?;
+        let database = Database::builder()
+            .set_cache_size(CACHE_MAX_BYTES)
+            .create(path)
+            .map_err(OpenError::Database)?;
         match Self::create_tables(&database).map_err(OpenError::Tables)? {
             StoredFormat::ThisBuild => Ok(Self { database }),
             StoredFormat::Other { found } => Err(OpenError::FormatVersion { found }),
