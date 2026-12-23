@@ -475,7 +475,7 @@ project. A `kubectl diff` leaves the same audit entry as an apply, so it shows a
 
 Rates over a window need the window full of samples: after the pods restart or collection
 starts, a panel that divides one rate by another can be off by a factor of a few until its
-window (the range in brackets in its query, from 5 minutes to an hour) has passed.
+window (the range in brackets in its query, from 1 minute to an hour) has passed.
 The miners' panels read what each miner counts, under the name of its producer's pod.
 
 The metric names in the file are checked by tests of `starknet-pq-devnet` and, for the
@@ -494,7 +494,7 @@ Queries a dashboard starts from, with `pod` as the label that tells the processe
 | Payments per block the transaction simulator asks for | `max(spq_block_interval_target_seconds) / max(spq_tx_simulator_payment_interval_seconds)` |
 | Gas per block the transaction simulator asks for | `max(spq_block_interval_target_seconds) / max(spq_tx_simulator_payment_interval_seconds) * max(spq_tx_simulator_payment_gas)` |
 | Payments waiting for a block | `spq_tx_simulator_txs_pending` |
-| Transactions per second on the chain | `max(rate(spq_chain_txs_connected_total[5m]) - rate(spq_chain_txs_disconnected_total[5m]))` |
+| Transactions per second on the chain | `max(rate(spq_chain_txs_connected_total[1m]) - rate(spq_chain_txs_disconnected_total[1m]))` |
 | Block interval, median and 95th percentile | `histogram_quantile(0.5, sum by (le) (rate(spq_block_interval_seconds_bucket[30m])))`, and `0.95` |
 | Time to inclusion, 95th percentile | `histogram_quantile(0.95, sum by (le) (rate(spq_tx_simulator_inclusion_seconds_bucket[15m])))` |
 | Time to sign a payment, mean | `sum(rate(spq_tx_simulator_signing_seconds_sum[15m])) / sum(rate(spq_tx_simulator_signing_seconds_count[15m]))` |
