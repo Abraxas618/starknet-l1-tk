@@ -156,12 +156,14 @@ impl PayoutQueue {
     }
 
     /// Puts back, at the front and in ascending address order, the payouts that the transaction
-    /// `tx_hash`, which can never be included, still carries. They are owed, so a full queue
-    /// takes them too. The memory stays bounded: they already have their place among the
-    /// payouts, and no request adds another while the queue is full.
+    /// `tx_hash` still carries, for a new transaction to pay. The caller gives up `tx_hash`: if it
+    /// is included after all, they are paid twice. They are owed, so a full queue takes them too.
+    /// The memory stays bounded: they already have their place among the payouts, and no request
+    /// adds another while the queue is full.
     ///
-    /// A payout dropped a day after its request, whose transaction a deep reorg later makes
-    /// impossible, is not put back. Its address can ask again, as the queue holds nothing for it.
+    /// A payout dropped a day after its request, whose transaction a reorg then removes and another
+    /// transaction of the account replaces, is not put back. Its address can ask again, as the
+    /// queue holds nothing for it.
     pub fn requeue(&mut self, tx_hash: TxHash) {
         let mut requeued_addresses = Vec::new();
         for (&address, payout) in &mut self.payouts {

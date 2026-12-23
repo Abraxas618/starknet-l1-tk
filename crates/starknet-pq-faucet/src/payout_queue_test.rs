@@ -7,7 +7,7 @@ use starknet_pq_ledger_core::{Address, Digest, Nonce, Transfer, Transfers, TxHas
 
 use crate::{MAX_QUEUED, PAYOUT, PAYOUT_INTERVAL_SECS, PayoutQueue, PayoutRefusal, PayoutState};
 
-const DAY: u64 = PAYOUT_INTERVAL_SECS;
+const DAY_SECS: u64 = PAYOUT_INTERVAL_SECS;
 const NONCE: Nonce = Nonce(7);
 
 /// Addresses order as their numbers do.
@@ -71,10 +71,10 @@ fn a_second_request_within_a_day_answers_the_first() {
     queue.mark_sent(&batch, tx_hash(1), NONCE);
     queue.mark_included(tx_hash(1));
 
-    assert_eq!(queue.request(address(1), DAY - 1), Ok(included(1)));
+    assert_eq!(queue.request(address(1), DAY_SECS - 1), Ok(included(1)));
     assert_eq!(queue.next_batch(), Vec::new());
 
-    assert_eq!(queue.request(address(1), DAY), Ok(PayoutState::Queued));
+    assert_eq!(queue.request(address(1), DAY_SECS), Ok(PayoutState::Queued));
     assert_eq!(queue.next_batch(), batch);
 }
 
@@ -82,19 +82,25 @@ fn a_second_request_within_a_day_answers_the_first() {
 fn an_unfinished_payout_is_not_queued_again_however_old() {
     let mut queue = queue_of([1]);
 
-    assert_eq!(queue.request(address(1), 3 * DAY), Ok(PayoutState::Queued));
+    assert_eq!(
+        queue.request(address(1), 3 * DAY_SECS),
+        Ok(PayoutState::Queued)
+    );
     assert_eq!(queue.next_batch(), addresses([1]));
 
     queue.mark_sent(&addresses([1]), tx_hash(1), NONCE);
 
-    assert_eq!(queue.request(address(1), 3 * DAY), Ok(sent(1)));
+    assert_eq!(queue.request(address(1), 3 * DAY_SECS), Ok(sent(1)));
     assert_eq!(queue.next_batch(), Vec::new());
 }
 
 #[test]
 fn a_time_before_the_request_counts_as_recent() {
     let mut queue = PayoutQueue::new(faucet());
-    assert_eq!(queue.request(address(1), 2 * DAY), Ok(PayoutState::Queued));
+    assert_eq!(
+        queue.request(address(1), 2 * DAY_SECS),
+        Ok(PayoutState::Queued)
+    );
     queue.mark_sent(&addresses([1]), tx_hash(1), NONCE);
     queue.mark_included(tx_hash(1));
 
@@ -109,7 +115,7 @@ fn an_accepted_request_drops_the_included_payouts_a_day_old() {
     queue.mark_sent(&addresses([2]), tx_hash(2), NONCE);
     queue.mark_included(tx_hash(1));
 
-    assert_eq!(queue.request(address(4), DAY), Ok(PayoutState::Queued));
+    assert_eq!(queue.request(address(4), DAY_SECS), Ok(PayoutState::Queued));
 
     assert_eq!(queue.state(&address(1)), None);
     assert_eq!(queue.state(&address(2)), Some(sent(2)));
@@ -141,7 +147,7 @@ fn the_thousandth_address_is_queued_and_the_next_refused() {
     // Neither a new address nor one whose payout is a day old: a refusal drops nothing.
     for number in [last_number + 1, 1] {
         assert_eq!(
-            queue.request(address(number), DAY),
+            queue.request(address(number), DAY_SECS),
             Err(PayoutRefusal::QueueFull)
         );
     }
@@ -151,7 +157,7 @@ fn the_thousandth_address_is_queued_and_the_next_refused() {
 
     // An address with a payout is answered all the same.
     assert_eq!(
-        queue.request(address(last_number), DAY),
+        queue.request(address(last_number), DAY_SECS),
         Ok(PayoutState::Queued)
     );
 }
@@ -214,7 +220,7 @@ fn an_old_transaction_leaves_a_newer_payout_as_it_is() {
     queue.mark_sent(&addresses([1]), tx_hash(1), NONCE);
     queue.mark_included(tx_hash(1));
     // Included a day late: the next request drops it and queues anew.
-    assert_eq!(queue.request(address(1), DAY), Ok(PayoutState::Queued));
+    assert_eq!(queue.request(address(1), DAY_SECS), Ok(PayoutState::Queued));
     queue.mark_sent(&addresses([1]), tx_hash(2), NONCE);
 
     queue.requeue(tx_hash(1));
@@ -261,12 +267,12 @@ enum Step {
     Include(prop::sample::Index),
     /// A reorg takes the chosen transaction off the chain.
     Revert(prop::sample::Index),
-    /// The chosen transaction can never be included.
+    /// The chosen transaction is given up.
     Requeue(prop::sample::Index),
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let day = i64::try_from(DAY).unwrap();
+    let day = i64::try_from(DAY_SECS).unwrap();
     prop_oneof![
         // Few addresses, the faucet's among them: they repeat, and more than a batch wait.
         8 => (0..40_u16).prop_map(Step::Request),
@@ -292,7 +298,7 @@ proptest! {
         steps in prop::collection::vec(step(), 0..400)
     ) {
         let mut queue = PayoutQueue::new(faucet());
-        let mut now_secs = 2 * DAY;
+        let mut now_secs = 2 * DAY_SECS;
         let mut requested_at = HashMap::new();
         let mut transactions = Vec::new();
         // The addresses of sent payouts, by what each step should do.
@@ -308,7 +314,7 @@ proptest! {
                         prop_assert_eq!(answer, Err(PayoutRefusal::FaucetAddress));
                     } else if let Some(state) = state_before
                         && !(matches!(state, PayoutState::Included { .. })
-                            && now_secs >= requested_at[&address] + DAY)
+                            && now_secs >= requested_at[&address] + DAY_SECS)
                     {
                         prop_assert_eq!(answer, Ok(state));
                     } else {

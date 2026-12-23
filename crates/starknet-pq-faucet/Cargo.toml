@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "A faucet for a Starknet L1 test network: the queue that decides who gets a payout"
+description = "A faucet for a Starknet L1 test network: the queue that decides who gets a payout and the transactions that pay it"
 
 [lints]
 workspace = true
