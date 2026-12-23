@@ -123,6 +123,16 @@ pub struct NodeConfig {
     /// the transaction; an outbound peer is asked at once (design §2.2 step 3). Zero asks an
     /// inbound peer at once too.
     pub inbound_tx_request_delay_millis: u64,
+    /// The most transactions the node asks one peer for at once on its announcements (design
+    /// §4.3): one it announces past that waits until a request with it ends. Other requests
+    /// are not held to it, and count toward it: those a pending block needs, those of a
+    /// stored block's copy, and those that move to the peer as a fallback.
+    pub max_tx_requests_in_flight_per_peer: usize,
+    /// The most transactions the node remembers one peer announced and has not been given:
+    /// those asked of it, those that wait to be, and those whose request is delayed. One it
+    /// announces past that is ignored, and fetched when another peer announces it. The
+    /// requests not held to the limit above are not held to this one, and count toward it.
+    pub max_tx_announces_tracked_per_peer: usize,
     /// Capacity of each of the valid signature, invalid signature and invalid block caches.
     pub invalid_cache_size: usize,
     /// Capacity of each peer's `known_inventory`.
@@ -225,6 +235,14 @@ impl NodeConfig {
                 "pending_forget_intervals",
             ),
             (self.request_timeout_secs == 0, "request_timeout_secs"),
+            (
+                self.max_tx_requests_in_flight_per_peer == 0,
+                "max_tx_requests_in_flight_per_peer",
+            ),
+            (
+                self.max_tx_announces_tracked_per_peer == 0,
+                "max_tx_announces_tracked_per_peer",
+            ),
             (
                 self.max_pending_headers_per_peer == 0,
                 "max_pending_headers_per_peer",

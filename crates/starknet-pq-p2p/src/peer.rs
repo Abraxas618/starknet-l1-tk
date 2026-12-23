@@ -1,10 +1,11 @@
 //! What the node remembers about each connected peer, and the transaction requests in flight
 //! (design §5.2: `in_flight`, `known_inventory`; §3.5: per-peer sync state).
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 
-use crate::hash::{BlockHash, Digest};
+use crate::hash::{BlockHash, Digest, TxHash};
 use crate::message::Message;
 use crate::recent::RecentSet;
 use crate::storage::StoredHeader;
@@ -134,6 +135,13 @@ pub struct Peer {
     /// The requests sent on this connection that no reply has come for, by [`ReplyKind`]. One
     /// the node has given up on still counts, so that a late reply is no second fault.
     replies_owed: [u32; NUM_REPLY_KINDS],
+    /// Transactions the peer announced that are not asked for yet, in the order they came to
+    /// wait:
+    /// the node has `max_tx_requests_in_flight_per_peer` requests with the peer already
+    /// (design §4.3). At most `max_tx_announces_tracked_per_peer`, with those requests.
+    pub waiting_tx_announces: WaitingTxAnnounces,
+    /// The entries of the node's `delayed_requests` this peer is an announcer of.
+    pub num_delayed_tx_announces: usize,
 }
 
 impl Peer {
@@ -187,6 +195,8 @@ impl Peer {
             announced_during_interval: false,
             bad_points: 0,
             replies_owed: [0; NUM_REPLY_KINDS],
+            waiting_tx_announces: WaitingTxAnnounces::default(),
+            num_delayed_tx_announces: 0,
         }
     }
 
@@ -233,13 +243,22 @@ impl Peer {
         self.headers_paused = false;
         self.last_header = None;
     }
+
+    /// The peer is asked for `tx_hash` or has a delayed request for it, which counts toward
+    /// what the node remembers of it: the transaction no longer waits for a request with the
+    /// peer too, where it would count twice.
+    pub fn stop_waiting(&mut self, tx_hash: TxHash) {
+        self.waiting_tx_announces.remove(&tx_hash);
+    }
 }
 
 /// A transaction requested from a peer, with the other announcers to fall back on (design
 /// §5.3 E10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InFlightRequest {
-    pub asked: PeerId,
+    /// Changed only through [`InFlightRequests::ask_instead`], which counts the requests of
+    /// each peer.
+    asked: PeerId,
     pub fallbacks: VecDeque<PeerId>,
     /// Seconds since the Unix epoch after which the request is considered lost.
     pub deadline: u64,
@@ -284,6 +303,11 @@ impl InFlightRequest {
         }
     }
 
+    /// The peer the request is with.
+    pub const fn asked(&self) -> PeerId {
+        self.asked
+    }
+
     /// Adds a fallback source, unless it is the asked peer or already listed.
     pub fn add_fallback(&mut self, peer: PeerId) {
         if peer != self.asked && !self.fallbacks.contains(&peer) {
@@ -295,6 +319,139 @@ impl InFlightRequest {
     pub fn forget(&mut self, peer: PeerId) {
         self.fallbacks.retain(|fallback| *fallback != peer);
         self.announcers.retain(|announcer| *announcer != peer);
+    }
+}
+
+/// The transactions a peer announced that wait to be asked of it, in the order they came to
+/// wait (announced, or for an inbound peer their delay ended), each once: a peer that announces one again takes no second place.
+#[derive(Debug, Default)]
+pub struct WaitingTxAnnounces {
+    queue: VecDeque<TxHash>,
+    /// The transactions of `queue`, to find one without walking the queue.
+    queued: HashSet<TxHash>,
+}
+
+impl WaitingTxAnnounces {
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    pub fn contains(&self, tx_hash: &TxHash) -> bool {
+        self.queued.contains(tx_hash)
+    }
+
+    /// The transactions that wait, the first to wait first.
+    pub fn iter(&self) -> impl Iterator<Item = &TxHash> {
+        self.queue.iter()
+    }
+
+    /// Adds `tx_hash` at the end, unless it waits already.
+    pub fn push(&mut self, tx_hash: TxHash) {
+        let is_new = self.queued.insert(tx_hash);
+        if is_new {
+            self.queue.push_back(tx_hash);
+        }
+    }
+
+    /// Takes `tx_hash` out wherever it waits, if it does. Walks the queue, which a limit of
+    /// the node bounds (`max_tx_announces_tracked_per_peer`).
+    pub fn remove(&mut self, tx_hash: &TxHash) {
+        let was_queued = self.queued.remove(tx_hash);
+        if was_queued {
+            self.queue.retain(|queued| queued != tx_hash);
+        }
+    }
+
+    /// Takes the first `num_taken` out, or all of them if there are fewer.
+    pub fn take_first(&mut self, num_taken: usize) -> Vec<TxHash> {
+        let num_taken = num_taken.min(self.queue.len());
+        let taken: Vec<TxHash> = self.queue.drain(..num_taken).collect();
+        for tx_hash in &taken {
+            self.queued.remove(tx_hash);
+        }
+        taken
+    }
+}
+
+/// The transaction requests in flight, by transaction, with the number each peer is asked
+/// for: what the limit on the requests in flight with one peer is held against.
+#[derive(Debug, Default)]
+pub struct InFlightRequests {
+    requests: HashMap<TxHash, InFlightRequest>,
+    /// Peer → the number of `requests` it is the asked peer of. A peer asked for none has no
+    /// entry.
+    num_asked: HashMap<PeerId, usize>,
+}
+
+impl InFlightRequests {
+    pub fn get(&self, tx_hash: &TxHash) -> Option<&InFlightRequest> {
+        self.requests.get(tx_hash)
+    }
+
+    pub fn get_mut(&mut self, tx_hash: &TxHash) -> Option<&mut InFlightRequest> {
+        self.requests.get_mut(tx_hash)
+    }
+
+    pub fn contains_key(&self, tx_hash: &TxHash) -> bool {
+        self.requests.contains_key(tx_hash)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&TxHash, &InFlightRequest)> {
+        self.requests.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&TxHash, &mut InFlightRequest)> {
+        self.requests.iter_mut()
+    }
+
+    /// The number of requests in flight with `peer`.
+    pub fn num_asked_of(&self, peer: PeerId) -> usize {
+        // A peer with no entry is asked for nothing.
+        self.num_asked.get(&peer).copied().unwrap_or(0)
+    }
+
+    /// Puts `request` in flight for `tx_hash`, in place of the one in flight for it, if any.
+    pub fn insert(&mut self, tx_hash: TxHash, request: InFlightRequest) {
+        *self.num_asked.entry(request.asked).or_insert(0) += 1;
+        if let Some(replaced) = self.requests.insert(tx_hash, request) {
+            self.uncount(replaced.asked);
+        }
+    }
+
+    pub fn remove(&mut self, tx_hash: &TxHash) -> Option<InFlightRequest> {
+        let removed = self.requests.remove(tx_hash)?;
+        self.uncount(removed.asked);
+        Some(removed)
+    }
+
+    /// Moves the request for `tx_hash` to `peer`. Nothing changes if none is in flight.
+    pub fn ask_instead(&mut self, tx_hash: &TxHash, peer: PeerId) {
+        let Some(request) = self.requests.get_mut(tx_hash) else {
+            return;
+        };
+        let previous = std::mem::replace(&mut request.asked, peer);
+        *self.num_asked.entry(peer).or_insert(0) += 1;
+        self.uncount(previous);
+    }
+
+    /// One request fewer is in flight with `peer`.
+    fn uncount(&mut self, peer: PeerId) {
+        let Entry::Occupied(mut num_asked) = self.num_asked.entry(peer) else {
+            panic!("the asked peer of a request in flight is counted");
+        };
+        let num_left = num_asked
+            .get()
+            .checked_sub(1)
+            .expect("a counted peer is asked for at least one transaction");
+        if num_left == 0 {
+            num_asked.remove();
+        } else {
+            *num_asked.get_mut() = num_left;
+        }
     }
 }
 

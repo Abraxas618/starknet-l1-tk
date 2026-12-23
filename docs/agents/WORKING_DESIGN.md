@@ -1386,7 +1386,8 @@ Per `tx_hash`:
 2. In `in_flight` → add this peer as a fallback announcer. Otherwise, from an outbound peer, send `GetTxs` to
    this peer (`GetListedTxs` for a copy a pending block misses, 4.5 step 5) and add an `in_flight` entry (E10).
 3. Otherwise, from an inbound peer (2.2 step 3): in `delayed_requests` → add this peer to its announcers.
-   If not, add an entry there. The new entries of one announcement form a batch, and the node emits
+   If not, add an entry there. The new entries of one announcement form a batch (two, if a pending block misses
+   some: those apart, since they are entered first, see the limits per peer below), and for each the node emits
    `DelayTxRequests(batch, inbound_tx_request_delay_millis)`: its clock counts whole seconds, so the transport
    keeps the time and calls the node back when the delay ended. The node then removes the batch's entries and
    handles each transaction, by steps 1 and 2, as if its announcers that are still connected announced it
@@ -1394,6 +1395,36 @@ Per `tx_hash`:
    or was requested meanwhile, and the others are its fallbacks. An entry is not renewed, so a peer that
    repeats its announcement does not put the request off. With `inbound_tx_request_delay_millis` zero an
    inbound peer is handled as an outbound one.
+
+**Limits per peer.** A transaction that steps 2 and 3 would fetch from the announcer is held to two limits, the
+node's policy, with go-ethereum's values as placeholders:
+
+- `max_tx_requests_in_flight_per_peer` (256): while one peer is the asked peer of this many `in_flight` entries, an
+  announcement of its own adds no more. A transaction it announces then waits in the peer's
+  `waiting_tx_announces`, in the order it came to wait (announced or, from an inbound peer, its delay ended: one
+  that joined an earlier delayed request passes those announced before it) and once however often it is
+  announced, and is handled as if
+  announced then once a request with the peer ends: when a `Txs` reply of the peer has been handled, and at the
+  clock tick, which is where requests time out. While it waits, another peer that announces it is asked as if it
+  did not wait: at once if outbound, after its delay if inbound (step 3).
+  One that the peer is asked for or has a delayed request for by another way (a pending block misses it, a
+  request moves to the peer as a fallback) waits no longer, and one the peer comes to be asked for is no
+  longer delayed for it: it is remembered once.
+- `max_tx_announces_tracked_per_peer` (4,096): the most transactions the node remembers a peer announced and has
+  not been given, counting its requests in flight, those that wait, and the `delayed_requests` entries it is an
+  announcer of, the first or a later one. One announced past it is ignored: the node fetches it when another peer announces it. Nothing
+  else comes of it, and the peer is not disconnected. The limit is checked when the transaction is announced
+  alone: one that passed it is asked for when its delay or its wait ends, whatever the count is by then.
+
+The limits hold what a peer's own announcements add. Three kinds of request are made whatever the limits (of one
+announcement, those a pending block misses first, so that the others are held to what is left with them counted), and
+count toward both: those for the transactions a pending block misses (step 1, 4.5 step 5), since a block waits
+on them and its caps bound them already; those for a stored block's copy that a local read needs (`recover_copies`);
+and a request that moves to the peer as a fallback (E10), which exists only because another peer was asked first.
+So a peer can be the asked peer of more than 256 entries, but its announcements alone put at most 256 in
+flight, and a peer that answers nothing has at most that many of them unanswered at a time, each for
+`request_timeout`. What it announced beyond them waits in its queue, up to `max_tx_announces_tracked_per_peer` with
+the requests, and is asked for 256 at a time as those time out. Another peer that announces one that waits is asked for it, as above.
 
 ### 4.4 `Txs(List[tx])` (response to `GetTxs` or `GetListedTxs`)
 
@@ -1870,6 +1901,7 @@ retention is *open*: when side-chain blocks are deleted, transactions only they 
 | `first_seen_at_height` | height → first block hash received there by announcement, or mined here; a height the current chain has reached counts as taken without an entry (4.5 step 6) | nothing | heights near the head |
 | `in_flight` | `tx_hash` → (asked peer, fallback announcers, deadline, the entry asked for or any copy, the entries the asked peer declined, optional block being recovered) | nothing | request timeout |
 | `delayed_requests` | `tx_hash` → inbound announcers not asked yet, first announcer first, by batch (4.3 step 3) | nothing | `inbound_tx_request_delay_millis` after the first of them announced |
+| `waiting_tx_announces` | peer → transactions it announced that wait for a request with it to end, in the order they came to wait (4.3, limits per peer) | nothing | until its turn comes, when it is asked for unless it arrived or is in flight by then, or until the peer disconnects; its own announcements leave at most `max_tx_announces_tracked_per_peer` with its requests, which the requests made whatever the limits (4.3) can pass |
 | `known_inventory` | peer → recent transaction/block hashes it has or was sent | nothing | small LRU per peer |
 
 **Producing the next block** (section 6):

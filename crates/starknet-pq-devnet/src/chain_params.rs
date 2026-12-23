@@ -107,6 +107,10 @@ const ACCOUNT_CACHE_SIZE: usize = 100_000;
 /// An inbound peer is asked for a transaction this long after it announced it (design §2.2
 /// step 3). A placeholder: Bitcoin waits 2 seconds.
 const INBOUND_TX_REQUEST_DELAY_MS: u64 = 300;
+/// Transactions asked of one peer at once on its announcements, and transactions remembered
+/// as announced by one peer and not yet given. Placeholders: go-ethereum's values.
+const MAX_TX_REQUESTS_IN_FLIGHT_PER_PEER: usize = 256;
+const MAX_TX_ANNOUNCES_TRACKED_PER_PEER: usize = 4_096;
 /// Transactions are eligible for the first template built after admission.
 const MATURITY_SECS: u64 = 0;
 /// Minimum interval between on-demand template refreshes, in seconds.
@@ -294,6 +298,8 @@ impl ChainParams {
             account_cache_size: ACCOUNT_CACHE_SIZE,
             request_timeout_secs: 5,
             inbound_tx_request_delay_millis: INBOUND_TX_REQUEST_DELAY_MS,
+            max_tx_requests_in_flight_per_peer: MAX_TX_REQUESTS_IN_FLIGHT_PER_PEER,
+            max_tx_announces_tracked_per_peer: MAX_TX_ANNOUNCES_TRACKED_PER_PEER,
             invalid_cache_size: 1_024,
             known_inventory_size: 4_096,
             producer,

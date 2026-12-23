@@ -43,6 +43,8 @@ pub(super) fn default_node_config() -> NodeConfig {
         account_cache_size: 1_024,
         request_timeout_secs: 5,
         inbound_tx_request_delay_millis: 300,
+        max_tx_requests_in_flight_per_peer: 256,
+        max_tx_announces_tracked_per_peer: 4_096,
         invalid_cache_size: 64,
         known_inventory_size: 256,
         producer: None,

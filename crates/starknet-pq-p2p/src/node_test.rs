@@ -1978,6 +1978,577 @@ fn delay_of(batch: u64) -> Action {
     }
 }
 
+/// A node that asks one peer for `max_tx_requests_in_flight` transactions at once and
+/// remembers `max_tx_announces_tracked` it announced.
+fn node_with_announce_limits(
+    max_tx_requests_in_flight: usize,
+    max_tx_announces_tracked: usize,
+) -> TestNode {
+    let mut config = config();
+    config.max_tx_requests_in_flight_per_peer = max_tx_requests_in_flight;
+    config.max_tx_announces_tracked_per_peer = max_tx_announces_tracked;
+    node_with(config)
+}
+
+/// A reply that holds none of `tx_hashes`.
+fn none_found(tx_hashes: &[TxHash]) -> Message {
+    Message::Txs(TxsReply {
+        txs: vec![],
+        not_found: tx_hashes.to_vec(),
+    })
+}
+
+fn waiting_tx_announces(node: &TestNode, peer: PeerId) -> Vec<TxHash> {
+    let waiting = &node.peer(peer).unwrap().waiting_tx_announces;
+    waiting.iter().copied().collect()
+}
+
+#[test]
+fn a_peer_is_asked_for_as_many_transactions_as_the_limit_and_for_the_next_as_requests_end() {
+    let mut node = node_with_announce_limits(2, 5);
+    let peer = pool_peer(&mut node, 1);
+    let tx_hashes: Vec<TxHash> = (1..=8).map(synthetic_tx_hash).collect();
+    node.handle_message(peer, Message::TxAnnounce(tx_hashes[..7].to_vec()), NOW);
+    // Two are asked for, three wait, and the last two are past what the node remembers.
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: Message::GetTxs(tx_hashes[..2].to_vec())
+        }]
+    );
+    assert_eq!(waiting_tx_announces(&node, peer), tx_hashes[2..5]);
+
+    // A request that ends leaves room for the first that waits, and for no more.
+    node.handle_message(peer, none_found(&tx_hashes[..1]), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: Message::GetTxs(vec![tx_hashes[2]])
+        }]
+    );
+    assert_eq!(waiting_tx_announces(&node, peer), tx_hashes[3..5]);
+
+    // Two in flight and two waiting: one more is remembered, the one after it is not.
+    node.handle_message(peer, Message::TxAnnounce(tx_hashes[6..].to_vec()), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(
+        waiting_tx_announces(&node, peer),
+        [tx_hashes[3], tx_hashes[4], tx_hashes[6]]
+    );
+}
+
+#[test]
+fn a_transaction_announced_again_while_it_waits_keeps_one_place() {
+    let mut node = node_with_announce_limits(1, 3);
+    let peer = pool_peer(&mut node, 1);
+    let tx_hashes: Vec<TxHash> = (1..=3).map(synthetic_tx_hash).collect();
+    node.handle_message(peer, Message::TxAnnounce(tx_hashes[..2].to_vec()), NOW);
+    node.drain_actions();
+    // Twice more, the second time twice in one message.
+    node.handle_message(peer, Message::TxAnnounce(vec![tx_hashes[1]]), NOW);
+    node.handle_message(
+        peer,
+        Message::TxAnnounce(vec![tx_hashes[1], tx_hashes[1]]),
+        NOW,
+    );
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![tx_hashes[1]]);
+    // One in flight and one waiting: the repeats took none of the three places.
+    node.handle_message(peer, Message::TxAnnounce(vec![tx_hashes[2]]), NOW);
+    assert_eq!(waiting_tx_announces(&node, peer), tx_hashes[1..]);
+}
+
+#[test]
+fn a_transaction_named_twice_in_one_announcement_takes_one_place() {
+    let mut node = node_with_announce_limits(1, 2);
+    let peer = pool_peer(&mut node, 1);
+    let tx_hashes: Vec<TxHash> = (1..=3).map(synthetic_tx_hash).collect();
+    node.handle_message(
+        peer,
+        Message::TxAnnounce(vec![tx_hashes[0], tx_hashes[0], tx_hashes[1], tx_hashes[2]]),
+        NOW,
+    );
+    // The first is asked for once, and the second takes the other place the node has: the
+    // repeat took none, and the third is past the limit.
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: Message::GetTxs(vec![tx_hashes[0]])
+        }]
+    );
+    assert_eq!(waiting_tx_announces(&node, peer), vec![tx_hashes[1]]);
+}
+
+#[test]
+fn a_delayed_transaction_is_asked_for_though_a_pending_block_filled_what_the_node_remembers() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 1;
+    let mut node = node_with(config);
+    let (inbound, outbound) = (inbound_pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let announced = synthetic_tx_hash(1);
+    node.handle_message(inbound, Message::TxAnnounce(vec![announced]), NOW);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+
+    // A block the other peer announced misses a transaction, which the inbound peer announces:
+    // its request is delayed whatever the limit, and counts toward it.
+    let tx = transaction(1, 0, 2, 2, 100);
+    let block = block_on(node.head().hash, &[&tx], 1);
+    announce(&mut node, outbound, &block);
+    node.handle_message(
+        inbound,
+        Message::TxAnnounce(vec![tx.tx_hash(TEST_NETWORK)]),
+        NOW,
+    );
+    assert_eq!(node.drain_actions(), vec![delay_of(1)]);
+    assert_eq!(node.peer(inbound).unwrap().num_delayed_tx_announces, 2);
+
+    // The first delay over, the transaction that passed the limit when announced is asked for.
+    node.delayed_tx_requests_due(0, NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: inbound,
+            message: Message::GetTxs(vec![announced])
+        }]
+    );
+}
+
+#[test]
+fn a_request_that_times_out_leaves_room_for_a_transaction_that_waited() {
+    let mut node = node_with_announce_limits(1, 5);
+    let peer = pool_peer(&mut node, 1);
+    let tx_hashes = vec![synthetic_tx_hash(1), synthetic_tx_hash(2)];
+    node.handle_message(peer, Message::TxAnnounce(tx_hashes.clone()), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: Message::GetTxs(vec![tx_hashes[0]])
+        }]
+    );
+    let timeout = node.config().request_timeout_secs;
+    node.tick(NOW + timeout - 1);
+    assert_eq!(node.drain_actions(), vec![]);
+    node.tick(NOW + timeout);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: Message::GetTxs(vec![tx_hashes[1]])
+        }]
+    );
+    assert_eq!(waiting_tx_announces(&node, peer), vec![]);
+}
+
+#[test]
+fn a_transaction_that_waits_for_one_peer_is_asked_of_another_that_announces_it() {
+    let mut node = node_with_announce_limits(1, 5);
+    let (first, second) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx_hashes = vec![synthetic_tx_hash(1), synthetic_tx_hash(2)];
+    node.handle_message(first, Message::TxAnnounce(tx_hashes.clone()), NOW);
+    node.drain_actions();
+    assert_eq!(waiting_tx_announces(&node, first), vec![tx_hashes[1]]);
+
+    node.handle_message(second, Message::TxAnnounce(vec![tx_hashes[1]]), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: second,
+            message: Message::GetTxs(vec![tx_hashes[1]])
+        }]
+    );
+    // Its turn with the first peer come, the request is in flight: that peer is its
+    // fallback, and is asked for nothing.
+    node.handle_message(first, none_found(&tx_hashes[..1]), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(waiting_tx_announces(&node, first), vec![]);
+    let request = node.in_flight.get(&tx_hashes[1]).unwrap();
+    assert_eq!(request.asked(), second);
+    assert_eq!(request.fallbacks, VecDeque::from([first]));
+}
+
+#[test]
+fn the_delayed_requests_of_an_inbound_peer_count_toward_what_the_node_remembers_of_it() {
+    let mut node = node_with_announce_limits(1, 2);
+    let inbound = inbound_pool_peer(&mut node, 1);
+    let tx_hashes: Vec<TxHash> = (1..=3).map(synthetic_tx_hash).collect();
+    node.handle_message(inbound, Message::TxAnnounce(tx_hashes.clone()), NOW);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+    assert_eq!(node.peer(inbound).unwrap().num_delayed_tx_announces, 2);
+    // Nothing more is remembered of it while the two are delayed.
+    node.handle_message(inbound, Message::TxAnnounce(vec![tx_hashes[2]]), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+
+    // The delay over, the limit on the requests in flight applies: one is asked for, one waits.
+    node.delayed_tx_requests_due(0, NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: inbound,
+            message: Message::GetTxs(vec![tx_hashes[0]])
+        }]
+    );
+    assert_eq!(node.peer(inbound).unwrap().num_delayed_tx_announces, 0);
+    assert_eq!(waiting_tx_announces(&node, inbound), vec![tx_hashes[1]]);
+}
+
+#[test]
+fn a_delayed_request_counts_toward_what_the_node_remembers_of_each_of_its_announcers() {
+    let mut node = node_with_announce_limits(1, 2);
+    let (first, second) = (
+        inbound_pool_peer(&mut node, 1),
+        inbound_pool_peer(&mut node, 2),
+    );
+    let tx_hashes: Vec<TxHash> = (1..=3).map(synthetic_tx_hash).collect();
+    node.handle_message(first, Message::TxAnnounce(tx_hashes[..2].to_vec()), NOW);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+
+    // The second peer announces the two held back already, and one more: the two are
+    // remembered of it as well, which leaves no place for the third.
+    node.handle_message(second, Message::TxAnnounce(tx_hashes.clone()), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(node.peer(first).unwrap().num_delayed_tx_announces, 2);
+    assert_eq!(node.peer(second).unwrap().num_delayed_tx_announces, 2);
+    // Announced again, they are not counted twice.
+    node.handle_message(second, Message::TxAnnounce(tx_hashes[..2].to_vec()), NOW);
+    assert_eq!(node.peer(second).unwrap().num_delayed_tx_announces, 2);
+
+    // The delay over, each peer is asked for the one its limit on requests leaves room for.
+    node.delayed_tx_requests_due(0, NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![
+            Action::Send {
+                peer: first,
+                message: Message::GetTxs(vec![tx_hashes[0]])
+            },
+            Action::Send {
+                peer: second,
+                message: Message::GetTxs(vec![tx_hashes[1]])
+            },
+        ]
+    );
+    assert_eq!(node.peer(first).unwrap().num_delayed_tx_announces, 0);
+    assert_eq!(node.peer(second).unwrap().num_delayed_tx_announces, 0);
+    assert_eq!(waiting_tx_announces(&node, first), vec![tx_hashes[1]]);
+    assert_eq!(waiting_tx_announces(&node, second), vec![]);
+}
+
+#[test]
+fn the_transactions_a_pending_block_misses_are_asked_for_past_the_limit() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 1;
+    let mut node = node_with(config);
+    let peer = pool_peer(&mut node, 1);
+    node.handle_message(peer, Message::TxAnnounce(vec![synthetic_tx_hash(1)]), NOW);
+    node.drain_actions();
+    assert_eq!(node.in_flight.num_asked_of(peer), 1);
+
+    let tx = transaction(1, 0, 2, 2, 100);
+    let block = block_on(node.head().hash, &[&tx], 1);
+    let actions = announce(&mut node, peer, &block);
+    assert_eq!(messages_to(&actions, peer), vec![listed_request(&[&tx])]);
+    assert_eq!(node.in_flight.num_asked_of(peer), 2);
+}
+
+#[test]
+fn a_transaction_a_pending_block_misses_takes_a_place_from_those_announced_with_it() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 2;
+    let mut node = node_with(config);
+    let (announcer, peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    // A block is pending for a transaction its announcer says it does not have.
+    let block = block_on(node.head().hash, &[&tx], 1);
+    announce(&mut node, announcer, &block);
+    node.handle_message(announcer, none_found(&[tx_hash]), NOW);
+    node.drain_actions();
+    assert_eq!(node.in_flight.get(&tx_hash), None);
+
+    // Another peer announces it with two more: it is asked for whatever the limits, and
+    // takes the one request and one of the two places, so one more waits and one is ignored.
+    let tx_hashes: Vec<TxHash> = (1..=2).map(synthetic_tx_hash).collect();
+    node.handle_message(
+        peer,
+        Message::TxAnnounce(vec![tx_hash, tx_hashes[0], tx_hashes[1]]),
+        NOW,
+    );
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: listed_request(&[&tx])
+        }]
+    );
+    assert_eq!(waiting_tx_announces(&node, peer), vec![tx_hashes[0]]);
+}
+
+#[test]
+fn a_waiting_transaction_whose_request_moves_to_the_peer_waits_no_longer() {
+    let mut node = node_with_announce_limits(1, 3);
+    let (peer, other) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx_hashes: Vec<TxHash> = (1..=2).map(synthetic_tx_hash).collect();
+    node.handle_message(peer, Message::TxAnnounce(tx_hashes.clone()), NOW);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![tx_hashes[1]]);
+    // Another peer announces the one that waits and is asked; announced again, the first
+    // peer is its fallback.
+    node.handle_message(other, Message::TxAnnounce(vec![tx_hashes[1]]), NOW);
+    node.handle_message(peer, Message::TxAnnounce(vec![tx_hashes[1]]), NOW);
+    node.drain_actions();
+    assert_eq!(node.in_flight.get(&tx_hashes[1]).unwrap().asked(), other);
+
+    // The other peer does not have it: the request moves to the first peer, past its limit,
+    // and the transaction is remembered of it once, as asked for.
+    node.handle_message(other, none_found(&[tx_hashes[1]]), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: Message::GetTxs(vec![tx_hashes[1]])
+        }]
+    );
+    assert_eq!(node.in_flight.num_asked_of(peer), 2);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![]);
+}
+
+#[test]
+fn a_transaction_a_pending_block_misses_is_asked_for_before_one_announced_ahead_of_it() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 3;
+    let mut node = node_with(config);
+    let (announcer, peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    let block = block_on(node.head().hash, &[&tx], 1);
+    announce(&mut node, announcer, &block);
+    node.handle_message(announcer, none_found(&[tx_hash]), NOW);
+    node.drain_actions();
+
+    // Announced with it, another transaction finds the one request taken, and waits.
+    let other = synthetic_tx_hash(1);
+    node.handle_message(peer, Message::TxAnnounce(vec![other, tx_hash]), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: listed_request(&[&tx])
+        }]
+    );
+    assert_eq!(node.in_flight.num_asked_of(peer), 1);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![other]);
+}
+
+#[test]
+fn a_request_a_pending_block_takes_over_from_a_local_read_counts_for_its_new_peer_alone() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 3;
+    let mut node = node_with(config);
+    let (reader, peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    // A local read of a stored block asks the first peer for a copy of the transaction.
+    node.recover_copies(node.head().hash, vec![entry_of_hash(tx_hash)], NOW);
+    node.drain_actions();
+    let request = node.in_flight.get(&tx_hash).unwrap();
+    assert_eq!(request.asked(), reader);
+    assert_eq!(request.recovery_block, Some(node.head().hash));
+
+    // A block the other peer announces misses the transaction, and takes the request over.
+    let block = block_on(node.head().hash, &[&tx], 1);
+    let actions = announce(&mut node, peer, &block);
+    assert_eq!(messages_to(&actions, peer), vec![listed_request(&[&tx])]);
+    let request = node.in_flight.get(&tx_hash).unwrap();
+    assert_eq!(request.asked(), peer);
+    assert_eq!(request.recovery_block, None);
+    assert_eq!(node.in_flight.num_asked_of(reader), 0);
+    assert_eq!(node.in_flight.num_asked_of(peer), 1);
+    // One the peer announces then finds its one request taken, and waits.
+    let other = synthetic_tx_hash(1);
+    node.handle_message(peer, Message::TxAnnounce(vec![other]), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![other]);
+}
+
+#[test]
+fn a_delayed_transaction_a_pending_block_asks_the_inbound_peer_for_is_delayed_no_longer() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 5;
+    config.max_tx_announces_tracked_per_peer = 2;
+    let mut node = node_with(config);
+    let inbound = inbound_pool_peer(&mut node, 1);
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    node.handle_message(inbound, Message::TxAnnounce(vec![tx_hash]), NOW);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+    assert_eq!(node.peer(inbound).unwrap().num_delayed_tx_announces, 1);
+
+    // A block the peer announces misses the transaction, and the peer is asked at once.
+    let block = block_on(node.head().hash, &[&tx], 1);
+    let actions = announce(&mut node, inbound, &block);
+    assert_eq!(messages_to(&actions, inbound), vec![listed_request(&[&tx])]);
+    assert_eq!(node.in_flight.num_asked_of(inbound), 1);
+    assert_eq!(node.peer(inbound).unwrap().num_delayed_tx_announces, 0);
+
+    // Remembered once, it leaves the second place to another the peer announces.
+    let other = synthetic_tx_hash(1);
+    node.handle_message(inbound, Message::TxAnnounce(vec![other]), NOW);
+    assert_eq!(node.drain_actions(), vec![delay_of(1)]);
+    // Its own delay over, nothing is left to ask for.
+    node.delayed_tx_requests_due(0, NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+}
+
+#[test]
+fn a_transaction_a_pending_block_misses_that_an_inbound_peer_is_asked_for_is_not_delayed_too() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 5;
+    config.max_tx_announces_tracked_per_peer = 2;
+    let mut node = node_with(config);
+    let inbound = inbound_pool_peer(&mut node, 1);
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    // The peer announces a block and is asked for the transaction it misses.
+    let block = block_on(node.head().hash, &[&tx], 1);
+    let actions = announce(&mut node, inbound, &block);
+    assert_eq!(messages_to(&actions, inbound), vec![listed_request(&[&tx])]);
+    assert_eq!(node.in_flight.num_asked_of(inbound), 1);
+
+    // It announces that transaction with another: remembered once, as asked for, it leaves
+    // the second place to the other, which alone is delayed.
+    let other = synthetic_tx_hash(1);
+    node.handle_message(inbound, Message::TxAnnounce(vec![tx_hash, other]), NOW);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+    assert_eq!(node.peer(inbound).unwrap().num_delayed_tx_announces, 1);
+    node.delayed_tx_requests_due(0, NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: inbound,
+            message: Message::GetTxs(vec![other])
+        }]
+    );
+}
+
+#[test]
+fn a_waiting_transaction_that_arrived_by_its_turn_is_asked_for_nothing() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 5;
+    let mut node = node_with(config);
+    let (first, second) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    let requested = synthetic_tx_hash(1);
+    node.handle_message(first, Message::TxAnnounce(vec![requested, tx_hash]), NOW);
+    node.drain_actions();
+    assert_eq!(waiting_tx_announces(&node, first), vec![tx_hash]);
+
+    // Another peer announces and gives the one that waits.
+    deliver(&mut node, second, &tx);
+    assert!(node.pool().contains(tx_hash));
+    node.drain_actions();
+
+    // Its turn with the first peer come, it is in the pool: nothing is asked.
+    node.handle_message(first, none_found(&[requested]), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(waiting_tx_announces(&node, first), vec![]);
+    assert_eq!(node.in_flight.num_asked_of(first), 0);
+}
+
+#[test]
+fn a_waiting_transaction_a_pending_block_comes_to_miss_takes_no_second_place() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 3;
+    let mut node = node_with(config);
+    let (announcer, peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    // One request in flight with the peer, and the transaction waits: two places of three.
+    node.handle_message(
+        peer,
+        Message::TxAnnounce(vec![synthetic_tx_hash(1), tx_hash]),
+        NOW,
+    );
+    // A block is pending for it, which its announcer says it does not have.
+    let block = block_on(node.head().hash, &[&tx], 1);
+    announce(&mut node, announcer, &block);
+    node.handle_message(announcer, none_found(&[tx_hash]), NOW);
+    node.drain_actions();
+    assert_eq!(waiting_tx_announces(&node, peer), vec![tx_hash]);
+
+    // Announced again with another: it is asked for now, in the place it had, and the
+    // third place is the other's.
+    let other = synthetic_tx_hash(2);
+    node.handle_message(peer, Message::TxAnnounce(vec![tx_hash, other]), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer,
+            message: listed_request(&[&tx])
+        }]
+    );
+    assert_eq!(waiting_tx_announces(&node, peer), vec![other]);
+}
+
+#[test]
+fn a_peer_seen_again_under_the_id_of_one_that_left_is_not_an_announcer_of_its_delayed_requests() {
+    let mut node = new_node();
+    let inbound = inbound_pool_peer(&mut node, 1);
+    node.handle_message(
+        inbound,
+        Message::TxAnnounce(vec![synthetic_tx_hash(1)]),
+        NOW,
+    );
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+    node.peer_disconnected(inbound, NOW);
+    let again = inbound_pool_peer(&mut node, 1);
+    assert_eq!(node.peer(again).unwrap().num_delayed_tx_announces, 0);
+
+    // The delay over, the peer that connected since is asked for nothing it did not announce.
+    node.delayed_tx_requests_due(0, NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(node.peer(again).unwrap().num_delayed_tx_announces, 0);
+}
+
+#[test]
+fn a_waiting_transaction_that_a_pending_block_has_asked_for_waits_no_longer() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+    config.max_tx_requests_in_flight_per_peer = 1;
+    config.max_tx_announces_tracked_per_peer = 3;
+    let mut node = node_with(config);
+    let peer = pool_peer(&mut node, 1);
+    let tx = transaction(1, 0, 2, 2, 100);
+    let tx_hash = tx.tx_hash(TEST_NETWORK);
+    node.handle_message(
+        peer,
+        Message::TxAnnounce(vec![synthetic_tx_hash(1), tx_hash]),
+        NOW,
+    );
+    node.drain_actions();
+    assert_eq!(waiting_tx_announces(&node, peer), vec![tx_hash]);
+
+    // A block that misses the waiting transaction has it asked for whatever the limit.
+    let block = block_on(node.head().hash, &[&tx], 1);
+    let actions = announce(&mut node, peer, &block);
+    assert_eq!(messages_to(&actions, peer), vec![listed_request(&[&tx])]);
+    assert_eq!(node.in_flight.num_asked_of(peer), 2);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![]);
+    // Remembered once, as asked for, it leaves the third place to another transaction.
+    let next = synthetic_tx_hash(2);
+    node.handle_message(peer, Message::TxAnnounce(vec![next]), NOW);
+    assert_eq!(waiting_tx_announces(&node, peer), vec![next]);
+}
+
 #[test]
 fn an_inbound_announcer_is_asked_only_once_its_delay_ended() {
     let mut node = new_node();

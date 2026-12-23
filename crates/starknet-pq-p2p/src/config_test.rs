@@ -81,6 +81,19 @@ fn invalid_configs_are_named() {
             what: "request_timeout_secs"
         })
     );
+    for (what, set_to_zero) in [
+        (
+            "max_tx_requests_in_flight_per_peer",
+            (|config| config.max_tx_requests_in_flight_per_peer = 0) as fn(&mut NodeConfig),
+        ),
+        ("max_tx_announces_tracked_per_peer", |config| {
+            config.max_tx_announces_tracked_per_peer = 0;
+        }),
+    ] {
+        let mut zero = config();
+        set_to_zero(&mut zero);
+        assert_eq!(zero.validate(), Err(ConfigError::Zero { what }));
+    }
     let mut no_held_bytes = config();
     no_held_bytes.max_held_bytes = 0;
     assert_eq!(

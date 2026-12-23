@@ -107,6 +107,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             request.recovery_block = Some(block_hash);
             request.fallbacks.extend(fallbacks);
             self.in_flight.insert(entry.tx_hash, request);
+            self.remember_as_asked(peer, entry.tx_hash);
             fresh_entries.push(entry);
             if fresh_entries.len() == MAX_TX_HASHES_PER_REQUEST {
                 break;
@@ -151,13 +152,20 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 .peers
                 .get(&peer)
                 .is_some_and(|state| state.direction == Direction::Inbound);
-        self.handle_tx_announce(peer, tx_hashes, is_delayed, now);
+        let stage = if is_delayed {
+            AnnounceStage::ToDelay
+        } else {
+            AnnounceStage::ToAsk
+        };
+        self.handle_tx_announce(peer, tx_hashes, stage, now);
     }
 
     /// The delay of `batch` ended ([`Action::DelayTxRequests`]): each of its transactions is
     /// handled as if its inbound announcers, those still connected, announced it now, in the
-    /// order they did. The first is asked unless the transaction arrived or was requested
-    /// meanwhile, and the others are its fallbacks.
+    /// order they did, each under its limit on requests in flight. So unless the transaction
+    /// arrived or was requested meanwhile, the first announcer with room for a request is
+    /// asked, those before it have the transaction wait for their turn, and those after it
+    /// are its fallbacks.
     pub fn delayed_tx_requests_due(&mut self, batch: u64, now: u64) {
         let Some(tx_hashes) = self.delayed_batches.remove(&batch) else {
             return;
@@ -166,33 +174,56 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             let Some(announcers) = self.delayed_requests.remove(&tx_hash) else {
                 continue;
             };
+            // Each announcer was counted for the entry when it made or joined it.
+            for announcer in &announcers {
+                let state = self
+                    .peers
+                    .get_mut(announcer)
+                    .expect("a peer that left is no announcer of a delayed request");
+                state.num_delayed_tx_announces = state
+                    .num_delayed_tx_announces
+                    .checked_sub(1)
+                    .expect("the peer was counted when it made or joined the entry");
+            }
+            // An announcer that the handling of an earlier one disconnected is skipped there.
             for announcer in announcers {
-                if self.peers.contains_key(&announcer) {
-                    self.handle_tx_announce(announcer, &[tx_hash], false, now);
-                }
+                self.handle_tx_announce(announcer, &[tx_hash], AnnounceStage::Admitted, now);
             }
         }
     }
 
-    /// [`Self::on_tx_announce`]. With `is_delayed`, the transactions to fetch are not asked
-    /// for: they wait in `delayed_requests`.
+    /// [`Self::on_tx_announce`], for an announcement at `stage`.
     fn handle_tx_announce(
         &mut self,
         peer: PeerId,
         tx_hashes: &[TxHash],
-        is_delayed: bool,
+        stage: AnnounceStage,
         now: u64,
     ) {
-        let mut not_held_tx_hashes = Vec::new();
+        let is_delayed = stage == AnnounceStage::ToDelay;
+        if !self.peers.contains_key(&peer) {
+            return;
+        }
+        // Those a pending block misses, which are fetched whatever the limits, and the others
+        // to fetch, which are held to them, each in the order announced.
+        let mut missed_tx_hashes: Vec<TxHash> = Vec::new();
+        let mut limited_tx_hashes: Vec<TxHash> = Vec::new();
+        // One named twice in the message is announced once: nothing below sees the first
+        // until the loop ends, so a second would take a second place under the limits.
+        let mut announced_tx_hashes: HashSet<TxHash> = HashSet::new();
         for tx_hash in tx_hashes {
             let tx_hash = *tx_hash;
+            let is_repeated = !announced_tx_hashes.insert(tx_hash);
+            if is_repeated {
+                continue;
+            }
             self.known(peer, tx_hash.0);
             // A pending block that misses a copy of it makes the announcer a source of that
             // copy (design §4.5 step 1), whatever copy the node holds. A copy held out of the
             // pool is offered to it all the same, as below: the fetched copy may be the one the
             // block misses, which leaves this one out.
             if self.pending.misses(tx_hash) {
-                not_held_tx_hashes.push(tx_hash);
+                missed_tx_hashes.push(tx_hash);
                 // No copy settled ([`Self::has_settled_copy`]), with the storage read for
                 // inclusion once; then the copy held for a pending block, or a row.
                 if !self.pool.contains(tx_hash) && !self.is_included(tx_hash) {
@@ -218,14 +249,21 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 request.add_fallback(peer);
                 continue;
             }
-            if is_delayed && let Some(announcers) = self.delayed_requests.get_mut(&tx_hash) {
+            // Announced again while it waits for a request with this peer to end: it keeps
+            // its place, and takes no second one.
+            if self.waits_for_request(peer, tx_hash) {
+                continue;
+            }
+            if is_delayed && let Some(announcers) = self.delayed_requests.get(&tx_hash) {
+                // An announcer more of a request already held: remembered of this peer too,
+                // so held to the same limit as one it is the first to announce.
                 if !announcers.contains(&peer) {
-                    announcers.push(peer);
+                    limited_tx_hashes.push(tx_hash);
                 }
                 continue;
             }
             if !self.is_stored_or_held(tx_hash) {
-                not_held_tx_hashes.push(tx_hash);
+                limited_tx_hashes.push(tx_hash);
                 continue;
             }
             // Held and not in the pool: in a block of the current chain, which leaves nothing
@@ -251,13 +289,64 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 // 3). A refusal of the body alone would refuse that copy too, before its
                 // signatures are verified.
                 if let Err(Refusal::RuleNotMet(_)) = self.offer_held_copy(held_transaction, offer) {
-                    not_held_tx_hashes.push(tx_hash);
+                    limited_tx_hashes.push(tx_hash);
                 }
             } else if !self.pending.lists(tx_hash) {
                 // Held as its body alone, on a proof (design §8.7). Listed by no pending block
                 // and in no block of the current chain, it counts as not held: a copy whose
                 // signature verifies is fetched to replace it and be pooled.
-                not_held_tx_hashes.push(tx_hash);
+                limited_tx_hashes.push(tx_hash);
+            }
+        }
+        // Those a pending block misses first: the others are then held to what the limits
+        // leave with these counted as they are, as requests in flight or delayed.
+        if is_delayed {
+            // The delay lets an outbound announcer be asked first. One this peer is asked
+            // for already has nothing to wait for, and would be remembered of it twice.
+            let (asked_tx_hashes, delayed_tx_hashes): (Vec<TxHash>, Vec<TxHash>) =
+                missed_tx_hashes.into_iter().partition(|tx_hash| {
+                    self.in_flight
+                        .get(tx_hash)
+                        .is_some_and(|request| request.asked() == peer)
+                });
+            self.request_txs_not_held(peer, asked_tx_hashes, now);
+            self.delay_tx_requests(peer, delayed_tx_hashes);
+        } else {
+            self.request_txs_not_held(peer, missed_tx_hashes, now);
+        }
+        let Some(state) = self.peers.get(&peer) else {
+            return;
+        };
+        let num_asked = self.in_flight.num_asked_of(peer);
+        let num_tracked = num_asked
+            .saturating_add(state.waiting_tx_announces.len())
+            .saturating_add(state.num_delayed_tx_announces);
+        // What is left under each limit, none if the peer is over it.
+        let mut announced = AnnouncedToFetch {
+            num_requests_left: self
+                .config
+                .max_tx_requests_in_flight_per_peer
+                .saturating_sub(num_asked),
+            num_tracked_left: (stage != AnnounceStage::Admitted).then(|| {
+                self.config
+                    .max_tx_announces_tracked_per_peer
+                    .saturating_sub(num_tracked)
+            }),
+            is_delayed,
+            not_held_tx_hashes: Vec::new(),
+            waiting_tx_hashes: Vec::new(),
+        };
+        for tx_hash in limited_tx_hashes {
+            announced.add(tx_hash);
+        }
+        let AnnouncedToFetch {
+            not_held_tx_hashes,
+            waiting_tx_hashes,
+            ..
+        } = announced;
+        if let Some(state) = self.peers.get_mut(&peer) {
+            for tx_hash in waiting_tx_hashes {
+                state.waiting_tx_announces.push(tx_hash);
             }
         }
         if is_delayed {
@@ -272,23 +361,63 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
     }
 
+    /// Whether `tx_hash` waits for a request with `peer` to end.
+    fn waits_for_request(&self, peer: PeerId, tx_hash: TxHash) -> bool {
+        self.peers
+            .get(&peer)
+            .is_some_and(|state| state.waiting_tx_announces.contains(&tx_hash))
+    }
+
+    /// Asks `peer` for the transactions it announced that waited for a request with it to
+    /// end, as many as its requests in flight leave room for, the first announced first. Each
+    /// is handled as if announced now, so one that arrived meanwhile is not asked for, but is
+    /// not held again to the limit on what the node remembers of the peer, which it passed.
+    pub(super) fn request_waiting_tx_announces(&mut self, peer: PeerId, now: u64) {
+        // Every pass takes at least one transaction off the queue, and puts none back: it
+        // takes no more than there is room to ask for.
+        loop {
+            let Some(state) = self.peers.get_mut(&peer) else {
+                return;
+            };
+            let num_requests_left = self
+                .config
+                .max_tx_requests_in_flight_per_peer
+                .saturating_sub(self.in_flight.num_asked_of(peer));
+            let tx_hashes = state.waiting_tx_announces.take_first(num_requests_left);
+            if tx_hashes.is_empty() {
+                return;
+            }
+            self.handle_tx_announce(peer, &tx_hashes, AnnounceStage::Admitted, now);
+        }
+    }
+
     /// Holds the requests for `tx_hashes`, which the inbound `peer` announced, in one batch, and
     /// has the transport end its delay. One whose request is held already stays in its batch:
     /// a peer that repeats its announcement does not put the request off.
     fn delay_tx_requests(&mut self, peer: PeerId, tx_hashes: Vec<TxHash>) {
         let mut batch_tx_hashes = Vec::new();
+        let mut num_delayed_tx_announces: usize = 0;
         for tx_hash in tx_hashes {
             match self.delayed_requests.entry(tx_hash) {
                 Entry::Occupied(mut delayed) => {
-                    if !delayed.get().contains(&peer) {
-                        delayed.get_mut().push(peer);
+                    if delayed.get().contains(&peer) {
+                        continue;
                     }
+                    delayed.get_mut().push(peer);
                 }
                 Entry::Vacant(vacant) => {
                     vacant.insert(vec![peer]);
                     batch_tx_hashes.push(tx_hash);
                 }
             }
+            // Counted as delayed from here on, not as waiting too.
+            num_delayed_tx_announces += 1;
+            if let Some(state) = self.peers.get_mut(&peer) {
+                state.stop_waiting(tx_hash);
+            }
+        }
+        if let Some(state) = self.peers.get_mut(&peer) {
+            state.num_delayed_tx_announces += num_delayed_tx_announces;
         }
         if batch_tx_hashes.is_empty() {
             return;
@@ -300,6 +429,30 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             batch,
             delay_millis: self.config.inbound_tx_request_delay_millis,
         });
+    }
+
+    /// `peer` became the asked peer of the request for `tx_hash`: its announcement waits no
+    /// longer and is an announcer of the delayed request no longer, so the transaction is
+    /// remembered of it once.
+    fn remember_as_asked(&mut self, peer: PeerId, tx_hash: TxHash) {
+        let Some(state) = self.peers.get_mut(&peer) else {
+            return;
+        };
+        state.stop_waiting(tx_hash);
+        if state.num_delayed_tx_announces == 0 {
+            return;
+        }
+        let Some(announcers) = self.delayed_requests.get_mut(&tx_hash) else {
+            return;
+        };
+        let Some(index) = announcers.iter().position(|announcer| *announcer == peer) else {
+            return;
+        };
+        announcers.remove(index);
+        state.num_delayed_tx_announces = state
+            .num_delayed_tx_announces
+            .checked_sub(1)
+            .expect("the peer was counted when it made or joined the entry");
     }
 
     /// Serves signed transactions from the pool, pending blocks and storage (§2.3).
@@ -359,7 +512,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             if let Some(request) = self
                 .in_flight
                 .get(&tx_hash)
-                .filter(|request| request.asked == peer)
+                .filter(|request| request.asked() == peer)
             {
                 lacks_an_announced_tx |= request.is_for_an_announcement();
                 self.on_asked_copy_not_found(tx_hash, now);
@@ -369,6 +522,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if lacks_an_announced_tx {
             self.minor_fault(peer, now);
         }
+        // The reply ended requests with the peer, which leaves room for what it announced
+        // since.
+        self.request_waiting_tx_announces(peer, now);
     }
 
     /// The peer asked for `tx_hash` holds no copy of the entry it was asked for. While a pending
@@ -404,7 +560,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         request.recovery_block = None;
         request.entry = Some(next_entry.clone());
         request.deadline = now.saturating_add(self.config.request_timeout_secs);
-        let peer = request.asked;
+        let peer = request.asked();
         self.send(peer, Message::GetListedTxs(vec![next_entry]));
         true
     }
@@ -415,7 +571,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         let Some(request) = self
             .in_flight
             .get(&tx_hash)
-            .filter(|request| request.asked == peer)
+            .filter(|request| request.asked() == peer)
         else {
             return;
         };
@@ -544,7 +700,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 }
                 // Reuse a live request only for the same entry. For different signers,
                 // finish recovery first and ask this peer again after its reply.
-                if request.asked == peer && request.declined.is_empty() {
+                if request.asked() == peer && request.declined.is_empty() {
                     if request
                         .entry
                         .as_ref()
@@ -558,6 +714,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             let entry = self.pending.awaited_entry(tx_hash, &[]);
             self.in_flight
                 .insert(tx_hash, InFlightRequest::new(peer, deadline, entry.clone()));
+            self.remember_as_asked(peer, tx_hash);
             match entry {
                 Some(entry) => fresh_entries.push(entry),
                 None => fresh_tx_hashes.push(tx_hash),
@@ -706,7 +863,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
         while let Some(next) = request.fallbacks.pop_front() {
             if self.peers.contains_key(&next) {
-                request.asked = next;
                 request.deadline = now.saturating_add(self.config.request_timeout_secs);
                 request.declined.clear();
                 if request.recovery_block.is_none() {
@@ -716,6 +872,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     Some(entry) => Message::GetListedTxs(vec![entry]),
                     None => Message::GetTxs(vec![tx_hash]),
                 };
+                self.in_flight.ask_instead(&tx_hash, next);
+                self.remember_as_asked(next, tx_hash);
                 self.send(next, message);
                 return;
             }
@@ -728,5 +886,71 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         {
             self.in_flight.remove(&tx_hash);
         }
+    }
+}
+
+/// Where the transactions handed to [`Node::handle_tx_announce`] are on their way to being
+/// asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnnounceStage {
+    /// Just announced by an inbound peer: their requests are held back in `delayed_requests`.
+    ToDelay,
+    /// Just announced, to ask for now.
+    ToAsk,
+    /// Announced earlier and remembered since, in `delayed_requests` or among the peer's
+    /// `waiting_tx_announces`: to ask for now, and already within what the node remembers of
+    /// the peer.
+    Admitted,
+}
+
+/// The transactions of one announcement that the node is to fetch, sorted under the
+/// announcer's limits (design §4.3).
+struct AnnouncedToFetch {
+    /// Requests the node may still put in flight with the peer.
+    num_requests_left: usize,
+    /// Transactions the node may still remember the peer announced. `None` for transactions
+    /// it remembers already ([`AnnounceStage::Admitted`]), which are not held to that limit a
+    /// second time.
+    num_tracked_left: Option<usize>,
+    /// Whether the requests are held back for the inbound delay: the limit on the requests in
+    /// flight then applies when the delay ends.
+    is_delayed: bool,
+    /// Those to ask for, or to hold back for the delay, in the order announced.
+    not_held_tx_hashes: Vec<TxHash>,
+    /// Those to ask for once a request with the peer ends.
+    waiting_tx_hashes: Vec<TxHash>,
+}
+
+impl AnnouncedToFetch {
+    /// Sorts one more transaction to fetch. It is dropped if the peer has announced as many
+    /// as the node remembers: another announcer supplies it.
+    fn add(&mut self, tx_hash: TxHash) {
+        if !self.takes_tracked_place() {
+            return;
+        }
+        if self.is_delayed {
+            self.not_held_tx_hashes.push(tx_hash);
+        } else if self.num_requests_left == 0 {
+            self.waiting_tx_hashes.push(tx_hash);
+        } else {
+            self.num_requests_left = self
+                .num_requests_left
+                .checked_sub(1)
+                .expect("a request is left, as checked above");
+            self.not_held_tx_hashes.push(tx_hash);
+        }
+    }
+
+    /// Counts one more transaction the node remembers the peer announced. Returns `false`,
+    /// and counts nothing, if it remembers as many as it may.
+    fn takes_tracked_place(&mut self) -> bool {
+        let Some(num_tracked_left) = &mut self.num_tracked_left else {
+            return true;
+        };
+        let Some(num_left_after) = num_tracked_left.checked_sub(1) else {
+            return false;
+        };
+        *num_tracked_left = num_left_after;
+        true
     }
 }

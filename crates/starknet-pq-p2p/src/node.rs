@@ -27,7 +27,7 @@ use crate::hash::{Address, AuthorizationDigest, BlockHash, Digest, TxHash};
 use crate::message::{
     Channel, Handshake, MAX_TX_HASHES_PER_ANNOUNCE, MAX_TX_HASHES_PER_REQUEST, Message,
 };
-use crate::peer::{Direction, InFlightRequest, Peer, PeerCounts, ReplyKind};
+use crate::peer::{Direction, InFlightRequests, Peer, PeerCounts, ReplyKind};
 use crate::peer_score::{
     DISCONNECT_POINTS, INVALID_DATA_POINTS, MINOR_FAULT_POINTS, PeerScores, REFUSAL_SCORE, halved,
 };
@@ -624,7 +624,7 @@ pub struct Node<S, R> {
     /// Blocks announced to at least one peer, so that a head reached by sync is announced once
     /// the node is caught up (design §3.6) and never twice.
     announced: RecentSet<BlockHash>,
-    in_flight: HashMap<TxHash, InFlightRequest>,
+    in_flight: InFlightRequests,
     /// Transactions inbound peers announced that the node may not ask them for yet, with
     /// those announcers, first announcer first (design §2.2 step 3).
     delayed_requests: HashMap<TxHash, Vec<PeerId>>,
@@ -778,7 +778,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             announced: RecentSet::new(
                 usize::try_from(FIRST_SEEN_RETENTION).expect("64 heights fit in memory"),
             ),
-            in_flight: HashMap::new(),
+            in_flight: InFlightRequests::default(),
             delayed_requests: HashMap::new(),
             delayed_batches: HashMap::new(),
             next_delayed_batch: 0,
@@ -1161,13 +1161,24 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .iter()
             .filter_map(|tx_hash| self.in_flight.get(tx_hash))
             .filter(|request| request.is_for_an_announcement())
-            .map(|request| request.asked)
+            .map(|request| request.asked())
             .collect();
         for tx_hash in timed_out {
             self.retry_from_fallback(tx_hash, now);
         }
         for peer in late_peers {
             self.minor_fault(peer, now);
+        }
+        // The requests that timed out left room with their peers, in the order of the peer IDs.
+        let mut peers_with_waiting_tx_announces: Vec<PeerId> = self
+            .peers
+            .iter()
+            .filter(|(_, state)| !state.waiting_tx_announces.is_empty())
+            .map(|(peer, _)| *peer)
+            .collect();
+        peers_with_waiting_tx_announces.sort();
+        for peer in peers_with_waiting_tx_announces {
+            self.request_waiting_tx_announces(peer, now);
         }
 
         let cutoff = now.saturating_sub(
@@ -1427,18 +1438,26 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// Forgets a peer: its in-flight requests move to their fallbacks.
     fn remove_peer(&mut self, peer: PeerId, now: u64) {
-        if self.peers.remove(&peer).is_none() {
+        let Some(removed) = self.peers.remove(&peer) else {
             return;
-        }
+        };
         let mut to_retry = Vec::new();
-        for (tx_hash, request) in &mut self.in_flight {
+        for (tx_hash, request) in self.in_flight.iter_mut() {
             request.forget(peer);
-            if request.asked == peer {
+            if request.asked() == peer {
                 to_retry.push(*tx_hash);
             }
         }
         for tx_hash in to_retry {
             self.retry_from_fallback(tx_hash, now);
+        }
+        // Its count went with it: left an announcer, a peer connected under the same ID
+        // would be uncounted for a request it never announced. Every delayed request is
+        // walked, so only for a peer that is an announcer of one.
+        if removed.num_delayed_tx_announces > 0 {
+            for announcers in self.delayed_requests.values_mut() {
+                announcers.retain(|announcer| *announcer != peer);
+            }
         }
         self.forget_proven_ranges_peer(peer);
         self.interval_attempts.forget(peer);
