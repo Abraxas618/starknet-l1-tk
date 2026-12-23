@@ -172,7 +172,12 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   Send and guardian approvals request `watcher_delay_level` with the sender’s policy at the
   same head. This prices a payment with an active alert as delayed. The home banner
   uses `watcher_alert_levels` from the same response to link each active watchtower.
-- **The faucet.** Account 0 pays the fee. Mint sends 10 STRK by default and up to 1,000 STRK.
+- **The faucet.** With `NEXT_PUBLIC_SPQ_FAUCET_URL` set, Mint asks that
+  [faucet service](../../docs/DEVNET.md#a-faucet) for a payout, once a day for each account. The
+  service signs and pays, and the wallet asks it once per block interval how far the payout is until
+  a block has it. The payout can move to another transaction, and Activity shows the current one.
+  Without the variable, Mint signs with the key of account 0, which anyone can derive, and
+  account 0 pays the fee. Mint sends 10 STRK by default and up to 1,000 STRK.
   Only one mint can use the next nonce. A busy faucet retries in the next block, up to
   five attempts. The faucet and account 1 (the simulator source) each start with
   10 billion STRK at genesis.
@@ -233,7 +238,7 @@ when it gets a 403.
 | Path | What |
 | --- | --- |
 | `signer/` | Rust compiled to WebAssembly with wasm-bindgen. The signer uses [the shared devnet key derivation](../../crates/starknet-pq-devnet-accounts/src/funded_account.rs) and `starknet-pq-ledger-core` to build, price, sign and decode transactions. It also derives accounts from browser-generated seeds. The mnemonic reference implementation in `mnemonic_account.rs` follows [the derivation guide](../../docs/WALLET_KEY_DERIVATION.md). The wallet pages do not use it yet. |
-| `lib/` | The TypeScript side: the node API client (`nodeApi.ts`), the chain panel's figures (`chain.ts`), the faults and the answers they should get (`faults.ts`), accounts and the faucet, the file of exported accounts (`cast.ts`), the signer worker (`signer/`), amounts, balance tracking and the log of sent transactions. |
+| `lib/` | The TypeScript side: the node API client (`nodeApi.ts`), the faucet service's client (`faucetApi.ts`), the chain panel's figures (`chain.ts`), the faults and the answers they should get (`faults.ts`), accounts and the faucet, the file of exported accounts (`cast.ts`), the signer worker (`signer/`), amounts, balance tracking and the log of sent transactions. |
 | `components/`, `app/` | The Next.js app: the wallet screen (`WalletApp`), its activity rows (`ActivityList`), the status line and chain panel (`ChainPanel`), the copy chips (`Copy`), and the Send and Mint flows. |
 | `scripts/` | `build-signer.sh` builds `signer/` into `signer-pkg/` and `public/signer/`; `vercel-build.sh` is Vercel's build; `verify-devnet.mjs` sends payments, policy changes, a transfer over its delayed fee cap, an alert, a recovery, a key rotation and a payment of eighteen signatures signed by the built signer to a running devnet. |
 
@@ -267,6 +272,7 @@ fund your new account.
 | Variable | What | Default |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SPQ_RPC_URL` | The node API's URL, which the browser calls | `http://127.0.0.1:9545/v0` |
+| `NEXT_PUBLIC_SPQ_FAUCET_URL` | The RPC URL of a faucet service (`…/v0`), which the browser calls for Mint | none: Mint signs with the devnet's faucet key |
 | `NEXT_PUBLIC_NETWORK_LABEL` | The devnet's name in the top bar | `devnet` |
 | `NEXT_PUBLIC_SCHEME` | The scheme a new account's key is of until another is picked, when the network accepts it; otherwise its first. A rotation or recovery starts from the account's own scheme | `SLH-BLAKE2s-128s` |
 

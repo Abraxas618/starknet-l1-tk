@@ -333,7 +333,7 @@ function sentView(entry: SentTransaction, mint: boolean, props: ActivityListProp
         <Cell wide label="Transaction">
           <CopyFull explore="tx" value={entry.hash} what="transaction hash" />
         </Cell>
-        <Cell wide label={mint ? `From the faucet (${entry.fromLabel.replace(/^Faucet \((.*)\)$/, "$1")})` : "From"}>
+        <Cell wide label={mint ? `From the ${entry.fromLabel.replace(/^Faucet/, "faucet")}` : "From"}>
           <CopyFull explore="account" value={entry.from} what={mint ? "faucet address" : "sender address"} />
         </Cell>
         {entry.transfers.length === 1 && first !== undefined ? (
@@ -354,9 +354,7 @@ function sentView(entry: SentTransaction, mint: boolean, props: ActivityListProp
         <Cell label="Nonce">
           <span className="num">{entry.nonce}</span>
         </Cell>
-        <Cell label="Fee, at most">
-          <span className="num">{formatAmount(entry.maxFee)}</span>
-        </Cell>
+        <FeeCell entry={entry} />
         {status !== undefined && (
           <Cell label="Block">
             <PositionLink height={status.height} position={status.position} head={props.headHeight} depth={status.depth} />
@@ -367,9 +365,11 @@ function sentView(entry: SentTransaction, mint: boolean, props: ActivityListProp
             <BlockLink height={status.delayed.blockHeight} />
           </Cell>
         )}
-        <Cell label="Signed in">
-          <span className="num">{(entry.signingMs / 1_000).toFixed(2)} s</span>
-        </Cell>
+        {entry.payout === undefined && (
+          <Cell label="Signed in">
+            <span className="num">{(entry.signingMs / 1_000).toFixed(2)} s</span>
+          </Cell>
+        )}
         {entry.coSignedBy !== undefined && <Cell label="Co-signed by">{entry.coSignedBy}, its guardian</Cell>}
         {entry.fault !== undefined && <Cell label="Fault, on purpose">{entry.fault}</Cell>}
       </>
@@ -419,9 +419,7 @@ function actionView(
         <Cell label="Nonce">
           <span className="num">{entry.nonce}</span>
         </Cell>
-        <Cell label="Fee, at most">
-          <span className="num">{formatAmount(entry.maxFee)}</span>
-        </Cell>
+        <FeeCell entry={entry} />
         {status !== undefined && (
           <Cell label="Block">
             <PositionLink height={status.height} position={status.position} head={props.headHeight} depth={status.depth} />
@@ -553,6 +551,15 @@ function BlockCell(props: { height: number }) {
   return (
     <Cell label="Block">
       <BlockLink height={props.height} />
+    </Cell>
+  );
+}
+
+/** The most `entry` could pay; nothing for a payout, whose fee the wallet does not know. */
+function FeeCell({ entry }: { entry: SentTransaction }) {
+  return entry.maxFee !== undefined && (
+    <Cell label="Fee, at most">
+      <span className="num">{formatAmount(entry.maxFee)}</span>
     </Cell>
   );
 }

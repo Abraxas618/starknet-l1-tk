@@ -563,7 +563,8 @@ export class NodeApi {
     return statuses;
   }
 
-  private async call(method: string, params: Record<string, unknown> | undefined): Promise<unknown> {
+  /** The result of `method`. `FaucetApi` calls the faucet service through it. */
+  async call(method: string, params: Record<string, unknown> | undefined): Promise<unknown> {
     const [outcome] = await this.batch([{ method, params }]);
     if (outcome === undefined) {
       throw new NodeApiError(-32603, "the node answered no result", undefined);
@@ -784,7 +785,7 @@ function field(record: Record<string, unknown>, camelName: string): unknown {
   return record[snakeName];
 }
 
-function asRecord(value: unknown, what: string): Record<string, unknown> {
+export function asRecord(value: unknown, what: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new NodeApiError(-32603, `the node's ${what} is not an object`, value);
   }
@@ -815,7 +816,7 @@ const MAX_U64_DIGITS = 20;
  * amount of gas) as its canonical decimal string, since a JSON number is exact only up to 2^53.
  * The wallet holds them as numbers, so one past that is refused, not rounded.
  */
-function asDecimalNumber(value: unknown, what: string): number {
+export function asDecimalNumber(value: unknown, what: string): number {
   if (!isCanonicalDecimal(value, MAX_U64_DIGITS)) {
     throw new NodeApiError(-32603, `the node's ${what} is not a whole number in decimal`, value);
   }
@@ -831,7 +832,7 @@ const MAX_U128 = 2n ** 128n - 1n;
 const MAX_DECIMAL_DIGITS = 39;
 
 /** `value`, a canonical decimal of at most `MAX_U128`. */
-function asDecimal(value: unknown, what: string): string {
+export function asDecimal(value: unknown, what: string): string {
   if (!isCanonicalDecimal(value, MAX_DECIMAL_DIGITS) || BigInt(value) > MAX_U128) {
     throw new NodeApiError(-32603, `the node's ${what} is not a decimal amount`, value);
   }
@@ -1180,7 +1181,7 @@ function parseTransfer(value: unknown): BlockTransfer {
 }
 
 /** `value` as one of `names`, which are what the node may call `what`. */
-function asName<Name extends string>(value: unknown, names: readonly Name[], what: string): Name {
+export function asName<Name extends string>(value: unknown, names: readonly Name[], what: string): Name {
   const name = names.find((each) => each === value);
   if (name === undefined) {
     throw new NodeApiError(-32603, `the node's ${what} is not one the wallet knows: ${String(value)}`, value);
@@ -1209,17 +1210,17 @@ export function parseBlockTx(value: unknown): BlockTx {
     price: asDecimal(field(record, "price"), "price"),
     action,
     transfers,
-    ...(metadata === null || metadata === undefined ? {} : { metadata: asMetadata(metadata) }),
+    ...(metadata === null || metadata === undefined ? {} : { metadata: asDigest(metadata, "metadata") }),
   };
 }
 
-/** A transaction's metadata as the node gives it: exactly 32 bytes of hex. */
-function asMetadata(value: unknown): string {
-  const metadata = asHex(value, "metadata");
-  if (metadata.length !== 2 + 2 * DIGEST_BYTES) {
-    throw new NodeApiError(-32603, `the node's metadata is not ${DIGEST_BYTES} bytes`, metadata);
+/** `value` as lowercase 0x hex of exactly `DIGEST_BYTES` bytes. */
+export function asDigest(value: unknown, what: string): string {
+  const digest = asHex(value, what);
+  if (digest.length !== 2 + 2 * DIGEST_BYTES) {
+    throw new NodeApiError(-32603, `the node's ${what} is not ${DIGEST_BYTES} bytes`, digest);
   }
-  return metadata;
+  return digest;
 }
 
 /** One entry of a block's `releases`. */

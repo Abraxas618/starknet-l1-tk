@@ -35,6 +35,8 @@ export function waitingTransfer(item: ActivityItem): SentTransaction | undefined
  * The activity of the account at `address`, newest first.
  *
  * - A mint shows once, as a mint, and not again as an amount received in its block.
+ * - A faucet service's payout shows once its transaction's status is read, so that its row takes
+ *   the place of the amount received. A transaction the faucet gave up shows only if a block has it.
  * - A change that moved the account's nonce is its own transaction when this browser sent one at
  *   that nonce that the chain includes or whose status has not been read. Otherwise it was sent from
  *   somewhere else: the wallet points it out, since two people on one account race each other's
@@ -54,7 +56,7 @@ export function waitingTransfer(item: ActivityItem): SentTransaction | undefined
 export function activityOf(address: string, sent: SentTransaction[], changes: BalanceChange[]): ActivityItem[] {
   // A policy change, guardian setup included, moves the nonce as a transfer does, and pays no one.
   const mine = sent.filter((entry) => entry.kind !== "mint" && entry.from === address);
-  const mints = sent.filter((entry) => entry.kind === "mint" && paysTo(entry, address));
+  const mints = sent.filter((entry) => entry.kind === "mint" && paysTo(entry, address) && countsAsMint(entry));
   // An absent transaction cannot explain a nonce change on the current chain.
   const myTransfers = new Map<number, SentTransaction>();
   for (const entry of mine) {
@@ -72,9 +74,10 @@ export function activityOf(address: string, sent: SentTransaction[], changes: Ba
   for (const entry of mints) {
     if (entry.status?.kind !== "included") continue;
     const height = entry.status.height;
-    const change = oldestFirst.find(
-      (candidate) => candidate.seenAt >= entry.sentAt && holdsBlock(candidate, height),
-    );
+    const holding = oldestFirst.filter((candidate) => holdsBlock(candidate, height));
+    // The wallet can see the change before the faucet service names the payout's transaction.
+    const change = holding.find((candidate) => candidate.seenAt >= entry.sentAt)
+      ?? (entry.payout === undefined ? undefined : holding.at(-1));
     if (change !== undefined) {
       mintedIn.set(change, (mintedIn.get(change) ?? 0n) + BigInt(entry.amount));
     }
@@ -167,9 +170,15 @@ function holdsBlock(change: BalanceChange, height: number): boolean {
 export function ownRowHashes(sent: SentTransaction[], address: string): Set<string> {
   return new Set(
     sent
-      .filter((entry) => (entry.kind === "mint" ? paysTo(entry, address) : entry.from === address))
+      .filter((entry) => (entry.kind === "mint" ? paysTo(entry, address) && countsAsMint(entry) : entry.from === address))
       .map((entry) => entry.hash),
   );
+}
+
+/** Whether `mint` is a row: always, unless a faucet service pays it (see `activityOf`). */
+function countsAsMint(mint: SentTransaction): boolean {
+  return mint.payout === undefined || mint.status?.kind === "included" ||
+    (mint.payout === "current" && mint.status !== undefined);
 }
 
 /** Whether one of `sent`'s transfers pays `address`. */

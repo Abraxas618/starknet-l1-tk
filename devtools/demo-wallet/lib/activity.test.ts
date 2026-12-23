@@ -392,6 +392,33 @@ describe("activityOf", () => {
   });
 });
 
+describe("activityOf a faucet's payouts", () => {
+  const absent = { kind: "absent", headHash: "0xff" } as const;
+  const included = { kind: "included", blockHash: "0x12", height: 12, position: 0, depth: 1 } as const;
+  const payout = (overrides: Parameters<typeof sent>[0]) =>
+    sent({ kind: "mint", from: "0xfa", to: me, payout: "current", status: absent, ...overrides });
+  const paidIn = change({ delta: "1000", nonceBefore: 0, nonceAfter: 0, seenAt: 200 });
+
+  it("shows the current transaction of a payout and not the ones given up", () => {
+    const current = payout({ hash: "0x02" });
+    expect(activityOf(me, [current, payout({ hash: "0x01", payout: "given-up" })], [])).toEqual([
+      { kind: "minted", at: 100, entry: current },
+    ]);
+  });
+
+  it("shows a given-up transaction that the chain includes after all, since it paid", () => {
+    const paid = payout({ payout: "given-up", status: included });
+    expect(activityOf(me, [paid], [paidIn])).toEqual([{ kind: "minted", at: 100, entry: paid }]);
+  });
+
+  it("shows one row when the balance moved before the faucet named the transaction", () => {
+    const unread = payout({ sentAt: 300, status: undefined });
+    expect(activityOf(me, [unread], [paidIn]).map((item) => item.kind)).toEqual(["received"]);
+    const read = { ...unread, status: included };
+    expect(activityOf(me, [read], [paidIn])).toEqual([{ kind: "minted", at: 300, entry: read }]);
+  });
+});
+
 describe("ownRowHashes", () => {
   it("names the account's sends and mints, not another account's transfer into it", () => {
     const mine = sent({ hash: "0x01", from: me, to: "0xbb" });
@@ -399,5 +426,11 @@ describe("ownRowHashes", () => {
     const fromMyOtherAccount = sent({ hash: "0x03", from: "0xcc", to: me });
     const mintForAnother = sent({ kind: "mint", hash: "0x04", from: "0xfa", to: "0xcc" });
     expect(ownRowHashes([mine, minted, fromMyOtherAccount, mintForAnother], me)).toEqual(new Set(["0x01", "0x02"]));
+  });
+
+  it("names a faucet service's payout once its status is read, as Activity shows it", () => {
+    const unread = sent({ kind: "mint", hash: "0x05", from: "0xfa", to: me, payout: "current", status: undefined });
+    expect(ownRowHashes([unread], me)).toEqual(new Set());
+    expect(ownRowHashes([{ ...unread, status: { kind: "absent", headHash: "0xff" } }], me)).toEqual(new Set(["0x05"]));
   });
 });

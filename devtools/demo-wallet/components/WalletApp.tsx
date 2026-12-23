@@ -40,6 +40,7 @@ import {
   withBlocks,
 } from "@/lib/chain";
 import { DEMO_ACCOUNTS } from "@/lib/faucet";
+import { configuredFaucet } from "@/lib/faucetApi";
 import {
   type AccountState,
   type ActivePolicy,
@@ -78,9 +79,11 @@ import { AlertNote, AlertSheet } from "./AlertSheet";
 import { BlockLink, ExplorerLink, InWalletSheet, explorerTarget } from "./ExplorerLink";
 import { PolicySheet, PendingNote } from "./PolicySheet";
 import { RecoverSheet } from "./RecoverSheet";
+import { FaucetMintSheet } from "./FaucetMintSheet";
 import { MintSheet } from "./MintSheet";
 import { SchemeSelect } from "./SchemeSelect";
 import { SendSheet } from "./SendSheet";
+import { useFaucetPayout } from "./useFaucetPayout";
 
 /** The most block reads one refresh runs back to back: one asked during another, or a reorganization's. */
 const MAX_BLOCK_READ_ROUNDS = 3;
@@ -125,6 +128,7 @@ type Theme = "auto" | "light" | "dark";
 
 export function WalletApp() {
   const api = useMemo(() => new NodeApi(), []);
+  const faucet = useMemo(configuredFaucet, []);
   const [signer, setSigner] = useState<SignerClient>();
   const [network, setNetwork] = useState<NetworkInfo>();
   const [head, setHead] = useState<Head>();
@@ -810,13 +814,18 @@ export function WalletApp() {
     };
   }, [poll]);
 
-  // A new account, or a watch entry added or moved to another address, is read at once, not at
-  // the next block. Through the poll, so its errors show like any other read's, and a failed
-  // read is tried again next tick.
+  const faucetPayout = useFaucetPayout({
+    faucet, address: active?.address, blockIntervalSeconds: network?.blockIntervalSeconds, sent, setSent,
+  });
+  const hasUnreadPayout = sent.some((entry) => entry.payout === "current" && entry.status === undefined);
+
+  // A new account, a watch entry added or moved to another address, or the transaction of a payout
+  // is read at once, not at the next block. Through the poll, so its errors show like any other
+  // read's, and a failed read is tried again next tick.
   const watchedAddresses = watched.map((entry) => entry.address).join(",");
   useEffect(() => {
     requestRead.current();
-  }, [active?.address, watchedAddresses]);
+  }, [active?.address, watchedAddresses, hasUnreadPayout]);
 
   const myTracked = active === undefined ? undefined : tracked[active.address];
   const myAccount = myTracked?.account;
@@ -1367,7 +1376,15 @@ export function WalletApp() {
         />
       )}
 
-      {sheet === "mint" && active !== undefined && signer !== undefined && network !== undefined && people !== undefined && (
+      {sheet === "mint" && active !== undefined && faucet !== undefined && (
+        <FaucetMintSheet
+          faucetPayout={faucetPayout}
+          accountLabel={active.label}
+          onClose={() => setSheet(undefined)}
+        />
+      )}
+
+      {sheet === "mint" && faucet === undefined && active !== undefined && signer !== undefined && network !== undefined && people !== undefined && (
         <MintSheet
           api={api}
           signer={signer}

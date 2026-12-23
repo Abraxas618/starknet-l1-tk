@@ -10,6 +10,7 @@ import {
   mergeSentLogs,
   recipientsOf,
   sentState,
+  withPayout,
   withSent,
   withStatuses,
 } from "./sentLog";
@@ -336,5 +337,48 @@ describe("recipientsOf", () => {
       amount: "6",
     });
     expect(recipientsOf(entry)).toEqual(["0xcc", "0xbb"]);
+  });
+});
+
+describe("withPayout", () => {
+  const account = "0xaa";
+  const absent = { kind: "absent", headHash: "0xff" } as const;
+  const included = { kind: "included", blockHash: "0xff", height: 12, position: 0, depth: 1 } as const;
+  function payout(hash: string, overrides: Parameters<typeof sent>[1] = {}): SentTransaction {
+    return sent(hash, { kind: "mint", to: account, gas: undefined, maxFee: undefined, payout: "current", ...overrides });
+  }
+  const standings = (log: SentTransaction[]) => log.map((entry) => [entry.hash, entry.payout]);
+
+  it("adds a payout once, and keeps the status read since when the faucet answers it again", () => {
+    const log = withPayout([], account, payout("0x1"));
+    expect(standings(log)).toEqual([["0x1", "current"]]);
+    const read = withStatuses(log, new Map([["0x1", absent]]));
+    expect(withPayout(read, account, payout("0x1", { sentAt: 9 }))).toEqual(read);
+  });
+
+  it("gives up the hash that another transaction replaces, or that the faucet no longer names", () => {
+    const first = withPayout([], account, payout("0x1"));
+    expect(standings(withPayout(first, account, payout("0x2")))).toEqual([["0x2", "current"], ["0x1", "given-up"]]);
+    const queuedAgain = withPayout(first, account, undefined);
+    expect(standings(queuedAgain)).toEqual([["0x1", "given-up"]]);
+    expect(standings(withPayout(queuedAgain, account, payout("0x1")))).toEqual([["0x1", "current"]]);
+  });
+
+  it("leaves other accounts' payouts and the transactions this browser signed alone", () => {
+    const log = [payout("0x1", { to: "0xbb" }), sent("0x2", { kind: "mint", to: account }), sent("0x3")];
+    expect(withPayout(log, account, undefined)).toEqual(log);
+  });
+
+  it("keeps a payout per account when one transaction pays two of them, across a reload too", () => {
+    const log = withPayout(withPayout([], account, payout("0x1")), "0xbb", payout("0x1", { to: "0xbb" }));
+    const recipients = (entries: SentTransaction[]) => entries.map((entry) => entry.transfers[0]?.to).sort();
+    expect(recipients(log)).toEqual([account, "0xbb"]);
+    expect(recipients(mergeSentLogs(log, log))).toEqual([account, "0xbb"]);
+  });
+
+  it("does not take a given-up hash back from storage", () => {
+    const stored = withPayout([], account, payout("0x1", { status: included }));
+    const held = withStatuses(withPayout(stored, account, payout("0x2", { sentAt: 5 })), new Map([["0x1", absent]]));
+    expect(mergeSentLogs(stored, held)).toEqual(held);
   });
 });

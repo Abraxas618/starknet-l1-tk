@@ -35,13 +35,13 @@ export interface SentTransaction {
   transfers: SentTransfer[];
   /** The sum of the transfers' amounts, a decimal string. */
   amount: string;
-  /** The gas the wallet computed for it. */
-  gas: number;
-  /** The most it could pay, a decimal string. */
-  maxFee: string;
+  /** The gas the wallet computed for it; `undefined` for a payout, whose fee the wallet does not know. */
+  gas: number | undefined;
+  /** The most it could pay, a decimal string; `undefined` as `gas`. */
+  maxFee: string | undefined;
   /** When it was submitted, in milliseconds since the Unix epoch. */
   sentAt: number;
-  /** How long the signature took, in milliseconds. */
+  /** How long the signature took, in milliseconds; 0 for a payout, which this browser did not sign. */
   signingMs: number;
   /** The node's answer to the submission. */
   answer: SubmitOutcome;
@@ -52,6 +52,11 @@ export interface SentTransaction {
   fault?: string | undefined;
   /** The signer's preview of a delay. Once included, the receipt determines when amounts move. */
   waits?: boolean;
+  /**
+   * Only for a mint that a faucet service pays: whether the faucet still names this transaction as
+   * the one that carries the payout, or gave it up. A given-up one can reach a block after all.
+   */
+  payout?: "current" | "given-up" | undefined;
   /** What a policy change sets, one line per field, as the wallet described it when it was sent. */
   change?: string[];
   /** The user resubmitted the policy from Activity to cancel waiting transfers. */
@@ -103,16 +108,25 @@ export function mergeSends(older: SentTransaction, newer: SentTransaction): Sent
     status: winner.status ?? (older.status?.kind === "included" ? older.status : undefined),
     fault: winner.fault,
     cancellation: winner.cancellation,
+    payout: winner.payout,
     sentAt: Math.min(older.sentAt, newer.sentAt),
   };
 }
 
 /**
- * `log` with `sent` first, keeping at most [`MAX_SENT_KEPT`]. A transaction already in the log
- * (the same hash, sent again) stays one entry, where it was, merged by [`mergeSends`].
+ * What makes a log entry one entry: its transaction, and for a payout its recipient too, since one
+ * transaction of the faucet can pay several accounts of this browser.
+ */
+function entryKey(sent: SentTransaction): string {
+  return sent.payout === undefined ? sent.hash : `${sent.hash} ${sent.transfers[0]?.to}`;
+}
+
+/**
+ * `log` with `sent` first, keeping at most [`MAX_SENT_KEPT`]. An entry already in the log (the same
+ * [`entryKey`], sent again) stays one entry, where it was, merged by [`mergeSends`].
  */
 export function withSent(log: SentTransaction[], sent: SentTransaction): SentTransaction[] {
-  const index = log.findIndex((entry) => entry.hash === sent.hash);
+  const index = log.findIndex((entry) => entryKey(entry) === entryKey(sent));
   if (index === -1) {
     return [sent, ...log].slice(0, MAX_SENT_KEPT);
   }
@@ -120,24 +134,42 @@ export function withSent(log: SentTransaction[], sent: SentTransaction): SentTra
 }
 
 /**
- * The entries of `stored` and of `held`, one per transaction hash, newest first, keeping at most
+ * The entries of `stored` and of `held`, one per [`entryKey`], newest first, keeping at most
  * [`MAX_SENT_KEPT`]. Where both hold the same entry, `held`'s wins: the tab's own poll keeps its
  * statuses. A tab writes its log through this, so one that loaded before another tab sent never
  * erases what that tab sent, and a log that holds one transaction twice, from before `withSent`
- * kept one entry per hash, holds it once again, merged by [`mergeSends`] in send-time order.
+ * kept one entry per key, holds it once again, merged by [`mergeSends`] in send-time order.
  */
 export function mergeSentLogs(stored: SentTransaction[], held: SentTransaction[]): SentTransaction[] {
   const byKey = new Map<string, SentTransaction>();
   for (const sent of [...stored, ...held]) {
-    const other = byKey.get(sent.hash);
+    const other = byKey.get(entryKey(sent));
     byKey.set(
-      sent.hash,
+      entryKey(sent),
       other === undefined ? sent : other.sentAt > sent.sentAt ? mergeSends(sent, other) : mergeSends(other, sent),
     );
   }
   return [...byKey.values()]
     .sort((first, second) => second.sentAt - first.sentAt || first.hash.localeCompare(second.hash))
     .slice(0, MAX_SENT_KEPT);
+}
+
+/**
+ * `log` once the faucet service names `current` as the transaction that carries the payout of
+ * `recipient`, or none (`undefined`). The other transactions it named before are given up. They stay
+ * in the log, since a removed entry would come back from storage or from another tab.
+ */
+export function withPayout(
+  log: SentTransaction[],
+  recipient: string,
+  current: SentTransaction | undefined,
+): SentTransaction[] {
+  const marked = log.map((entry): SentTransaction =>
+    entry.payout === undefined || entry.transfers[0]?.to !== recipient
+      ? entry
+      : { ...entry, payout: entry.hash === current?.hash ? "current" : "given-up" });
+  const isLogged = current !== undefined && marked.some((entry) => entryKey(entry) === entryKey(current));
+  return current === undefined || isLogged ? marked : withSent(marked, current);
 }
 
 /** `log` with the statuses in `statuses` applied by hash. */

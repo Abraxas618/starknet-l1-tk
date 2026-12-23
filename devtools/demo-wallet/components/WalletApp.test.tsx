@@ -1928,3 +1928,347 @@ describe("WalletApp", () => {
     expect(node.blockReadsInFlight).toBe(1);
   });
 });
+
+describe("WalletApp with a faucet service", () => {
+  const FAUCET_URL = "https://faucet.test/v0";
+  const firstHash = "0x" + "d1".repeat(32);
+  const secondHash = "0x" + "d2".repeat(32);
+  const queued = { state: "queued", hash: null, nonce: null };
+  const sentAs = (hash: string) => ({ state: "sent", hash, nonce: "4" });
+  const includedAs = (hash: string) => ({ state: "included", hash, nonce: "4" });
+  /** What the faucet answers for any address's payout: a payout, `null`, an error code or nothing. */
+  let faucetAnswer: Record<string, unknown> | null | number | "down";
+  /** How long the faucet takes to answer about a payout, in milliseconds. */
+  let payoutAnswerMs: number;
+  /** What the faucet waits for before it answers a request for a payout. */
+  let requestGate: Promise<void> | undefined;
+  /** The methods the faucet was called with, in order. */
+  let faucetCalls: string[];
+  /** The hash of the payout the node has in the head block. */
+  let includedHash: string | undefined;
+  let account: string;
+  let otherAccount: string;
+
+  function answerFaucet(method: string) {
+    if (method === "faucet_getInfo") {
+      return { result: { address: sender, payout: "10000000000000000000", payout_interval_seconds: "86400" } };
+    }
+    return typeof faucetAnswer === "number"
+      ? { error: { code: faucetAnswer, message: "REFUSED" } }
+      : { result: faucetAnswer };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.localStorage.clear();
+    chainHead = 10;
+    headHash = "0x" + "22".repeat(32);
+    accountBalance = "250000";
+    signRequests = [];
+    faucetAnswer = queued;
+    payoutAnswerMs = 0;
+    requestGate = undefined;
+    faucetCalls = [];
+    includedHash = undefined;
+    [account, otherAccount] = storeBrowserAccounts();
+    window.localStorage.setItem(
+      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      JSON.stringify({ kind: "own", address: account }),
+    );
+    vi.stubEnv("NEXT_PUBLIC_SPQ_FAUCET_URL", FAUCET_URL);
+    const { node, fetchImpl } = fakeNode();
+    node.accountsDown = false;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      const calls = JSON.parse(String(init?.body)) as { id: number; method: string; params?: { hash?: string } }[];
+      if (String(url) === FAUCET_URL) {
+        faucetCalls.push(...calls.map((call) => call.method));
+        if (faucetAnswer === "down") throw new TypeError("Failed to fetch");
+        // The faucet answers what holds when it is asked, however late that arrives.
+        const answers = JSON.stringify(calls.map(({ id, method }) => ({ jsonrpc: "2.0", id, ...answerFaucet(method) })));
+        if (calls.some((call) => call.method === "faucet_getPayout") && payoutAnswerMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, payoutAnswerMs));
+        }
+        if (calls.some((call) => call.method === "faucet_requestPayout")) await requestGate;
+        return new Response(answers);
+      }
+      if (calls.every((call) => call.method === "spq_getTransactionStatus")) {
+        const head = { hash: headHash, height: String(chainHead) };
+        const inclusion = { hash: headHash, height: String(chainHead), position: 0, depth: "1" };
+        return new Response(JSON.stringify(calls.map(({ id, params }) => ({
+          jsonrpc: "2.0", id, result: { head, inclusion: params?.hash === includedHash ? inclusion : null, delayed: null },
+        }))));
+      }
+      return fetchImpl(url, init);
+    }) as typeof fetch);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  async function openMint(): Promise<HTMLElement> {
+    const mint = await screen.findByRole("button", { name: "Mint" });
+    await waitFor(() => expect(mint).toHaveProperty("disabled", false));
+    fireEvent.click(mint);
+    const sheet = await screen.findByRole("dialog", { name: "Mint" });
+    await within(sheet).findByText("10 STRK, once a day");
+    return sheet;
+  }
+  const ask = (sheet: HTMLElement) => fireEvent.click(within(sheet).getByRole("button", { name: "Mint" }));
+  /** Lets `count` block intervals of the fake network pass. */
+  const passIntervals = (count = 1) => act(() => vi.advanceTimersByTimeAsync(count * 60_000));
+  const activity = () => screen.getByRole("region", { name: "Activity" });
+  const shownHashes = () =>
+    [firstHash, secondHash].filter((hash) => activity().innerHTML.includes(hash));
+  const pollCount = () => faucetCalls.filter((method) => method === "faucet_getPayout").length;
+
+  it("follows a payout to its block in one row, through a new transaction and a reload", async () => {
+    const { unmount } = render(<WalletApp />);
+    const sheet = await openMint();
+    expect(within(sheet).queryByLabelText("Amount (STRK)")).toBeNull();
+    ask(sheet);
+    await within(sheet).findByText("You're in line");
+    expect(within(activity()).queryAllByRole("listitem")).toEqual([]);
+
+    faucetAnswer = sentAs(firstHash);
+    await passIntervals();
+    expect(within(sheet).getByText("Sent")).toBeDefined();
+    expect(within(sheet).getByText(firstHash)).toBeDefined();
+    expect(within(activity()).getAllByRole("listitem")).toHaveLength(1);
+    expect(shownHashes()).toEqual([firstHash]);
+
+    // The faucet puts the payout back in its queue, then pays it with another transaction.
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    faucetAnswer = queued;
+    await passIntervals();
+    expect(within(activity()).queryAllByRole("listitem")).toEqual([]);
+    faucetAnswer = sentAs(secondHash);
+    await passIntervals();
+    expect(within(activity()).getAllByRole("listitem")).toHaveLength(1);
+    expect(shownHashes()).toEqual([secondHash]);
+
+    unmount();
+    render(<WalletApp />);
+    await screen.findByText("Minting from the faucet");
+    expect(within(activity()).getAllByRole("listitem")).toHaveLength(1);
+    expect(shownHashes()).toEqual([secondHash]);
+
+    faucetAnswer = includedAs(secondHash);
+    includedHash = secondHash;
+    accountBalance = "10000000000000250000";
+    chainHead = 11;
+    headHash = "0x" + "33".repeat(32);
+    await passIntervals();
+    expect(within(activity()).getByText("Minted from the faucet")).toBeDefined();
+    expect(within(activity()).getAllByRole("listitem")).toHaveLength(1);
+    const pollsUntilIncluded = pollCount();
+    await passIntervals(3);
+    expect(pollCount()).toBe(pollsUntilIncluded);
+
+    // A reorg takes the block off the chain, and the faucet pays with another transaction.
+    includedHash = undefined;
+    headHash = "0x" + "44".repeat(32);
+    faucetAnswer = sentAs(firstHash);
+    await passIntervals();
+    await passIntervals();
+    expect(within(activity()).getAllByText("Minting from the faucet")).toHaveLength(1);
+    expect(within(activity()).queryByText("Minted from the faucet")).toBeNull();
+    expect(shownHashes()).toEqual([firstHash]);
+    expect(signRequests).toEqual([]);
+  });
+
+  /** Stores a log in which a payout to `account` is on its way, by each of `hashes`. */
+  function storePayouts(...hashes: string[]) {
+    const log = hashes.map((hash) => ({
+      kind: "mint", hash, fromLabel: "Faucet", from: sender, nonce: 4, transfers: [{ to: account, amount: "1" }],
+      amount: "1", sentAt: 1, signingMs: 0, answer: { kind: "accepted", hash, where: "pool" },
+      status: { kind: "absent", headHash }, payout: "current",
+    }));
+    window.localStorage.setItem(`spq-demo-wallet:1:${"0x" + "11".repeat(32)}:sent`, JSON.stringify(log));
+  }
+
+  it.each([
+    ["the hash the faucet named before", [firstHash]],
+    ["two hashes, as another tab can leave them", [firstHash, secondHash]],
+  ])("asks at once after a reload and shows one row when the log holds %s", async (_what, hashes) => {
+    storePayouts(...hashes);
+    faucetAnswer = sentAs(secondHash);
+    // Long enough for the page to render what the faucet pays before it learns of the payout.
+    payoutAnswerMs = 50;
+    render(<WalletApp />);
+    await screen.findByRole("region", { name: "Activity" });
+    await waitFor(() => expect(shownHashes()).toEqual([secondHash]));
+    expect(within(activity()).getAllByRole("listitem")).toHaveLength(1);
+    expect(pollCount()).toBe(1);
+  });
+
+  it("shows the transaction of a payout from earlier today, and adds no row for it", async () => {
+    faucetAnswer = includedAs(firstHash);
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    await within(sheet).findByText("You already got today's 10 STRK");
+    expect(within(sheet).getByText(firstHash)).toBeDefined();
+    await passIntervals(2);
+    expect(within(activity()).queryAllByRole("listitem")).toEqual([]);
+    expect(pollCount()).toBe(0);
+  });
+
+  it("sends one request at a time, says why the faucet refuses, and asks again on the next click", async () => {
+    faucetAnswer = 2;
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    expect(within(sheet).getByRole("button", { name: "Asking…" })).toHaveProperty("disabled", true);
+    await within(sheet).findByText("The faucet is busy. Try again in a few minutes.");
+    faucetAnswer = 3;
+    ask(sheet);
+    await within(sheet).findByText("Your network asked for too many payouts in the last day. Try again later.");
+    faucetAnswer = queued;
+    ask(sheet);
+    await within(sheet).findByText("You're in line");
+    expect(within(sheet).queryByRole("alert")).toBeNull();
+  });
+
+  it("drops the row of a payout the faucet has forgotten, and says that it may still arrive", async () => {
+    faucetAnswer = sentAs(firstHash);
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    await within(activity()).findByText("Minting from the faucet");
+    faucetAnswer = null;
+    await passIntervals();
+    expect(within(sheet).getByText("The faucet no longer has this payout. It may have arrived or still arrive: check your balance before you ask again.")).toBeDefined();
+    expect(within(activity()).queryAllByRole("listitem")).toEqual([]);
+    expect(within(sheet).getByRole("button", { name: "Mint" })).toBeDefined();
+  });
+
+  it("still says that the faucet forgot a payout when that happened with the sheet closed", async () => {
+    faucetAnswer = sentAs(firstHash);
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Done" }));
+    faucetAnswer = null;
+    await passIntervals();
+    const reopened = await openMint();
+    expect(within(reopened).getByText("The faucet no longer has this payout. It may have arrived or still arrive: check your balance before you ask again.")).toBeDefined();
+    faucetAnswer = queued;
+    ask(reopened);
+    await within(reopened).findByText("You're in line");
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+  });
+
+  it("offers Mint again when the sheet is reopened after a payout arrived", async () => {
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    await within(sheet).findByText("You're in line");
+    faucetAnswer = includedAs(firstHash);
+    includedHash = firstHash;
+    await passIntervals();
+    expect(within(sheet).getByText("10 STRK arrived")).toBeDefined();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    const reopened = await openMint();
+    expect(within(reopened).getByRole("button", { name: "Mint" })).toBeDefined();
+    expect(within(reopened).queryByText("10 STRK arrived")).toBeNull();
+  });
+
+  it("drops the answer of a poll that the person's request overtook, and polls no more meanwhile", async () => {
+    storePayouts(firstHash);
+    faucetAnswer = null;
+    payoutAnswerMs = 20_000;
+    render(<WalletApp />);
+    const sheet = await openMint();
+    expect(pollCount()).toBe(1);
+    faucetAnswer = sentAs(secondHash);
+    ask(sheet);
+    await within(sheet).findByText(secondHash);
+    expect(pollCount()).toBe(1);
+    // The poll's answer, that there is no payout, arrives now.
+    await act(() => vi.advanceTimersByTimeAsync(payoutAnswerMs));
+    expect(within(sheet).getByText(secondHash)).toBeDefined();
+    expect(within(sheet).queryByRole("alert")).toBeNull();
+    expect(shownHashes()).toEqual([secondHash]);
+  });
+
+  it("starts no poll while one waits for its answer", async () => {
+    storePayouts(firstHash);
+    faucetAnswer = sentAs(firstHash);
+    payoutAnswerMs = 20_000;
+    render(<WalletApp />);
+    await waitFor(() => expect(pollCount()).toBe(1));
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(pollCount()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(payoutAnswerMs));
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(pollCount()).toBe(2);
+  });
+
+  it("asks and polls for one account while the request for another waits", async () => {
+    requestGate = new Promise(() => {});
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    await within(sheet).findByRole("button", { name: "Asking…" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Cancel" }));
+    switchAccount(otherAccount);
+    await screen.findByText("My account 2");
+    requestGate = undefined;
+    const otherSheet = await openMint();
+    ask(otherSheet);
+    await within(otherSheet).findByText("You're in line");
+    await passIntervals();
+    expect(pollCount()).toBe(1);
+  });
+
+  it("asks at once about the payout of an account the person comes back to", async () => {
+    render(<WalletApp />);
+    const sheet = await openMint();
+    faucetAnswer = sentAs(firstHash);
+    ask(sheet);
+    await within(sheet).findByText("Sent");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    switchAccount(otherAccount);
+    await screen.findByText("My account 2");
+    // The faucet pays with another transaction meanwhile.
+    faucetAnswer = sentAs(secondHash);
+    expect(pollCount()).toBe(0);
+    switchAccount(account);
+    await waitFor(() => expect(shownHashes()).toEqual([secondHash]));
+    expect(pollCount()).toBe(1);
+  });
+
+  it("goes on asking while the faucet does not answer, and says so after three misses", async () => {
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    await within(sheet).findByText("You're in line");
+    faucetAnswer = "down";
+    await passIntervals(2);
+    expect(within(sheet).queryByText("The faucet doesn't answer. Still trying.")).toBeNull();
+    await passIntervals();
+    expect(within(sheet).getByText("The faucet doesn't answer. Still trying.")).toBeDefined();
+    faucetAnswer = sentAs(firstHash);
+    await passIntervals();
+    expect(within(sheet).getByText("Waiting for a block to include it.")).toBeDefined();
+  });
+
+  it("does not ask while the tab is hidden, and asks at once when it is shown again", async () => {
+    render(<WalletApp />);
+    const sheet = await openMint();
+    ask(sheet);
+    await within(sheet).findByText("You're in line");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await passIntervals(3);
+    expect(pollCount()).toBe(0);
+    hidden.mockReturnValue(false);
+    faucetAnswer = sentAs(firstHash);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await within(sheet).findByText("Sent");
+    expect(pollCount()).toBe(1);
+  });
+});

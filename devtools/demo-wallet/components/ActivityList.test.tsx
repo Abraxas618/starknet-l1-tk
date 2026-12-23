@@ -259,6 +259,24 @@ describe("ActivityList", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
+  it("hides the fee and the signing time of a payout, which the faucet paid and signed", () => {
+    const mint = sent({ kind: "mint", fromLabel: "Faucet (account 0)", from: sender, to: me });
+    const payout = sent({
+      kind: "mint", hash: "0x" + "02".repeat(32), fromLabel: "Faucet", from: sender, to: me,
+      gas: undefined, maxFee: undefined, signingMs: 0, payout: "current",
+    });
+    renderList([{ kind: "minted", at: 2, entry: mint }, { kind: "minted", at: 1, entry: payout }], []);
+    const [mintDetails, payoutDetails] = screen.getAllByRole("button", { name: "Show details" });
+    fireEvent.click(mintDetails!);
+    expect(screen.getByText("From the faucet (account 0)")).toBeDefined();
+    expect(screen.getByText("Fee, at most")).toBeDefined();
+    expect(screen.getByText("Signed in")).toBeDefined();
+    fireEvent.click(payoutDetails!);
+    expect(screen.getByText("From the faucet")).toBeDefined();
+    expect(screen.queryByText("Fee, at most")).toBeNull();
+    expect(screen.queryByText("Signed in")).toBeNull();
+  });
+
   it("distinguishes a refused mint from one awaiting inclusion", () => {
     const refused = sent({
       kind: "mint",

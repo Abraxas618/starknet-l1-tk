@@ -308,7 +308,9 @@ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9600/v0 \
 Its `faucet started` log line must show the address
 `0x226b2db38968ce2e5b653e8595c052f822900ef2e2a043cdf74cbda6b5798006`. Without `--scheme` the key is
 another account's, the one the transaction simulator pays from. The demo wallet's Mint pays from
-account 0 too, so do not use both on one devnet: two senders would take each other's nonces.
+account 0 too, so do not use both on one devnet: two senders would take each other's nonces. Set the
+wallet's `NEXT_PUBLIC_SPQ_FAUCET_URL` to this faucet's URL (`http://127.0.0.1:9600/v0`), and Mint
+asks the faucet instead.
 
 Open `http://127.0.0.1:9600/` for the page. It asks for a payout and shows how far it is, with a
 request every 5 seconds until a block has it. With `--wallet-url URL` it links to a wallet, for a
