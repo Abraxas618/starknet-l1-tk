@@ -122,8 +122,8 @@ describe("summarize", () => {
     });
   });
 
-  it("leaves genesis, whose timestamp is fixed, out of the pace", () => {
-    // A chain started today: genesis carries a timestamp from long before.
+  it("leaves genesis, which is not mined, out of the pace", () => {
+    // Genesis carries a timestamp from long before the first block.
     const genesis = { ...block(0), timestamp: 5 };
     const window = [genesis, block(1, [tx("0x01", other, [[me, "1"]])]), block(2, [tx("0x02", other, [[me, "1"]])])];
     expect(summarize(window, undefined)).toEqual({

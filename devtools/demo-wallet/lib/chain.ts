@@ -107,8 +107,8 @@ export function replacedFrom(
 }
 
 /**
- * The pace and load of the blocks in a window. Genesis carries a fixed timestamp rather than
- * the time it was made, so the pace (`avgIntervalSecs`, `txPerSec`, `txsInSpan`, `longestGap`)
+ * The pace and load of the blocks in a window. Genesis carries a timestamp the network
+ * sets rather than one it was mined at, so the pace (`avgIntervalSecs`, `txPerSec`, `txsInSpan`, `longestGap`)
  * covers only the dated blocks, the ones above genesis.
  */
 export interface ChainSummary {
@@ -130,7 +130,7 @@ export interface ChainSummary {
 
 /** The summary of `window`, lowest block first, against a block gas limit of `blockGasLimit`. */
 export function summarize(window: readonly BlockInfo[], blockGasLimit: number | undefined): ChainSummary {
-  // Genesis has a fixed timestamp, not the time it was made, so the pace starts at block 1.
+  // Genesis has a timestamp the network sets, not one it was mined at, so the pace starts at block 1.
   const timed = window.filter((block) => block.height > 0);
   const first = timed[0];
   const last = timed.at(-1);
@@ -171,7 +171,7 @@ export interface BlockStats {
   senders: number | undefined;
   /**
    * Seconds since its parent; `undefined` when the parent was not read, is not its parent, or is
-   * genesis, whose timestamp is fixed.
+   * genesis, which was not mined.
    */
   intervalSecs: number | undefined;
   /** The sum of its transfers' amounts; `undefined` without the bodies. */
@@ -186,7 +186,7 @@ export function blockStats(block: BlockInfo, parent: BlockInfo | undefined): Blo
     txs: block.txHashes.length,
     transfers: transactions?.reduce((sum, tx) => sum + tx.transfers.length, 0),
     senders: transactions === undefined ? undefined : new Set(transactions.map((tx) => tx.sender)).size,
-    // None after genesis, whose timestamp is fixed rather than when it was made.
+    // None after genesis, which was not mined.
     intervalSecs:
       parent !== undefined && parent.height > 0 && parent.hash === block.parentHash
         ? block.timestamp - parent.timestamp

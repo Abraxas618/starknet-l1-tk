@@ -65,8 +65,8 @@ pub const BLOCK_REWARD: Amount = Amount(1_000_000);
 
 // The genesis block and state of a devnet.
 
-/// The timestamp of every devnet's genesis header, in seconds since the Unix epoch.
-pub const GENESIS_TIMESTAMP: u64 = 1_762_000_000;
+/// The genesis timestamp of a network that names none, in seconds since the Unix epoch.
+pub const DEFAULT_GENESIS_TIMESTAMP: u64 = 1_762_000_000;
 /// Genesis funds the demo faucet at index zero and the simulator at index one.
 pub const NUM_FUNDED_ACCOUNTS: usize = 2;
 pub const SIMULATOR_SOURCE: usize = 1;
@@ -111,11 +111,16 @@ const MATURITY_SECS: u64 = 0;
 /// Minimum interval between on-demand template refreshes, in seconds.
 const REBUILD_INTERVAL_SECS: u64 = 1;
 
-/// A development network's id, initial difficulty, gas price bounds, signature schemes,
-/// block interval and difficulty adjustment.
+/// A development network's id, genesis timestamp, initial difficulty, gas price bounds,
+/// signature schemes, block interval and difficulty adjustment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChainParams {
     pub network: NetworkId,
+    /// The genesis header's timestamp, in seconds since the Unix epoch, at most
+    /// [`MAX_BLOCK_TIMESTAMP`](starknet_pq_ledger_core::MAX_BLOCK_TIMESTAMP): when the network
+    /// starts. Every block is stamped after it, so a network whose genesis is ahead of the clock
+    /// makes no block until the clock comes near.
+    pub genesis_timestamp: u64,
     /// Expected hashes per block at the genesis block's target, at least [`MIN_DIFFICULTY`].
     /// With a difficulty adjustment it is where the difficulty starts.
     pub difficulty: u64,
@@ -165,12 +170,11 @@ impl ChainParams {
             .expect("the target of a difficulty from 2 to 2^64 - 1 is in range")
     }
 
-    /// What the devnet picks for its genesis header: the fixed timestamp and the
-    /// starting target. The header itself also carries the digest of the network's config
-    /// ([`Self::genesis_header`]).
+    /// What the network picks for its genesis header: its timestamp and starting target. The
+    /// header itself also carries the digest of the network's config ([`Self::genesis_header`]).
     pub fn genesis_params(&self) -> GenesisParams {
         GenesisParams {
-            timestamp: GENESIS_TIMESTAMP,
+            timestamp: self.genesis_timestamp,
             difficulty_target: self.target(),
         }
     }
@@ -179,7 +183,7 @@ impl ChainParams {
     /// parent, no transactions, no reward, and the digest of the network's config in place of a
     /// reward address ([`NodeConfig::genesis_header`]), so that networks that differ in their
     /// id, schemes, funded accounts, fee or delay parameters have different genesis hashes.
-    /// The header also binds the starting target directly.
+    /// The header also binds the timestamp and the starting target directly.
     pub fn genesis_header(&self, genesis_accounts: Vec<(Address, Amount)>) -> BlockHeader {
         self.node_config(genesis_accounts, false, None)
             .genesis_header()
@@ -308,6 +312,7 @@ impl ChainParams {
 /// inclusion and release gas limits, and transaction slot count.
 pub const DEVNET_PARAMS: ChainParams = ChainParams {
     network: NetworkId(1),
+    genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP,
     // Expected hashes per block at the start. About 20 seconds for three miners of 600,000
     // SHA-256d hashes per second each.
     difficulty: 36_000_000,

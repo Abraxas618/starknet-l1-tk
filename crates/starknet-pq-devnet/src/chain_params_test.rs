@@ -8,6 +8,7 @@ use starknet_pq_pow::work::Work;
 fn params(network: u64, difficulty: u64) -> ChainParams {
     ChainParams {
         network: NetworkId(network),
+        genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP,
         difficulty,
         fee_params: DEFAULT_FEE_PARAMS,
         schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
@@ -58,7 +59,14 @@ fn genesis_differs_per_network_and_carries_the_target_and_no_transactions() {
     let genesis_8 = params(8, 10).genesis_header(Vec::new());
     assert_ne!(genesis_7.hash(), genesis_8.hash());
     assert_eq!(genesis_7.difficulty_target, compact(0x2019_9999));
-    assert_eq!(genesis_7.timestamp, GENESIS_TIMESTAMP);
+    assert_eq!(genesis_7.timestamp, DEFAULT_GENESIS_TIMESTAMP);
+    let later = ChainParams {
+        genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP + 1,
+        ..params(7, 10)
+    }
+    .genesis_header(Vec::new());
+    assert_eq!(later.timestamp, DEFAULT_GENESIS_TIMESTAMP + 1);
+    assert_ne!(later.hash(), genesis_7.hash());
     assert_eq!(genesis_7.tx_list_commitment, tx_list_root(&[]));
     assert_eq!(genesis_7.gas_used, GasAmount(0));
     assert_eq!(params(7, 10).genesis_header(Vec::new()), genesis_7);

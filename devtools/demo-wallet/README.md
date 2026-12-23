@@ -22,8 +22,8 @@ browser's storage, and must never touch anything of value.
   starts once the node reports its earliest release. The progress bar measures
   time from the inclusion block when the wallet has that exact block available.
 - **Block explorer.** Choose **Block** and scroll **Recent blocks** to load earlier
-  heights. **List** shows transaction counts and ages. Genesis has a fixed timestamp,
-  so its age is omitted. Bars scale to the busiest block in the loaded range.
+  heights. **List** shows transaction counts and ages. Genesis is not mined and
+  its timestamp is a setting, so its age is omitted. Bars scale to the busiest block in the loaded range.
   **Forks** draws the current chain and any competing blocks known to this node.
   Branches at different heights can share the right column. Use the arrows to
   switch between overlapping branches or jump to another fork, and **Latest** to

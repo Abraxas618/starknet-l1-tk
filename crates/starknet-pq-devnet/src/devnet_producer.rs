@@ -296,10 +296,10 @@ pub fn devnet_build() -> NodeBuild {
 /// # Errors
 ///
 /// The directory or the file could not be created or opened, another process holds the file,
-/// or the file belongs to another chain. The genesis hash covers `--network`, the target
-/// from `--difficulty`, the price bounds, `--scheme`, delay parameters
-/// and block limits. Storage also records the difficulty adjustment (`--block-interval-secs`
-/// with an adjustment, `--fixed-difficulty` without).
+/// or the file belongs to another chain. The genesis hash covers `--network`,
+/// `--genesis-timestamp`, the target from `--difficulty`, the price bounds, `--scheme`, delay
+/// parameters and block limits. Storage also records the difficulty adjustment
+/// (`--block-interval-secs` with an adjustment, `--fixed-difficulty` without).
 fn open_storage(
     data_dir: &Path,
     node_config: &NodeConfig,

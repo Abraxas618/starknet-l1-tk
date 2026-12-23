@@ -2304,7 +2304,7 @@ the block cannot be stored and the node refuses the proof.
 
 **The genesis block** is part of the network configuration. It is not mined and not validated: it is valid by
 definition, as in Bitcoin. It has no parent, no transactions and no reward. Its header carries what the rules need
-to start from: the initial difficulty target and a timestamp. Its hash identifies the
+to start from: the initial difficulty target and a timestamp, the time the network starts. Its hash identifies the
 network (every block locator ends with it, section 3). It is never reverted: it is the deepest possible fork point.
 
 **The genesis config digest.** A genesis block pays no reward, so its `reward_address` holds instead
@@ -2315,13 +2315,13 @@ enabled signature schemes as a `u32` count, then each tag in tag order, the bloc
 `min_price` and `max_price` as little-endian `u128` values, the block release gas limit,
 and the most transactions per block as a `u64`. Nodes that differ on any of those fields have
 different genesis hashes and no common block (3.3). The digest omits the chain ID,
-difficulty adjustment rule and block subsidy. The genesis header binds the starting target.
+difficulty adjustment rule and block subsidy. The genesis header binds its timestamp and the starting target.
 A devnet also binds the difficulty adjustment to its data directory.
 
 **The testnet preset.** A node of `starknet-pq-devnet`, or of a process built on it, joins the testnet unless it
 is given `--devnet`. The testnet's rules are fixed (`testnet_preset::TESTNET_PARAMS`), and without `--devnet` the
-command line takes no flag that sets one: the network id, starting difficulty, price bounds, signature schemes,
-block interval or difficulty adjustment. Its genesis accounts, the demo faucet and the simulator source, are
+command line takes no flag that sets one: the network id, genesis timestamp, starting difficulty, price bounds,
+signature schemes, block interval or difficulty adjustment. Its genesis accounts, the demo faucet and the simulator source, are
 literals in the node, which derives no key to fund them. Before it opens storage it refuses to start unless its
 parameters are the testnet's and its settings give the pinned genesis hash, which covers neither the block
 interval nor the difficulty adjustment. Anyone can still derive the keys of the two accounts. A node given

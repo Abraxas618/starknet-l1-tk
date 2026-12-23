@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use starknet_pq_api::aux_calls::TargetName;
 use starknet_pq_devnet::chain_params::{
-    ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, GENESIS_TIMESTAMP, reward_address,
+    ChainParams, DEFAULT_FEE_PARAMS, DEFAULT_GENESIS_TIMESTAMP, DEVNET_PARAMS, reward_address,
 };
 use starknet_pq_devnet::devnet_producer::{
     DevnetConfig, RunExtras, STORAGE_FILE_NAME, TaskStopped, run, run_with,
@@ -156,7 +156,7 @@ async fn scrape_a_relay_at_genesis(printed: Printed) {
     assert_eq!(sample(exposition, "spq_chain_height"), "0");
     assert_eq!(
         sample(exposition, "spq_chain_head_timestamp_seconds"),
-        GENESIS_TIMESTAMP.to_string()
+        DEFAULT_GENESIS_TIMESTAMP.to_string()
     );
     assert_eq!(sample(exposition, "spq_chain_head_gas_used"), "0");
     assert_eq!(sample(exposition, "spq_chain_gas"), "0");

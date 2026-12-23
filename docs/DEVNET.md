@@ -12,8 +12,8 @@ RPC. Only miners do the proof of work. The producers adjust difficulty every
 
 A node, the transaction simulator's and the prover's included, joins the testnet unless it is
 given `--devnet`. Only with `--devnet` does it take the flags that set the network's rules:
-`--network`, `--scheme`, `--difficulty`, `--fixed-difficulty`, `--block-interval-secs`,
-`--min-price` and `--max-price`. Without overrides, a devnet shares testnet's genesis
+`--network`, `--genesis-timestamp`, `--scheme`, `--difficulty`, `--fixed-difficulty`,
+`--block-interval-secs`, `--min-price` and `--max-price`. Without overrides, a devnet shares testnet's genesis
 and can peer with it. Choose a distinct `--network` ID to isolate a devnet.
 `scripts/devnet.sh` passes `--devnet`.
 
@@ -69,9 +69,9 @@ docker run -d -v snl1:/data -p 9000:9000 <registry>/spq-devnet:<tag> --peer <hos
 ```
 
 Any flag of `spq-devnet run` goes after the image's name the same way; a `--data-dir` there
-replaces `/data`. The network's flags, which need `--devnet` (`--network`, `--scheme`, `--difficulty`,
-...) must match its peers'. `-p 9000:9000` reaches the node, which listens on `0.0.0.0:9000` unless
-`--listen` says otherwise. The image runs as user
+replaces `/data`. The network's flags, which need `--devnet` (`--network`, `--genesis-timestamp`,
+`--scheme`, `--difficulty`, ...) must match its peers'. `-p 9000:9000` reaches the node, which
+listens on `0.0.0.0:9000` unless `--listen` says otherwise. The image runs as user
 10001, which owns `/data`: a new named volume takes that owner, and a host directory mounted
 there must be writable by it. The Kubernetes pods run the same image with
 `deploy/k8s/entrypoint.sh` as their command.

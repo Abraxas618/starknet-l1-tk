@@ -559,7 +559,7 @@ function BlockOptions(props: SelectionProps & { history: BlockHistory }) {
   const { rows, loading } = useBlockRows(props.api, history.current, props.held);
   const most = Math.max(1, ...rows.map(row => row.block?.txHashes.length ?? 0));
   const mine = (block: BlockInfo) => props.me !== undefined && touches(block, props.me, props.myHashes);
-  // Genesis has a fixed timestamp shared by every devnet.
+  // Genesis was not mined: its timestamp is a setting of the network.
   const age = (block: BlockInfo) => block.height === 0 ? "—" : timeAgo(block.timestamp * 1000, props.now).replace(" ago", "");
   const description = (block: BlockInfo) =>
     `Block ${fmt(block.height)}, ${counted(block.txHashes.length, "transaction")}${mine(block) ? ", with one of yours" : ""}`;

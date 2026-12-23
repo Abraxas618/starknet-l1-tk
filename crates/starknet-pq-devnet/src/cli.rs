@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use starknet_pq_ledger_core::{FeeParams, GasPrice, PriceBoundsError};
+use starknet_pq_ledger_core::{FeeParams, GasPrice, MAX_BLOCK_TIMESTAMP, PriceBoundsError};
 use starknet_pq_p2p::checkpoint_cap::{CheckpointCap, MAX_CHECKPOINT_CAP, MIN_CHECKPOINT_CAP};
 use starknet_pq_p2p::scheme_set::{SchemeSet, SchemeSetError};
 use starknet_pq_p2p::transaction::SignatureScheme;
@@ -35,8 +35,9 @@ const KEEP_ALL_CHECKPOINTS: &str = "all";
 /// The flags that set a rule of the network, which a command line takes only with `--devnet`.
 /// Every flag [`parse_flags`] writes to the devnet's parameters is here: one left out would be
 /// ignored without `--devnet`, not refused.
-const NETWORK_RULE_FLAGS: [&str; 7] = [
+const NETWORK_RULE_FLAGS: [&str; 8] = [
     "--network",
+    "--genesis-timestamp",
     "--scheme",
     "--difficulty",
     "--fixed-difficulty",
@@ -67,7 +68,7 @@ macro_rules! node_flags {
         "  --data-dir DIR        keep the chain, the state and the pool in DIR and continue from them
                         on the next run; without it they are in memory and every run starts
                         from genesis. One directory per process
-  --devnet              join a development network, whose rules --network,
+  --devnet              join a development network, whose rules --network, --genesis-timestamp,
                         --block-interval-secs, --min-price, --max-price, --difficulty,
                         --fixed-difficulty and --scheme set; without one of them a rule keeps
                         its default. Without --devnet the node joins the testnet, whose rules
@@ -90,6 +91,8 @@ macro_rules! node_flags {
                         --scheme SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s. The simulator workers
                         take them in turn
   --network N           network id (default 1)
+  --genesis-timestamp N the genesis block's timestamp, in seconds since the Unix epoch: when
+                        the network starts (default 1762000000)
   --metrics-listen ADDR answer GET /metrics on ADDR (ip:port) with the process's figures in
                         the Prometheus text format; without it there is no metrics endpoint.
                         Not authenticated: keep it inside the deployment
@@ -134,8 +137,8 @@ macro_rules! network_rule {
     () => {
         "\
 A process joins the testnet unless it is given --devnet. Every process of a development
-network must be started with --devnet and the same --network, --block-interval-secs,
---difficulty, --fixed-difficulty, --min-price, --max-price and --scheme.
+network must be started with --devnet and the same --network, --genesis-timestamp,
+--block-interval-secs, --difficulty, --fixed-difficulty, --min-price, --max-price and --scheme.
 Logs go to stderr, status lines to stdout. Ctrl-C or SIGTERM stops the process.
 "
     };
@@ -147,6 +150,7 @@ pub const USAGE: &str = concat!(
 usage: spq-devnet run [--listen ADDR] [--peer ADDR]... [--data-dir DIR]
                       [--devnet] [--block-interval-secs N] [--difficulty N] [--fixed-difficulty]
                       [--min-price N] [--max-price N] [--scheme NAME[,NAME]] [--network N]
+                      [--genesis-timestamp N]
                       [--metrics-listen ADDR] [--api-listen ADDR] [--status-secs N]
                       [--mining-listen ADDR] [--mining-user USER --mining-password PW]
                       [--mining-auth ENTRY]... [--mining-cookie-file PATH] [--mining-no-auth]
@@ -472,6 +476,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             "--scheme" => RunFlag::Scheme,
             "--api-listen" => RunFlag::ApiListen,
             "--network" => RunFlag::Network,
+            "--genesis-timestamp" => RunFlag::GenesisTimestamp,
             "--block-interval-secs" => RunFlag::BlockIntervalSecs,
             "--metrics-listen" => RunFlag::MetricsListen,
             "--mining-listen" if producer => RunFlag::MiningListen,
@@ -525,6 +530,10 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             }
             RunFlag::Network => {
                 devnet_params.network = NetworkId(parse_in_range(flag, value, 0, u64::MAX)?);
+            }
+            RunFlag::GenesisTimestamp => {
+                devnet_params.genesis_timestamp =
+                    parse_in_range(flag, value, 0, MAX_BLOCK_TIMESTAMP)?;
             }
             RunFlag::MetricsListen => config.metrics_listen = Some(parse_addr(flag, value)?),
             RunFlag::MiningListen => mining_flags.listen = Some(parse_addr(flag, value)?),
@@ -638,6 +647,7 @@ enum RunFlag {
     Scheme,
     ApiListen,
     Network,
+    GenesisTimestamp,
     BlockIntervalSecs,
     MetricsListen,
     MiningListen,

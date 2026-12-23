@@ -40,6 +40,7 @@ impl NetworkChoice {
 /// The testnet's parameters.
 pub const TESTNET_PARAMS: ChainParams = ChainParams {
     network: NetworkId(1),
+    genesis_timestamp: 1_762_000_000,
     // Expected hashes per block at the start. About 20 seconds for three miners of 600,000
     // SHA-256d hashes per second each, one thread on a cloud core. Producers do not hash, so
     // their number does not count.

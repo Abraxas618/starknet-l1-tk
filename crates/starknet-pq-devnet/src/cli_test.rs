@@ -2,7 +2,8 @@ use super::*;
 use starknet_pq_api::aux_calls::TargetName;
 
 use crate::chain_params::{
-    ChainParams, DEFAULT_BLOCK_INTERVAL_SECS, DEVNET_PARAMS, DIFFICULTY_PERIOD_BLOCKS,
+    ChainParams, DEFAULT_BLOCK_INTERVAL_SECS, DEFAULT_GENESIS_TIMESTAMP, DEVNET_PARAMS,
+    DIFFICULTY_PERIOD_BLOCKS,
 };
 use crate::mining_rpc_config::{DEFAULT_MINING_LISTEN, MiningRpcConfig};
 use crate::testnet_preset::{NetworkChoice, TESTNET_PARAMS};
@@ -34,6 +35,7 @@ fn run_without_flags_is_a_node_that_produces_blocks() {
     assert_eq!(config.params.difficulty, 36_000_000);
     assert_eq!(config.params.fee_params, TESTNET_PARAMS.fee_params);
     assert_eq!(config.params.network, NetworkId(1));
+    assert_eq!(config.params.genesis_timestamp, 1_762_000_000);
     assert_eq!(config.params.schemes, SchemeSet::all());
     assert_eq!(config.params.block_interval_secs, 20);
     // The difficulty is adjusted unless the command line says otherwise.
@@ -88,11 +90,18 @@ fn every_network_rule_needs_devnet() {
         FeeParams::new(GasPrice(min_price), GasPrice(max_price)).unwrap()
     };
     // Each rule, and what a devnet given it alone starts from.
-    let rules: [(&[&str], ChainParams); 7] = [
+    let rules: [(&[&str], ChainParams); 8] = [
         (
             &["--network", "7"],
             ChainParams {
                 network: NetworkId(7),
+                ..DEVNET_PARAMS
+            },
+        ),
+        (
+            &["--genesis-timestamp", "1800000000"],
+            ChainParams {
+                genesis_timestamp: 1_800_000_000,
                 ..DEVNET_PARAMS
             },
         ),
@@ -295,6 +304,8 @@ fn every_flag_applies() {
         "slh-dsa-sha2-128s",
         "--network",
         "42",
+        "--genesis-timestamp",
+        "1800000000",
         "--status-secs",
         "2",
         "--run-secs",
@@ -322,6 +333,7 @@ fn every_flag_applies() {
             peer_names: vec![],
             params: ChainParams {
                 network: NetworkId(42),
+                genesis_timestamp: 1_800_000_000,
                 difficulty: 1000,
                 fee_params: FeeParams::new(GasPrice(7), GasPrice(99)).unwrap(),
                 schemes: SchemeSet::single(SignatureScheme::SlhDsaSha2_128s),
@@ -457,6 +469,24 @@ fn numbers_are_checked_for_shape_and_range() {
         assert_eq!(config.params.difficulty, difficulty);
         config.params.target();
     }
+    // The last timestamp a block may have is the last a genesis block may have.
+    let last_timestamp = MAX_BLOCK_TIMESTAMP.to_string();
+    let Ok(Command::Run(config)) =
+        parse(&["run", "--devnet", "--genesis-timestamp", &last_timestamp])
+    else {
+        panic!("a genesis timestamp of {last_timestamp} is in range");
+    };
+    assert_eq!(config.params.genesis_timestamp, MAX_BLOCK_TIMESTAMP);
+    let past_last = (MAX_BLOCK_TIMESTAMP + 1).to_string();
+    assert_eq!(
+        parse(&["run", "--genesis-timestamp", &past_last]),
+        Err(CliError::OutOfRange {
+            flag: "--genesis-timestamp".to_string(),
+            min: 0,
+            max: MAX_BLOCK_TIMESTAMP,
+            value: past_last.clone(),
+        })
+    );
     for out_of_range in ["0", "86401"] {
         assert_eq!(
             parse(&["non-producer", "--block-interval-secs", out_of_range]),
@@ -565,6 +595,7 @@ fn errors_display_their_cause() {
 fn usage_names_the_default_difficulty() {
     assert!(USAGE.contains(&format!("(default {})", DEVNET_PARAMS.difficulty)));
     assert!(USAGE.contains(&format!("(default {DEFAULT_BLOCK_INTERVAL_SECS})")));
+    assert!(USAGE.contains(&format!("(default {DEFAULT_GENESIS_TIMESTAMP})")));
     assert!(USAGE.contains(&format!("Every {DIFFICULTY_PERIOD_BLOCKS} blocks")));
     // The name the mining port answers the full target under when it is told none.
     assert!(USAGE.contains(&format!(
