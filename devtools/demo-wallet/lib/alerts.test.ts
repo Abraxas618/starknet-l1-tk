@@ -13,9 +13,9 @@ function context(overrides: Partial<AlertContext> = {}): AlertContext {
 }
 
 describe("alert rules", () => {
-  it("requires explicit authority and enough keys", () => {
+  it("requires explicit authority, at any threshold", () => {
     expect(brokenAlertRule(3, context({ threshold: null }))?.refusal).toBe("ROLE_DISABLED");
-    expect(brokenAlertRule(3, context({ threshold: 2 }))?.refusal).toBe("SIGNATURE_COUNT_MISMATCH");
+    expect(brokenAlertRule(3, context({ threshold: 2 }))).toBeUndefined();
   });
 
   it("can clear at the exact lower bound", () => {

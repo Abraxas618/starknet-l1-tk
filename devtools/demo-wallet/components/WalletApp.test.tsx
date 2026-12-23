@@ -324,7 +324,7 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
         address: params?.address,
         exists: true,
         balance: accountBalance,
-        nonce: "0",
+        nonce: "0", waiting_fees: "0",
         alert: alerts[String(params?.address)] ?? null,
         ...(params?.include_watcher_delay_level
           ? { watcher_delay_level: Math.max(0, ...levels), watcher_alert_levels: levels }

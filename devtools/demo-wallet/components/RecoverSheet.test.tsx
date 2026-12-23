@@ -49,7 +49,7 @@ function accountJson(recovery: boolean) {
     head: { hash: "0x" + "22".repeat(32), height: "119" },
     exists: true,
     balance: "1000000000",
-    nonce: "4",
+    nonce: "4", waiting_fees: "0",
     policy_state: {
       history_watchers: [],
       in_force: {

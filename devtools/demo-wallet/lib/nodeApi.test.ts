@@ -11,6 +11,7 @@ import {
   NodeApi,
   NodeApiError,
   accountIn,
+  delayedFeeLeft,
   TIMED_OUT,
   parseAccount,
   parseBlock,
@@ -60,12 +61,12 @@ const policy = {
 const policy_state = { history_watchers: [], in_force: policy, pending_change: null };
 /** An account as `spq_getAccount` gives it, with `fields` in place of its own. */
 function accountAnswer(fields: Record<string, unknown> = {}): Record<string, unknown> {
-  return { head: { hash, height: "1234" }, exists: true, balance: "10", nonce: "1", policy_state, alert: null, ...fields };
+  return { head: { hash, height: "1234" }, exists: true, balance: "10", nonce: "1", waiting_fees: "0", policy_state, alert: null, ...fields };
 }
 /** That account as the wallet reads it at `address`. */
 function accountRead(address: string) {
   return {
-    address, exists: true, balance: "10", nonce: 1, headHeight: 1234, headHash: hash,
+    address, exists: true, balance: "10", nonce: 1, waitingFees: "0", headHeight: 1234, headHash: hash,
     policyState: { historyWatchers: [], inForce: parsePolicy(policy), pendingChange: undefined }, alert: undefined,
   };
 }
@@ -222,6 +223,20 @@ describe("response formats in docs/API.md", () => {
     }
     for (const level of [3.5, "3", "two_hours", null]) {
       expect(() => alertOf(level)).toThrow("the node's alert level is not a whole number");
+    }
+  });
+
+  it("reads the fees of waiting transfers, and what the policy's cap leaves for the next one", () => {
+    const account = parseAccount("0x01", accountAnswer({ waiting_fees: "99999999999999999999" }));
+    expect(account.waitingFees).toBe("99999999999999999999");
+    expect(delayedFeeLeft(account)).toBe(1n);
+    const initialPolicyState = { ...policy_state, in_force: null };
+    expect(delayedFeeLeft(parseAccount("0x01", accountAnswer({ policy_state: initialPolicyState })))).toBe(0n);
+    for (const fields of [{ waiting_fees: "100000000000000000001" }, { waiting_fees: "1", policy_state: initialPolicyState }]) {
+      expect(() => parseAccount("0x01", accountAnswer(fields))).toThrow("waiting fees above the delayed fee cap");
+    }
+    for (const waiting_fees of [undefined, null, 5, "0x5", "-1"]) {
+      expect(() => parseAccount("0x01", accountAnswer({ waiting_fees }))).toThrow(NodeApiError);
     }
   });
 

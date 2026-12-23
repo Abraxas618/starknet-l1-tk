@@ -303,7 +303,7 @@ describe("Explorer search", () => {
     watchers: [sender], transferTriplets: [rule], changePolicyTriplets: [rule],
   };
   const account: AccountState = {
-    address: recipient, balance: "12345", nonce: 8, exists: true, headHeight: 10, headHash: head.hash,
+    address: recipient, balance: "12345", nonce: 8, waitingFees: "0", exists: true, headHeight: 10, headHash: head.hash,
     policyState: { historyWatchers: [], inForce: policy, pendingChange: undefined },
   };
 

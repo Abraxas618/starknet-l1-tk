@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { MAX_AMOUNT } from "./amounts";
 import {
+  type AnswerContext,
   FAULTS,
-  type FaultContext,
   type FaultId,
   answerMatches,
   applyFault,
@@ -27,7 +27,7 @@ const request: TransferRequest = {
     { recipient: other, amount: "5" },
   ],
 };
-const context: FaultContext = {
+const context: AnswerContext = {
   nonce: 4,
   balance: "1000",
   minPrice: "1",
@@ -35,6 +35,7 @@ const context: FaultContext = {
   hasPending: false,
   guardianRequired: false,
   transfersBlocked: false,
+  delayedFeeLeft: 0n,
   hasRecipient: true,
 };
 
@@ -123,10 +124,10 @@ describe("faultUnavailable", () => {
 });
 
 function immediate(covered: boolean) {
-  return { waits: false, balanceAfter: covered ? "0" : null };
+  return { waits: false, balanceAfter: covered ? "0" : null, estimatedFee: "1000" };
 }
 
-function expected(id: FaultId, at: FaultContext = context, covered = true): string {
+function expected(id: FaultId, at: AnswerContext = context, covered = true): string {
   const expectation = expectAnswer(id, applyFault(id, request, at), at, immediate(covered));
   return expectation.accepts ? `accepted${expectation.refusals.map((name) => ` or ${name}`).join("")}` : expectation.refusals.join(" or ");
 }
@@ -134,10 +135,19 @@ function expected(id: FaultId, at: FaultContext = context, covered = true): stri
 describe("expectAnswer", () => {
   it("requires just the fee when an overdrawn transfer waits", () => {
     const payment = applyFault("amountAboveBalance", request, context);
-    const exact = { waits: true, balanceAfter: "0" };
-    expect(expectAnswer("amountAboveBalance", payment, context, exact).accepts).toBe(true);
-    const short = { waits: true, balanceAfter: null };
-    expect(expectAnswer("amountAboveBalance", payment, context, short).refusals).toEqual(["INSUFFICIENT_FUNDS"]);
+    const delaying = { ...context, delayedFeeLeft: 1000n };
+    const exact = { waits: true, balanceAfter: "0", estimatedFee: "1000" };
+    expect(expectAnswer("amountAboveBalance", payment, delaying, exact).accepts).toBe(true);
+    const short = { ...exact, balanceAfter: null };
+    expect(expectAnswer("amountAboveBalance", payment, delaying, short).refusals).toEqual(["INSUFFICIENT_FUNDS"]);
+  });
+
+  it("refuses a transfer that waits one unit over the delayed fee cap, after the balance and before a competing bid", () => {
+    const pooled = { ...context, hasPending: true, delayedFeeLeft: 999n };
+    const over = { waits: true, balanceAfter: "0", estimatedFee: "1000" };
+    expect(expectAnswer("none", request, pooled, over).refusals).toEqual(["DELAYED_FEE_CAP_EXCEEDED"]);
+    expect(expectAnswer("none", request, pooled, { ...over, balanceAfter: null }).refusals).toEqual(["INSUFFICIENT_FUNDS"]);
+    expect(expectAnswer("none", request, { ...context, delayedFeeLeft: 0n }, { ...over, waits: false }).accepts).toBe(true);
   });
 
   it("gives each fault the refusal the node's first failing check names", () => {
@@ -176,9 +186,10 @@ describe("expectAnswer", () => {
 
   it("follows the node's order when one transaction breaks several rules", () => {
     expect(expectAnswer("truncated", { ...request, nonce: 1 }, context, immediate(false)).refusals).toEqual(["MALFORMED_TRANSACTION"]);
-    expect(expectAnswer("badSignature", { ...request, nonce: 5 }, context, immediate(false)).refusals).toEqual([
-      "INVALID_SIGNATURE",
-    ]);
+    expect(expectAnswer("badSignature", { ...request, nonce: 5 }, context, immediate(false)).refusals).toEqual(["NONCE_TOO_HIGH"]);
+    expect(expectAnswer("badSignature", request, context, immediate(false)).refusals).toEqual(["INSUFFICIENT_FUNDS"]);
+    const overCap = { waits: true, balanceAfter: "0", estimatedFee: "1000" };
+    expect(expectAnswer("badSignature", request, context, overCap).refusals).toEqual(["DELAYED_FEE_CAP_EXCEEDED"]);
     const zeroAndSpent = { ...applyFault("zeroAmount", request, context), nonce: 1 };
     expect(expectAnswer("zeroAmount", zeroAndSpent, context, immediate(false)).refusals).toEqual(["ZERO_TRANSFER_AMOUNT"]);
     expect(expectAnswer("none", { ...request, nonce: 3 }, context, immediate(false)).refusals).toEqual(["NONCE_TOO_LOW"]);

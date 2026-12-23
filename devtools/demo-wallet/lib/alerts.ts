@@ -17,6 +17,7 @@ export interface BrokenAlertRule {
 
 /** What an alert's rules read of the sender and the network. */
 export interface AlertContext {
+  /** How many of the account's keys sign its alerts; `null` when it may send none. */
   threshold: number | null;
   /** The sender's alert, as its record holds it. */
   alert: AccountAlert | undefined;
@@ -31,9 +32,6 @@ export function brokenAlertRule(level: number, context: AlertContext): BrokenAle
   }
   if (context.threshold === null) {
     return { refusal: "ROLE_DISABLED", text: "Enable alerts in the account policy first." };
-  }
-  if (context.threshold !== 1) {
-    return { refusal: "SIGNATURE_COUNT_MISMATCH", text: "This wallet signs with one watcher key." };
   }
   const active = context.alert;
   if (level === (active?.level ?? 0)) {

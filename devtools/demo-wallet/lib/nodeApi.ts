@@ -90,6 +90,11 @@ export interface AccountState {
   balance: string;
   /** The nonce its next transaction must carry. */
   nonce: number;
+  /**
+   * The fees its waiting transfers paid, in base units, a decimal string. The policy's
+   * `delayedFeeCap` limits them.
+   */
+  waitingFees: string;
   /** The height of the head the node read. */
   headHeight: number;
   /** The hash of the head the node read. */
@@ -134,6 +139,14 @@ export function initialPolicy(): InitialPolicy {
     guardian: null, watchers: [], thresholdAsGuardian: 1, thresholdAsWatcher: null,
     delayedFeeCap: null,
   };
+}
+
+/**
+ * The most the account's next transfer that waits can pay in fees, in base units. Never negative
+ * for an account from `parseAccount`, which refuses waiting fees above the cap.
+ */
+export function delayedFeeLeft({ waitingFees, policyState }: AccountState): bigint {
+  return BigInt(policyState.inForce.delayedFeeCap ?? 0) - BigInt(waitingFees);
 }
 
 /** The complete policy a change starts from. The initial one takes `owner` and the default fee cap. */
@@ -990,11 +1003,13 @@ export function parseAccount(address: string, value: unknown, includeWatcherDela
     exists: record.exists,
     balance: asDecimal(field(record, "balance"), "balance"),
     nonce: asDecimalNumber(field(record, "nonce"), "nonce"),
+    waitingFees: asDecimal(field(record, "waiting_fees"), "waiting fees"),
     headHeight: asDecimalNumber(head.height, "head height"),
     headHash: asHex(head.hash, "head hash"),
     policyState: parsePolicyState(field(record, "policy_state")),
     alert: parseAlert(field(record, "alert")),
   };
+  if (delayedFeeLeft(account) < 0n) throw new NodeApiError(-32603, "waiting fees above the delayed fee cap", value);
   if (includeWatcherDelayLevel) {
     const levels = cappedList(record.watcher_alert_levels, "watcher levels", MAX_WATCHERS, parseAlertLevel);
     const maximum = parseAlertLevel(record.watcher_delay_level);

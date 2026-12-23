@@ -3,8 +3,9 @@
  * answers a transaction it must not take, and the answer the node's admission rules give for
  * each (`docs/API.md`, the API's errors).
  *
- * The RPC checks the encoding, body and signatures. Admission checks the nonce,
- * selected policy row, pending changes, balance and any competing submission.
+ * The RPC checks the encoding and body, then the nonce, selected policy row, pending changes and
+ * balance, then the delayed fee cap of a transfer that will wait, then the signatures and any
+ * competing submission.
  */
 
 import { MAX_AMOUNT } from "./amounts";
@@ -39,9 +40,15 @@ export interface FaultContext {
   hasPending: boolean;
   /** Whether the selected transfer rule requires a guardian signature. */
   guardianRequired: boolean;
+  hasRecipient: boolean;
+}
+
+/** What the expected answer reads as well, of the account as the review reads it. */
+export interface AnswerContext extends FaultContext {
   /** Whether a policy change of the sender waits and is not due, which blocks its transfers. */
   transfersBlocked: boolean;
-  hasRecipient: boolean;
+  /** The most a transfer that waits can pay in fees, in base units. */
+  delayedFeeLeft: bigint;
 }
 
 export interface Fault {
@@ -162,7 +169,10 @@ export const refused = (name: string, text: string): Expectation => ({ accepts: 
 
 /** What the node's checks read of a transaction it is sent, in the order it makes them. */
 export interface ActionChecks {
-  /** A fault in the signed bytes: they do not decode, or the signature does not verify. */
+  /**
+   * A fault in the signed bytes. The node decodes them before any other check, and verifies the
+   * signatures after the checks of the body and the account.
+   */
   bytes: "malformed" | "badSignature" | undefined;
   /** The refusal of a check of the body alone, which the node makes before the nonce's. */
   beforeNonce?: Expectation;
@@ -176,22 +186,25 @@ export interface ActionChecks {
   covered: boolean;
   /** What the balance must cover, for the refusal's text: "the fee", "the amounts and the fee". */
   balanceCovers: string;
+  /** Whether it is a transfer that waits, with a fee over the delayed fee cap. */
+  overFeeCap?: boolean;
   /** Whether this wallet has an outstanding submission at the same nonce. */
   hasPending: boolean;
 }
 
 /**
- * Predict the RPC result in check order. Body checks run before signatures.
+ * Predict the RPC result in check order. Body and state checks run before signatures.
  * The first failing check names the refusal.
  */
 export function expectActionAnswer(checks: ActionChecks): Expectation {
   if (checks.bytes === "malformed") return refused("MALFORMED_TRANSACTION", "Refused: the bytes do not decode.");
   if (checks.beforeNonce !== undefined) return checks.beforeNonce;
-  if (checks.bytes === "badSignature") return refused("INVALID_SIGNATURE", "Refused: the signature does not verify.");
   if (checks.sentNonce < checks.accountNonce) return refused("NONCE_TOO_LOW", "Refused: the account already used this nonce.");
   if (checks.sentNonce > checks.accountNonce) return refused("NONCE_TOO_HIGH", "Refused: the nonce is ahead of the account's.");
   if (checks.rule !== undefined) return checks.rule;
   if (!checks.covered) return refused("INSUFFICIENT_FUNDS", `Refused: the balance does not cover ${checks.balanceCovers}.`);
+  if (checks.overFeeCap) return refused("DELAYED_FEE_CAP_EXCEEDED", "Refused: the fee does not fit the delayed fee cap.");
+  if (checks.bytes === "badSignature") return refused("INVALID_SIGNATURE", "Refused: the signature does not verify.");
   if (checks.hasPending) {
     return {
       accepts: true,
@@ -202,12 +215,20 @@ export function expectActionAnswer(checks: ActionChecks): Expectation {
   return { accepts: true, refusals: [], text: "Accepted." };
 }
 
+/** Whether the transfer would wait and its fee does not fit the `delayedFeeLeft` of its sender. */
+export function isOverFeeCap(
+  { waits, estimatedFee }: Pick<ActionPreview, "waits" | "estimatedFee">,
+  delayedFeeLeft: bigint,
+): boolean {
+  return waits && BigInt(estimatedFee) > delayedFeeLeft;
+}
+
 /** Admission covers just the fee when the payment will wait for release. */
 export function expectAnswer(
   id: FaultId,
   request: TransferRequest,
-  context: FaultContext,
-  preview: Pick<ActionPreview, "balanceAfter" | "waits">,
+  context: AnswerContext,
+  preview: Pick<ActionPreview, "balanceAfter" | "waits" | "estimatedFee">,
 ): Expectation {
   return expectActionAnswer({
     bytes: id === "truncated" || id === "trailingByte" ? "malformed" : id === "badSignature" ? "badSignature" : undefined,
@@ -235,6 +256,7 @@ export function expectAnswer(
           : undefined,
     covered: preview.balanceAfter !== null,
     balanceCovers: preview.waits ? "the fee" : "the amounts and the fee",
+    overFeeCap: isOverFeeCap(preview, context.delayedFeeLeft),
     hasPending: context.hasPending,
   });
 }

@@ -175,6 +175,7 @@ export function WalletApp() {
   // after each, for what was found missing while one ran.
   const [originReadsDone, setOriginReadsDone] = useState(0);
   const [blockGasLimit, setBlockGasLimit] = useState<number>();
+  const [maxTxGas, setMaxTxGas] = useState<number>();
   const [view, setView] = useState<"Wallet" | "Explorer">("Wallet");
   const [explorerMode, setExplorerMode] = useState<ExplorerMode>("Block");
   const [lookup, setLookup] = useState<ReturnType<typeof explorerTarget>>();
@@ -229,6 +230,7 @@ export function WalletApp() {
     const client = new SignerClient();
     setSigner(client);
     client.blockGasLimit().then(setBlockGasLimit, () => setBlockGasLimit(undefined));
+    client.maxTxGas().then(setMaxTxGas, () => setMaxTxGas(undefined));
     return () => client.terminate();
   }, []);
 
@@ -1405,6 +1407,7 @@ export function WalletApp() {
             signer={signer}
             networkId={network.networkId}
           feeParams={network.feeParams}
+            maxTxGas={maxTxGas}
             scheme={activeScheme}
             schemes={network.schemes}
             me={current}

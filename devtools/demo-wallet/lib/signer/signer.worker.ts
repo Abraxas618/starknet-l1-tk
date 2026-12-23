@@ -14,6 +14,7 @@ import init, {
   checkPolicy,
   decodeTransaction,
   encodeInvalidPolicy,
+  maxTxGas,
   seedLength,
 } from "../../signer-pkg/demo_wallet_signer.js";
 import { type KeyRef, keyName } from "../accounts";
@@ -105,6 +106,9 @@ function handle(request: SignerRequest): unknown {
     case "blockGasLimit":
       // The block gas limit fits exactly in a JavaScript number.
       return Number(blockGasLimit());
+    case "maxTxGas":
+      // It is at most the block gas limit.
+      return Number(maxTxGas());
   }
 }
 

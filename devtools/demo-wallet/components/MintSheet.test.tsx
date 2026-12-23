@@ -28,6 +28,7 @@ const faucetState: AccountState = {
   exists: true,
   balance: "100000000000000000000",
   nonce: 4,
+  waitingFees: "0",
   headHeight: 10,
   headHash: "0x" + "22".repeat(32),
   policyState: { historyWatchers: [], inForce: initialPolicy(), pendingChange: undefined },
@@ -70,6 +71,7 @@ function fakeNodeFetch(submitResponse: () => Response): typeof fetch {
               exists: true,
               balance: faucetState.balance,
               nonce: String(faucetState.nonce),
+              waiting_fees: "0",
               policy_state: { history_watchers: [], in_force: null, pending_change: null },
             },
     }));

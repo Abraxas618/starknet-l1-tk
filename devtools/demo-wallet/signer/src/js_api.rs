@@ -198,6 +198,12 @@ pub fn block_gas_limit() -> u64 {
     starknet_pq_ledger_core::BLOCK_GAS_LIMIT.0
 }
 
+/// The most gas a transaction can use, which bounds the fee a delayed fee cap must leave room for.
+#[wasm_bindgen(js_name = maxTxGas)]
+pub fn max_tx_gas() -> u64 {
+    starknet_pq_ledger_core::MAX_TX_GAS.0
+}
+
 fn scheme_named(name: &str) -> Result<SignatureScheme, JsError> {
     SignatureScheme::ALL
         .into_iter()

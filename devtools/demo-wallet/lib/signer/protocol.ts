@@ -234,7 +234,8 @@ export type SignerRequest =
   | { id: number; op: "previewAction"; key: KeyRef; request: ActionRequest; context: PreviewContext }
   | { id: number; op: "decodeTransaction"; raw: string; network: number }
   | { id: number; op: "seedLength"; scheme: string }
-  | { id: number; op: "blockGasLimit" };
+  | { id: number; op: "blockGasLimit" }
+  | { id: number; op: "maxTxGas" };
 
 export type SignerResponse =
   | { id: number; ok: true; value: unknown }

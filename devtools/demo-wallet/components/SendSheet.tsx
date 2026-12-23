@@ -11,6 +11,7 @@ import { MAX_AMOUNT, describeAmountInputError, formatAmount, formatCount, parseA
 import { DELAY_SECONDS, formatDuration } from "@/lib/duration";
 import {
   type Expectation,
+  type AnswerContext,
   FAULTS,
   type FaultContext,
   type FaultId,
@@ -18,6 +19,7 @@ import {
   expectAnswer,
   expectIncluded,
   faultUnavailable,
+  isOverFeeCap,
   PENDING_WARNING,
   pendingStop,
   tamperRaw,
@@ -27,6 +29,7 @@ import {
   type FeeParams,
   type NodeApi,
   accountIn,
+  delayedFeeLeft,
   type TxStatus,
 } from "@/lib/nodeApi";
 import { describeRule, sameRule } from "@/lib/policyChange";
@@ -98,6 +101,8 @@ interface Review {
    * seconds: the least its transfers wait from their request; `undefined` when none is active.
    */
   alertStepSeconds: number | undefined;
+  /** The most the transfer can pay in fees if it waits. */
+  delayedFeeLeft: bigint;
   preview: ReviewPreview;
   /** The fault put in it; "none" with the checks on. */
   fault: FaultId;
@@ -136,7 +141,6 @@ export function SendSheet(props: SendSheetProps) {
     hasPending: props.submission?.nonce === props.myAccount.nonce,
     guardianRequired: rules[index]?.guardianRequired === true,
     hasRecipient: rows.length > 0,
-    transfersBlocked: props.myAccount.policyState.pendingChange !== undefined,
   };
 
   const setRow = (index: number, row: Partial<TransferDraft>) =>
@@ -244,7 +248,7 @@ export function SendSheet(props: SendSheetProps) {
         transfers: transfers.map((transfer) => ({ recipient: transfer.recipient, amount: transfer.amount })),
         ...(metadataInput.kind === "metadata" ? { metadata: metadataInput.metadata } : {}),
       };
-      const context: FaultContext = {
+      const context: AnswerContext = {
         nonce: mine.nonce,
         balance: mine.balance,
         ...props.feeParams,
@@ -252,6 +256,7 @@ export function SendSheet(props: SendSheetProps) {
         guardianRequired: row.guardianRequired,
         hasRecipient: transfers.length > 0,
         transfersBlocked: mine.policyState.pendingChange !== undefined,
+        delayedFeeLeft: delayedFeeLeft(mine),
       };
       const unavailable = faultUnavailable(fault, context);
       if (unavailable !== undefined) return fail(unavailable);
@@ -286,6 +291,7 @@ export function SendSheet(props: SendSheetProps) {
           rule: rules.length > 1 ? describeRule(row) : undefined,
           transferDelaySeconds: DELAY_SECONDS[row.delayLevel],
           alertStepSeconds,
+          delayedFeeLeft: context.delayedFeeLeft,
           preview,
           fault,
           predict: props.checksOff
@@ -565,6 +571,7 @@ function ReviewStep(props: {
   const { review } = props;
   const preview = review.preview;
   const covered = preview.balanceAfter !== null;
+  const overFeeCap = !preview.signersPending && isOverFeeCap(preview, review.delayedFeeLeft);
   const unchecked = review.predict !== undefined;
   const many = review.transfers.length > 1;
   const first = review.transfers[0];
@@ -611,6 +618,12 @@ function ReviewStep(props: {
             </dd>
             <dt>{preview.waits ? "Balance after fee" : "Balance after"}</dt>
             <dd>{covered ? formatAmount(preview.balanceAfter ?? "0") : "Not enough"}</dd>
+            {preview.waits && (
+              <>
+                <dt>Left under delayed fee cap</dt>
+                <dd>{overFeeCap ? "Not enough" : formatAmount(review.delayedFeeLeft - BigInt(preview.estimatedFee))}</dd>
+              </>
+            )}
           </>
         )}
         {review.request.metadata !== undefined && (
@@ -627,7 +640,13 @@ function ReviewStep(props: {
             : `The balance does not cover ${formatAmount(preview.totalAmount)} plus an estimated fee of ${formatAmount(preview.estimatedFee)}.`}
         </p>
       )}
-      {!preview.signersPending && preview.waits && preview.balanceAfter !== null && BigInt(preview.balanceAfter) < BigInt(preview.totalAmount) && (
+      {overFeeCap && (
+        <p className={unchecked ? "note warn" : "error"}>
+          The policy’s delayed fee cap leaves {formatAmount(review.delayedFeeLeft)} for the fees of transfers that wait.
+          Each release frees the fee its transfer paid. A policy change cancels waiting transfers and can raise the cap.
+        </p>
+      )}
+      {!preview.signersPending && preview.waits && !overFeeCap && preview.balanceAfter !== null && BigInt(preview.balanceAfter) < BigInt(preview.totalAmount) && (
         <p className="note warn">You can send now. Fund the account before release or the payment will fail.</p>
       )}
       {review.warnings.map((warning) => (
@@ -649,7 +668,7 @@ function ReviewStep(props: {
       )}
       <SigningActions
         plan={review.plan} onPreview={props.onPreview} signing={props.signing} unchecked={unchecked}
-        disabled={!preview.signersPending && !covered && !unchecked}
+        disabled={!preview.signersPending && (!covered || overFeeCap) && !unchecked}
         scheme={props.scheme} onBack={props.onBack} onConfirm={props.onConfirm}
       />
     </>

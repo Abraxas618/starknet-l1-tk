@@ -63,8 +63,8 @@ sign here or in a second wallet.
 
 ## Accounts and Mint
 
-The wallet displays amounts in STRK. Enter STRK in Send, pasted lists and Mint, with up to
-18 decimal places. The signer and node use integer base units (10¹⁸ per STRK).
+The wallet displays amounts in STRK. Enter STRK in Send, pasted lists, Mint and the
+delayed fee cap, with up to 18 decimal places. The signer and node use integer base units (10¹⁸ per STRK).
 The wallet bids the network minimum per gas. Inclusion charges that rate times the gas
 used. Review shows an estimated fee and a maximum fee. The estimate uses the actual
 signing keys, policy, watchtowers and recipient records at one chain head. The
@@ -143,9 +143,12 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   only added and removed key slots and watchtowers. Identical rules stay out of the diff when
   other rules shift their indices. Reordering rules is shown explicitly. Expand **Watchtowers**
   to check full addresses, or select **Full policy** to see the entire proposal.
-  **Delayed fee cap** is the most the account's waiting transfers may have paid in fees together. The
-  wallet proposes 10,000 STRK in an account's first policy, which Changes shows, and keeps the current
-  cap in later ones.
+  **Delayed fee cap**, under **Rules**, is the most the account's waiting transfers may have paid in
+  fees together. An account's first policy starts from 10,000 STRK. The node refuses 0 if a delayed
+  rule or a watchtower can make a transfer wait. The form and the review warn when
+  some transfers could never wait under the cap, and when the owner keys of a transfer that can wait
+  can also change the policy or send alerts alone, since no cap limits those fees. Send shows what a
+  transfer that waits leaves under the cap. With checks on, it stops one whose fee does not fit.
   Resubmitting the active policy cancels earlier queued payments. A pending
   change blocks outgoing transfers until activation. A shorter base delay
   can replace it immediately and an equal one after five minutes.
@@ -183,8 +186,9 @@ The header's **Checks** switch turns the wallet's own checks off, to send transa
 must refuse and see how it answers. A chain block never holds a transaction that fails: the node
 refuses it when it is submitted, so the refusal is what there is to see.
 
-- **What changes.** Send no longer stops a transfer the balance does not cover, one to the
-  account itself, an explicit zero amount, or one using a nonce this wallet already submitted.
+- **What changes.** Send no longer stops a transfer the balance does not cover, one that waits with
+  a fee over the delayed fee cap, one to the account itself, an explicit zero amount, or one using a
+  nonce this wallet already submitted.
   You can open Send with an empty balance and Alert without the watcher role.
   A **Break it** list puts one fault in the transfer on purpose: an amount above the balance or of
   0, a spent nonce or one ahead, a price outside the network bounds, a replacement that does not
@@ -202,9 +206,9 @@ refuses it when it is submitted, so the refusal is what there is to see.
   before checking signatures. The wallet shows the RPC answer without saving new keys,
   reserving a nonce or creating an Activity entry. **Edit policy** keeps the draft.
   Structurally valid changes use the usual signing and submission flow.
-- **What it expects.** The RPC checks the body and signatures before admission.
-  The node checks the nonce, selected row, required roles, pending changes,
-  balance and any competing submission. Account reads
+- **What it expects.** The RPC checks the body, then the nonce, selected row, required roles,
+  pending changes, balance and delayed fee cap, then the signatures and any competing
+  submission. Account reads
   show chain state only. A locally pending transaction might have left the pool, so a retry can
   succeed or return `REPLACEMENT_UNDERPRICED` or `REPLACEMENT_NOT_ALLOWED` with the competing hash.
   After sending, the sheet shows

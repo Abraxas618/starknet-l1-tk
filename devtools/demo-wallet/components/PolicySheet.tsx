@@ -20,7 +20,7 @@ import {
 } from "@/lib/accounts";
 import { isRecoveryRow, makeNewKeys, type NewKey, newKeysLine, theNewKeys, withNewKeys, withRecoveryRow } from "@/lib/recovery";
 import { KeySchemes } from "./SchemeSelect";
-import { formatAmount, formatCount } from "@/lib/amounts";
+import { describeAmountInputError, formatAmount, formatCount, formatStrkValue, parseAmountInput } from "@/lib/amounts";
 import {
   CHANGE_FAULTS,
   MAX_TEST_THRESHOLD,
@@ -36,7 +36,10 @@ import {
   comparePolicies,
   delayText,
   expectChangeAnswer,
+  feeCapNotes,
+  feeCapText,
   formOf,
+  isTransferDelayPossible,
 } from "@/lib/policyChange";
 import { DELAY_SECONDS, formatDuration } from "@/lib/duration";
 import { type Expectation, pendingStop, refused, tamperRaw } from "@/lib/faults";
@@ -78,6 +81,8 @@ interface PolicySheetProps {
   watcherChoices: string[];
 
   feeParams: FeeParams;
+  /** The most gas a transaction can use; `undefined` until the signer gives it. */
+  maxTxGas: number | undefined;
   /** The account whose policy changes. */
   me: ActiveAccount;
   /** The account as last read. */
@@ -188,6 +193,7 @@ function PolicyEditor(props: PolicySheetProps) {
     inForce.changePolicyTriplets.findIndex((row) => signable(row, props.me.ownerKeys.length)),
   );
   const [form, setForm] = useState(() => formOf(inForce));
+  const [feeCapInput, setFeeCapInput] = useState(() => formatStrkValue(inForce.delayedFeeCap));
   const [rotate, setRotate] = useState(false);
   const [numAddedKeys, setNumAddedKeys] = useState(0);
   const [choice, setChoice] = useState({ primary: props.scheme, backup: "" });
@@ -204,6 +210,7 @@ function PolicyEditor(props: PolicySheetProps) {
     if (seed === seededFrom.current) return;
     seededFrom.current = seed;
     setForm(formOf(inForce));
+    setFeeCapInput(formatStrkValue(inForce.delayedFeeCap));
     setIndex(defaultIndex);
     setEditing(undefined);
     setRotate(false);
@@ -213,7 +220,9 @@ function PolicyEditor(props: PolicySheetProps) {
     setPicking(false);
   }, [inForce, defaultIndex]);
   const policy = inForce;
-  const edited = mode === "cancel" ? policy : changeFrom(policy, form);
+  const parsedFeeCap = parseAmountInput(feeCapInput, true);
+  const delayedFeeCap = "amount" in parsedFeeCap ? parsedFeeCap.amount : policy.delayedFeeCap;
+  const edited = mode === "cancel" ? policy : { ...changeFrom(policy, form), delayedFeeCap };
   const faultContext: ChangeContext = {
     address: props.me.address,
     nonce: props.myAccount.nonce,
@@ -266,6 +275,13 @@ function PolicyEditor(props: PolicySheetProps) {
     ([...form.transferTriplets, ...form.changePolicyTriplets].some((row) => row.ownerThreshold > numProposedKeys) ||
       (edited.thresholdAsGuardian ?? 0) > numProposedKeys ||
       (edited.thresholdAsWatcher ?? 0) > numProposedKeys);
+  // The node refuses a zero cap that a transfer could wait under. With checks off, Review tests that.
+  const zeroCapRefused = !props.checksOff && edited.delayedFeeCap === "0" && isTransferDelayPossible(edited);
+  const feeCapError =
+    mode !== "change" ? undefined
+    : "error" in parsedFeeCap ? describeAmountInputError(parsedFeeCap.error)
+    : zeroCapRefused ? "Enter more than 0, because a delayed rule or a watchtower can make a transfer wait."
+    : undefined;
   const incomplete = mode === "change" && !!query.trim();
   const unfinishedGuardian = mode === "change" && (picking || !!guardianQuery.trim());
   function navigate(next: Section) {
@@ -334,6 +350,8 @@ function PolicyEditor(props: PolicySheetProps) {
         if (!props.checksOff) return fail(broken.text);
         warnings.push(broken.text);
       }
+      // Rules, thresholds and the cap are edited apart, and any of them can bring in a note.
+      if (mode === "change") warnings.push(...feeCapNotes(proposedPolicy, props.feeParams.minPrice, props.maxTxGas));
       if (props.guardians && mode === "change" && !props.checksOff && proposedPolicy.guardian &&
           (proposedPolicy.guardian !== policy.guardian ||
            proposedPolicy.transferTriplets.some((row) => row.guardianRequired) ||
@@ -499,6 +517,10 @@ function PolicyEditor(props: PolicySheetProps) {
                   <dt>Send alerts</dt>
                   <dd>{policy.thresholdAsWatcher === null ? "Off" : "On"}</dd>
                 </div>
+                <div>
+                  <dt>Delayed fee cap</dt>
+                  <dd>{feeCapText(policyState.inForce.delayedFeeCap)}</dd>
+                </div>
               </dl>
             </div>
           )}
@@ -536,6 +558,22 @@ function PolicyEditor(props: PolicySheetProps) {
                   setEditing={setEditing}
                   onChange={setForm}
                 />
+              )}
+              {section === "Rules" && kind === "transferTriplets" && !editing && (
+                <div className="field">
+                  <label htmlFor="delayed-fee-cap">Delayed fee cap (STRK)</label>
+                  <input
+                    id="delayed-fee-cap"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    value={feeCapInput}
+                    onChange={(e) => setFeeCapInput(e.target.value)}
+                  />
+                  <span className="hint">The most that transfers waiting at once can pay in fees.</span>
+                  {feeCapError === undefined && feeCapNotes(edited, props.feeParams.minPrice, props.maxTxGas).map((note) => (
+                    <p key={note} className="note warn">{note}</p>
+                  ))}
+                </div>
               )}
               {section === "Watchtowers" && (
                 <Watchtowers
@@ -727,6 +765,7 @@ function PolicyEditor(props: PolicySheetProps) {
                       A threshold asks more keys than the proposed policy holds. Lower it, or keep more keys.
                     </p>
                   )}
+                  {feeCapError !== undefined && <p className="error">Delayed fee cap: {feeCapError}</p>}
                   {mode === "change" && !form.changePolicyTriplets.some((row) => signable(row, numHeldKeys)) && (
                     <p className="note warn">
                       With these rules this wallet cannot sign future policy changes as the owner.
@@ -763,6 +802,7 @@ function PolicyEditor(props: PolicySheetProps) {
                   unfinishedGuardian ||
                   incomplete ||
                   thresholdAboveKeys ||
+                  feeCapError !== undefined ||
                   (mode === "change" && !changes && !props.checksOff)
                 }
               >

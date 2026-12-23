@@ -31,6 +31,7 @@ const polled: AccountState = {
   exists: true,
   balance: "1000000000",
   nonce: 1,
+  waitingFees: "0",
   headHeight: 118,
   headHash: "0x" + "21".repeat(32),
   policyState: { historyWatchers: [], inForce: initialPolicy(), pendingChange: undefined },
@@ -85,10 +86,10 @@ function node(
         id: call.id,
         result:
           call.params?.address === me.address
-            ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "999893903", nonce: "2", watcher_delay_level: 0, watcher_alert_levels: [], policy_state: SINGLE_KEY_POLICY_STATE }
+            ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "999893903", nonce: "2", waiting_fees: "0", watcher_delay_level: 0, watcher_alert_levels: [], policy_state: SINGLE_KEY_POLICY_STATE }
             : newAccounts.has(String(call.params?.address))
-              ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: false, balance: "0", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE }
-              : { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE },
+              ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: false, balance: "0", nonce: "0", waiting_fees: "0", policy_state: SINGLE_KEY_POLICY_STATE }
+              : { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "5", nonce: "0", waiting_fees: "0", policy_state: SINGLE_KEY_POLICY_STATE },
       };
     });
     return new Response(JSON.stringify(answers), { status: 200 });
@@ -585,8 +586,12 @@ describe("SendSheet on an account with a guardian", () => {
   const guardedPolicy = policy("0x" + "aa".repeat(32), 1, guardianAddress);
   const guardedPoll = { ...polled, policyState: { ...polled.policyState, inForce: parsePolicy(guardedPolicy) } };
 
-  /** A node where the guarded account waits 10 min. */
-  function guardedNode(submit: { error?: { code: number; message: string; data?: unknown } } = {}, current = guardedPolicy) {
+  /** A node where the guarded account waits 10 min and its waiting transfers paid `waitingFees`. */
+  function guardedNode(
+    submit: { error?: { code: number; message: string; data?: unknown } } = {},
+    current = guardedPolicy,
+    waitingFees = "0",
+  ) {
     return (async (_url: string | URL | Request, init?: RequestInit) => {
       const calls = [JSON.parse(String(init?.body))].flat() as { id: number; method: string; params?: { address?: string } }[];
       const answers = calls.map((call) => {
@@ -601,10 +606,10 @@ describe("SendSheet on an account with a guardian", () => {
         const address = call.params?.address;
         const result =
           address === guarded.address
-            ? { head, exists: true, balance: "1000000", nonce: "4", watcher_delay_level: 0, watcher_alert_levels: [], policy_state: policyStateOf(current) }
+            ? { head, exists: true, balance: "1000000", nonce: "4", waiting_fees: waitingFees, watcher_delay_level: 0, watcher_alert_levels: [], policy_state: policyStateOf(current) }
             : address === guardianAddress
-              ? { head, exists: true, balance: "5", nonce: "9", policy_state: policyStateOf(policy("0x" + "cc".repeat(32), 0, null)) }
-              : { head, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE };
+              ? { head, exists: true, balance: "5", nonce: "9", waiting_fees: "0", policy_state: policyStateOf(policy("0x" + "cc".repeat(32), 0, null)) }
+              : { head, exists: true, balance: "5", nonce: "0", waiting_fees: "0", policy_state: SINGLE_KEY_POLICY_STATE };
         return { jsonrpc: "2.0", id: call.id, result };
       });
       return new Response(JSON.stringify(answers), { status: 200 });
@@ -693,6 +698,33 @@ describe("SendSheet on an account with a guardian", () => {
     expect(entry).toMatchObject({ waits: true, coSignedBy: "Account 0", nonce: 4 });
   });
 
+  it.each([
+    { room: "exactly the fee", left: 52_660n, shown: "0 STRK", fits: true },
+    { room: "one base unit less than the fee", left: 52_659n, shown: "Not enough", fits: false },
+  ])("with $room left under the delayed fee cap, confirming a transfer that waits is allowed: $fits", async ({ left, shown, fits }) => {
+    const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({ ...preview, waits: true });
+    const waitingFees = (BigInt(guardedPolicy.delayed_fee_cap) - left).toString();
+    renderSheet({ previewAction }, guardedNode({}, guardedPolicy, waitingFees), vi.fn(), false, guardedPoll, guarded);
+    fillAndReview();
+    expect((await screen.findByText("Left under delayed fee cap")).nextElementSibling?.textContent).toBe(shown);
+    expect(screen.getByRole("button", { name: "Sign with both keys" })).toHaveProperty("disabled", !fits);
+    expect(screen.queryAllByText(/delayed fee cap leaves 0\.000000000000052659 STRK/)).toHaveLength(fits ? 0 : 1);
+  });
+
+  it.each([
+    { left: 52_660n, advice: 1 },
+    { left: 52_659n, advice: 0 },
+  ])("advises funding the account before release only when the transfer can be sent: $left left", async ({ left, advice }) => {
+    const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({
+      ...preview, waits: true, balanceAfter: (BigInt(preview.totalAmount) - 1n).toString(),
+    });
+    const waitingFees = (BigInt(guardedPolicy.delayed_fee_cap) - left).toString();
+    renderSheet({ previewAction }, guardedNode({}, guardedPolicy, waitingFees), vi.fn(), false, guardedPoll, guarded);
+    fillAndReview();
+    await screen.findByText("Left under delayed fee cap");
+    expect(screen.queryAllByText(/You can send now\. Fund the account before release/)).toHaveLength(advice);
+  });
+
   it("updates the unchecked prediction when guardian approval makes the fee affordable", async () => {
     const plan = vi.spyOn(guardian, "prepareSigning").mockImplementationOnce(async (_, _account, request) => ({
       owner: guarded,
@@ -764,7 +796,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
                 head,
                 exists: true,
                 balance: "1000000",
-                nonce: "2",
+                nonce: "2", waiting_fees: "0",
                 watcher_delay_level: call.params?.include_watcher_delay_level ? watcherDelayLevel : undefined,
                 watcher_alert_levels: [watcherDelayLevel],
                 policy_state: {
@@ -776,7 +808,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
                   transfers_blocked: false,
                 },
               }
-            : { head, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE };
+            : { head, exists: true, balance: "5", nonce: "0", waiting_fees: "0", policy_state: SINGLE_KEY_POLICY_STATE };
         return { jsonrpc: "2.0", id: call.id, result };
       });
       return new Response(JSON.stringify(answers), { status: 200 });

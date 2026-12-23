@@ -4,7 +4,7 @@ import { MAX_AMOUNT } from "./amounts";
 import {
   CHANGE_FAULTS, type ChangeContext, type ChangeDraft, type ChangeFaultId,
   applyChangeFault, brokenChangeRule, changeFaultUnavailable, changeFrom, comparePolicies, delayText,
-  describeChange, describeRule, expectChangeAnswer, formOf,
+  describeChange, describeRule, expectChangeAnswer, feeCapNotes, formOf, isTransferDelayPossible,
 } from "./policyChange";
 import { withRecoveryRow } from "./recovery";
 import type { PolicyView } from "./signer/protocol";
@@ -113,6 +113,47 @@ describe("complete policy changes", () => {
     expect(changeFrom(on, formOf(on))).toEqual(on);
   });
 
+  it("warns of a cap below the largest fee at the minimum price, when a transfer can wait", () => {
+    const immediate = {
+      ...policy, transferTriplets: [{ ...row, delayLevel: 0 }], changePolicyTriplets: [{ ...row, guardianRequired: true }],
+    };
+    const watched = { ...immediate, watchers: [address(7)] };
+    expect(feeCapNotes({ ...watched, delayedFeeCap: "2000" }, "2", 1000)).toEqual([]);
+    expect(feeCapNotes({ ...watched, delayedFeeCap: "1999" }, "2", 1000)).toEqual([
+      expect.stringContaining("up to 0.000000000000002 STRK at the minimum price"),
+    ]);
+    expect(feeCapNotes({ ...watched, delayedFeeCap: "1999" }, "2", undefined)).toEqual([]);
+    expect(feeCapNotes({ ...immediate, delayedFeeCap: "0" }, "2", 1000)).toEqual([]);
+  });
+
+  it("knows a transfer can wait by any rule's delay or a watchtower's alert", () => {
+    const immediate = { ...row, delayLevel: 0 };
+    expect(isTransferDelayPossible({ transferTriplets: [immediate, immediate], watchers: [] })).toBe(false);
+    expect(isTransferDelayPossible({ transferTriplets: [immediate, { ...row, delayLevel: 1 }], watchers: [] })).toBe(true);
+    expect(isTransferDelayPossible({ transferTriplets: [immediate], watchers: [address(7)] })).toBe(true);
+  });
+
+  it("warns when the owner keys of a delayed transfer can change the policy or send alerts without anyone else", () => {
+    const notes = (transfer: Partial<typeof row>, change: Partial<typeof row>, thresholdAsWatcher: number | null = null) =>
+      feeCapNotes({
+        ...policy, transferTriplets: [{ ...row, ...transfer }], changePolicyTriplets: [{ ...row, ...change }], thresholdAsWatcher,
+      }, "1", 1000);
+    const warning = [expect.stringContaining("can also change this policy alone")];
+    expect(notes({}, {}, 1)).toEqual([expect.stringContaining("can also change this policy and send alerts alone")]);
+    expect(notes({}, { guardianRequired: true }, 1)).toEqual([expect.stringContaining("can also send alerts alone")]);
+    expect(notes({}, { guardianRequired: true }, 2)).toEqual([]);
+    expect(notes({ delayLevel: 0 }, {}, 1)).toEqual([]);
+    expect(notes({}, {})).toEqual(warning);
+    expect(notes({ guardianRequired: true }, { delayLevel: 9 })).toEqual(warning);
+    expect(notes({ ownerThreshold: 2 }, { ownerThreshold: 1 })).toEqual(warning);
+    expect(notes({}, { ownerThreshold: 2 })).toEqual([]);
+    expect(notes({}, { guardianRequired: true })).toEqual([]);
+    expect(notes({ delayLevel: 0 }, {})).toEqual([]);
+    // A watchtower's alert makes even an immediate rule's transfer wait.
+    const watched = { ...policy, transferTriplets: [{ ...row, delayLevel: 0 }], changePolicyTriplets: [row], watchers: [address(7)] };
+    expect(feeCapNotes(watched, "1", 1000)).toEqual(warning);
+  });
+
   it("describes the selected rules and the guardian", () => {
     expect(describeRule({ ...row, guardianRequired: true, ownerThreshold: 0 })).toContain("Guardian");
     expect(describeChange(policy, () => "Account 0")).toContain("Guardian · Account 0");
@@ -188,9 +229,12 @@ describe("policy faults", () => {
     };
     for (const { id } of CHANGE_FAULTS) {
       if (id === "none") continue;
-      const sent = applyChangeFault(id, draft, context);
-      expect(expectChangeAnswer(id, sent, context, true, false).refusals).toEqual([expected[id]]);
+      // The pending request of `context` refuses an unchanged draft before its signature is checked.
+      const at = id === "badSignature" ? { ...context, pending: undefined } : context;
+      const sent = applyChangeFault(id, draft, at);
+      expect(expectChangeAnswer(id, sent, at, true, false).refusals).toEqual([expected[id]]);
     }
+    expect(expectChangeAnswer("badSignature", draft, context, true, false).refusals).toEqual(["CHANGE_REPLACEMENT_TOO_EARLY"]);
   });
 
   it("leaves the active policy intact when injecting a fault", () => {

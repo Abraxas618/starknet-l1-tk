@@ -47,6 +47,7 @@ function account(address: string): AccountState {
   return {
     address,
     nonce: 1,
+    waitingFees: "0",
     balance: "1000000",
     exists: true,
     headHash: hex("cc"),

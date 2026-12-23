@@ -54,7 +54,7 @@ function accountJson(guardian: string | null, delayLevel: number, pending: unkno
     head: { hash: "0x" + "22".repeat(32), height: "119" },
     exists: true,
     balance: "1000000000",
-    nonce: "4",
+    nonce: "4", waiting_fees: "0",
     policy_state: {
       history_watchers: [],
       in_force: policyJson(guardian, delayLevel),
@@ -120,6 +120,7 @@ function sheetProps(
     watcherChoices: [TOWER],
 
     feeParams: PARAMS,
+    maxTxGas: 1000,
     me: account,
     myAccount,
     checksOff: options.checksOff ?? false,
@@ -228,13 +229,91 @@ describe("PolicySheet", () => {
     });
   });
 
+  it("proposes the delayed fee cap typed in STRK, and shows it beside the one in force", async () => {
+    const signer = signerMock();
+    renderSheet(signer, alone, accountJson(null, 0));
+    const input = screen.getByLabelText("Delayed fee cap (STRK)");
+    expect(input).toHaveProperty("value", "100");
+    fireEvent.change(input, { target: { value: "7.5" } });
+    click("Review changes");
+    expect((await screen.findByText("Delayed fee cap")).parentElement!.textContent).toBe("Delayed fee capCurrent 100 STRKProposed 7.5 STRK");
+    expect(signer.previewAction.mock.calls[0]?.[1]).toMatchObject({
+      action: { proposedPolicy: { delayedFeeCap: "7500000000000000000" } },
+    });
+  });
+
+  it("holds Review while the delayed fee cap is not an amount, or is 0 and a transfer can wait", () => {
+    renderSheet(signerMock(), alone, accountJson(null, 0));
+    const input = screen.getByLabelText("Delayed fee cap (STRK)");
+    const review = () => screen.getByRole("button", { name: "Review changes" });
+    fireEvent.change(input, { target: { value: "7" } });
+    expect(review()).toHaveProperty("disabled", false);
+    fireEvent.change(input, { target: { value: "" } });
+    click("Edit Transfers rule 1, 1 owner · immediate");
+    fireEvent.change(screen.getByLabelText("Delay"), { target: { value: "1" } });
+    click("Save rule");
+    expect(screen.getByText("1 change")).toBeTruthy();
+    click("Security");
+    expect(screen.getByText("Delayed fee cap: Enter an amount.")).toBeTruthy();
+    expect(review()).toHaveProperty("disabled", true);
+    click("Rules");
+    fireEvent.change(screen.getByLabelText("Delayed fee cap (STRK)"), { target: { value: "0" } });
+    expect(screen.getByText(/^Delayed fee cap: Enter more than 0/)).toBeTruthy();
+    expect(review()).toHaveProperty("disabled", true);
+    click("Edit Transfers rule 1, 1 owner · 10 min");
+    fireEvent.change(screen.getByLabelText("Delay"), { target: { value: "0" } });
+    click("Save rule");
+    expect(screen.queryByText(/Delayed fee cap: /)).toBeNull();
+    expect(review()).toHaveProperty("disabled", false);
+  });
+
+  it("tests a zero fee cap that a transfer could wait under with checks off", async () => {
+    const signer = signerMock();
+    signer.checkPolicy.mockResolvedValue("the delayed fee cap is zero");
+    renderSheet(signer, alone, accountJson(null, 1), { checksOff: true });
+    fireEvent.change(screen.getByLabelText("Delayed fee cap (STRK)"), { target: { value: "0" } });
+    click("Review changes");
+    expect(await screen.findByText("Expected rejection")).toBeTruthy();
+    expect(signer.checkPolicy.mock.calls[0]![0].delayedFeeCap).toBe("0");
+  });
+
+  it("repeats the fee cap warnings in the review, wherever the draft brings them in", async () => {
+    const signer = signerMock();
+    renderSheet(signer, guarded, accountJson(GUARDIAN, 1));
+    expect(screen.queryByText(/can also/)).toBeNull();
+    click("Security");
+    fireEvent.click(screen.getByLabelText("Send alerts"));
+    expect(screen.queryByText(/can also/)).toBeNull();
+    click("Review changes");
+    expect(await screen.findByText(/can also send alerts alone/)).toBeTruthy();
+  });
+
+  it("warns in the form and in the review that the largest fee is over the cap", async () => {
+    renderSheet(signerMock(), alone, accountJson(null, 1));
+    const warning = /A transfer can cost up to 0\.000000000000001 STRK at the minimum price/;
+    expect(screen.queryByText(warning)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Delayed fee cap (STRK)"), { target: { value: "0.000000000000000001" } });
+    expect(screen.getByText(warning)).toBeTruthy();
+    click("Review changes");
+    await screen.findByRole("button", { name: "Confirm" });
+    expect(screen.getByText(warning)).toBeTruthy();
+  });
+
+  it("gives no fee cap warning when the review only cancels the waiting transfers", async () => {
+    renderSheet(signerMock(), alone, accountJson(null, 1));
+    expect(screen.getByText(/can also change this policy alone/)).toBeTruthy();
+    cancelAndReview();
+    await screen.findByRole("button", { name: "Confirm" });
+    expect(screen.queryByText(/can also/)).toBeNull();
+  });
+
   it("shows the fee cap an account's first policy brings, even when nothing else changes", async () => {
     const account = accountJson(null, 0);
     const initial = { ...account, policy_state: { ...account.policy_state, in_force: null } };
     renderSheet(signerMock(), alone, initial as unknown as typeof account);
     cancelAndReview();
     const cap = (await screen.findByText("Delayed fee cap")).parentElement!;
-    expect(cap.textContent).toMatch(/None.*10,000 STRK/);
+    expect(cap.textContent).toBe("Delayed fee capCurrent NoneProposed 10,000 STRK");
     expect(screen.getByRole("button", { name: "Changes 1", pressed: true })).toBeDefined();
   });
 

@@ -112,6 +112,42 @@ export function comparePolicies(before: ComparedPolicy, after: ComparedPolicy) {
 /** A null cap is the initial policy's, which delays no transfer. */
 export const feeCapText = (cap: string | null) => (cap === null ? "None" : formatAmount(cap));
 
+/** The rules whose transfers can wait: those with a delay, or all if a watchtower's alert can add one. */
+const waitingTransferRules = (policy: Pick<PolicyView, "transferTriplets" | "watchers">) =>
+  policy.transferTriplets.filter((row) => policy.watchers.length > 0 || row.delayLevel > 0);
+
+export const isTransferDelayPossible = (policy: Pick<PolicyView, "transferTriplets" | "watchers">) =>
+  waitingTransferRules(policy).length > 0;
+
+/**
+ * What the user should know about the delayed fee cap of a draft. `minPrice` is the network's
+ * lowest price in base units per unit of gas. `maxTxGas` is the most gas a transaction can use,
+ * `undefined` while the signer has not given it: no note then compares the cap to a fee.
+ */
+export function feeCapNotes(
+  draft: Pick<PolicyView, "transferTriplets" | "changePolicyTriplets" | "watchers" | "thresholdAsWatcher" | "delayedFeeCap">,
+  minPrice: string,
+  maxTxGas: number | undefined,
+): string[] {
+  const notes: string[] = [];
+  if (maxTxGas !== undefined && isTransferDelayPossible(draft)) {
+    const largestFee = BigInt(maxTxGas) * BigInt(minPrice);
+    if (BigInt(draft.delayedFeeCap) < largestFee) {
+      notes.push(`A transfer can cost up to ${formatAmount(largestFee)} at the minimum price. One that costs more than this cap is refused if it has to wait.`);
+    }
+  }
+  const maxDelayedOwnerThreshold = Math.max(0, ...waitingTransferRules(draft).map((row) => row.ownerThreshold));
+  const uncappedActions = [
+    ...(draft.changePolicyTriplets.some((row) => !row.guardianRequired && row.ownerThreshold <= maxDelayedOwnerThreshold)
+      ? ["change this policy"] : []),
+    ...(draft.thresholdAsWatcher !== null && draft.thresholdAsWatcher <= maxDelayedOwnerThreshold ? ["send alerts"] : []),
+  ];
+  if (maxDelayedOwnerThreshold > 0 && uncappedActions.length > 0) {
+    notes.push(`Owner keys that can sign a waiting transfer can also ${uncappedActions.join(" and ")} alone. The cap does not limit those fees, so whoever steals the keys can still spend the balance on fees.`);
+  }
+  return notes;
+}
+
 /** Inserting a key can move all later keys in canonical order. Match by primary, then by slot. */
 export function sameSlot(a: KeySlot | undefined, b: KeySlot | undefined): boolean {
   return !!a && !!b && a.schemeType === b.schemeType && a.publicKey.toLowerCase() === b.publicKey.toLowerCase();

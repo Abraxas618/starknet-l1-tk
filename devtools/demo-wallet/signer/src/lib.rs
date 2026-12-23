@@ -33,7 +33,7 @@ pub use decimal_amount::{AmountError, parse_amount};
 pub use hex_bytes::{HexError, from_hex, from_hex_capped, parse_address, parse_digest, to_hex};
 pub use js_api::{
     WalletKey, block_gas_limit, check_policy, decode_transaction_json, encode_invalid_policy,
-    seed_length,
+    max_tx_gas, seed_length,
 };
 pub use mnemonic_account::{
     AccountIndex, AccountIndexError, BIP39_SEED_BYTES, MAX_ACCOUNT_INDEX, key_of_mnemonic_account,

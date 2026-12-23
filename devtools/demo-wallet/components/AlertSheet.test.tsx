@@ -41,7 +41,7 @@ function accountJson(alert: unknown = null) {
     head: { hash: "0x" + "22".repeat(32), height: "119" },
     exists: true,
     balance: "1000000000",
-    nonce: "4",
+    nonce: "4", waiting_fees: "0",
     policy_state: {
       history_watchers: [],
       in_force: policy,
@@ -49,6 +49,15 @@ function accountJson(alert: unknown = null) {
     },
     alert,
   };
+}
+
+/** The watchtower with a second key, whose alerts both keys sign. */
+function twoKeyAccountJson() {
+  const account = accountJson();
+  const policy = account.policy_state.in_force;
+  policy.keys.push([{ scheme: "slh_blake2s_128s", public_key: "0x" + "0c".repeat(32) }, null]);
+  policy.threshold_as_watcher = 2;
+  return account;
 }
 
 const preview: ActionPreview = {
@@ -175,6 +184,32 @@ describe("AlertSheet", () => {
     renderSheet({}, account);
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(await screen.findByText(/Enable alerts/)).toBeTruthy();
+  });
+
+  it("signs with every key a threshold of two asks, and expects a broken signature refused as one", async () => {
+    const signer = {
+      previewAction: vi.fn<SignerClient["previewAction"]>().mockResolvedValue(preview),
+      signAction: vi.fn<SignerClient["signAction"]>().mockResolvedValue(signed),
+    };
+    const account = twoKeyAccountJson();
+    const secondKey = { kind: "seed" as const, scheme, seed: "0x" + "0a".repeat(48) };
+    const props = sheetProps(signer, account, { checksOff: true, error: { code: 2, message: "INVALID_SIGNATURE" } });
+    render(<AlertSheet {...props} me={{ ...tower, ownerKeys: [tower.key, secondKey] }} />);
+    fireEvent.click(screen.getByLabelText(/Broken signature/));
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText("Refused: the signature does not verify.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send unchecked" }));
+    expect(await screen.findByText("As expected")).toBeTruthy();
+    expect(signer.signAction.mock.calls[0]?.[2]).toEqual({ owners: [tower.key, secondKey], guardians: [] });
+  });
+
+  it("stops an alert whose threshold asks more keys than the wallet holds", async () => {
+    const account = twoKeyAccountJson();
+    renderSheet({}, account);
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(
+      "An alert from this account needs 2 owner keys. This wallet holds 1 of the account’s keys.",
+    )).toBeTruthy();
   });
 
   it("blocks repeats and early lowering while allowing an increase", () => {
