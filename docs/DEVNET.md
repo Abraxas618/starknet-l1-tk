@@ -287,6 +287,73 @@ the address of the stored key, which must be the same.
 can derive. `I` counts only the accounts of the chosen scheme. A devnet funds two accounts, of its
 schemes in turn, and the command does not check that this is one of them.
 
+## A faucet
+
+`spq-faucet` pays 10 STRK to each address that asks, once a day. It is no node: it submits its
+transactions to a node's JSON-RPC API, and serves its own methods as that API does (`POST /v0`,
+`GET /health`, CORS for any origin). To run it beside a devnet on localhost, with the key of the
+account the devnet funds as its faucet, account 0:
+
+```bash
+API_PORT=9545 scripts/devnet.sh    # In another terminal; its network ID is 1.
+cargo build --release -p starknet-pq-key-file -p starknet-pq-faucet
+(umask 077 && target/release/spq-keygen devnet --network 1 --scheme SLH-DSA-SHA2-128s \
+    --scheme-index 0 > faucet-key)
+target/release/spq-faucet --key-file faucet-key --node-url http://127.0.0.1:9545/v0 \
+    --listen 127.0.0.1:9600
+curl -s -H 'Content-Type: application/json' http://127.0.0.1:9600/v0 \
+    -d '{"jsonrpc":"2.0","id":1,"method":"faucet_requestPayout","params":{"address":"0x<64 hex digits>"}}'
+```
+
+Its `faucet started` log line must show the address
+`0x226b2db38968ce2e5b653e8595c052f822900ef2e2a043cdf74cbda6b5798006`. Without `--scheme` the key is
+another account's, the one the transaction simulator pays from. The demo wallet's Mint pays from
+account 0 too, so do not use both on one devnet: two senders would take each other's nonces.
+
+| Method | Parameters | Result |
+|---|---|---|
+| `faucet_getInfo` | none | `address`, the faucet's account; `payout` in base units and `payout_interval_seconds`, decimal strings |
+| `faucet_requestPayout` | `address` | the payout's `state`, `hash` and `nonce`: the new payout, or the one the address already has |
+| `faucet_getPayout` | `address` | the same, or `null` if the address has no payout |
+
+`state` is `queued`, `sent` or `included`. `hash` and `nonce` are those of the transaction that
+carries the payout, and null while it is queued. A payout is forgotten a day after its request,
+once it is included, and its address can then ask again.
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32602 | `Invalid params` | the address is missing or malformed |
+| 1 | `FAUCET_ADDRESS` | the address is the faucet's own |
+| 2 | `QUEUE_FULL` | 1,000 payouts wait; ask again later |
+| 3 | `CLIENT_LIMIT` | the client queued 50 payouts in the last day |
+| 4 | `CLIENT_UNKNOWN` | with `--behind-load-balancer`: the request does not name its client as below |
+
+A client is the IPv4 address, or the /64 of the IPv6 address, that the connection comes from.
+Only a request that queues a new payout counts. Behind a load balancer every connection comes from
+it, so give `--behind-load-balancer`: the client is then the second entry from the end of
+`X-Forwarded-For`, where Google's load balancer writes it. Give that flag only if the load balancer
+alone reaches the port, since another client could claim any address. The faucet keeps 500
+connections open at most. Without a load balancer, a client that never reads its answers can hold
+one of them for as long as it likes.
+
+`GET /health` returns 200 (`ok`) if a call to the node gave a result, not an error, within the last
+three block intervals, and 503 (`node_silent`) otherwise. Run the faucet close to its node: until a
+transaction is 100 blocks deep, the faucet asks the node about it at every head, one call after
+another.
+
+The faucet sends one transaction per block, for up to 16 payouts, and bids twice the network's
+minimum price. It holds the queue, the limits and its transactions in memory, so run one instance
+per key, and use the key for nothing else. A restart forgets them: an address can ask again within
+the day, and a payout that was not included must be asked for again. After a restart or another use
+of the key, a reorg can pay a batch twice, delay it or lose it, which a test network accepts.
+
+If the node refuses a transaction, no payout is sent until it takes one: the log has a warning with
+the transaction's hash and the node's error code, once per head. Code 12 (`INSUFFICIENT_FUNDS`)
+means the faucet's account needs funds. A balance under 10,000 STRK is logged before that. The
+faucet exits if the node changes to a chain with another genesis block. A chain started over with
+the same parameters has the same one, so restart the faucet with the chain: otherwise it still
+counts the payouts of the old chain, and answers `included` for the oldest of them.
+
 ## Reading the logs
 
 Each process prints a status line every few seconds (`h=… head=… peers=… pool=…`, and `proven=…`, the

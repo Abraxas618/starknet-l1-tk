@@ -5,7 +5,8 @@
 #                 image's name (docs/DEVNET.md, "A node in Docker"); pods start the entrypoint
 #                 by their `command`
 #   devnet-tools  the miner, `spq-miner`, and the transaction simulator, `spq-tx-simulator`,
-#                 which only the team's devnets run, from the entrypoint
+#                 which only the team's devnets run, from the entrypoint; and the faucet,
+#                 `spq-faucet`, which a pod starts by its path, with its flags
 #
 #   docker build --build-arg SPQ_NODE_COMMIT=$(git rev-parse --short HEAD) \
 #       -t <registry>/spq-devnet:<tag> .
@@ -23,7 +24,7 @@ COPY . .
 # The commit the binary says it was built from (the API's `spq_getNetwork`); empty for none.
 # Every RUN after an ARG has it in its environment, and runs again when its value changes.
 ARG SPQ_NODE_COMMIT=""
-RUN cargo build --release --locked -p starknet-pq-devnet -p starknet-pq-tx-simulator
+RUN cargo build --release --locked -p starknet-pq-devnet -p starknet-pq-tx-simulator -p starknet-pq-faucet
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 RUN useradd --uid 10001 --create-home spq && mkdir /data && chown 10001 /data
@@ -35,6 +36,7 @@ ENTRYPOINT ["/usr/local/bin/spq-entrypoint"]
 FROM runtime AS devnet-tools
 COPY --from=build /src/target/release/spq-miner /usr/local/bin/spq-miner
 COPY --from=build /src/target/release/spq-tx-simulator /usr/local/bin/spq-tx-simulator
+COPY --from=build /src/target/release/spq-faucet /usr/local/bin/spq-faucet
 
 # Last, so that a build that names no target makes the node's image.
 FROM runtime AS node

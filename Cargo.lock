@@ -2720,12 +2720,25 @@ dependencies = [
 name = "starknet-pq-faucet"
 version = "0.1.0"
 dependencies = [
+ "http",
+ "hyper",
+ "hyper-util",
+ "jsonrpsee",
  "proptest",
+ "serde",
  "serde_json",
  "starknet-pq-api",
+ "starknet-pq-devnet",
+ "starknet-pq-devnet-accounts",
  "starknet-pq-json-rpc-client",
+ "starknet-pq-key-file",
  "starknet-pq-ledger-core",
+ "starknet-pq-p2p",
+ "tempfile",
  "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

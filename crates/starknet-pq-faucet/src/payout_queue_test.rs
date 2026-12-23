@@ -72,8 +72,13 @@ fn a_second_request_within_a_day_answers_the_first() {
     queue.mark_included(tx_hash(1));
 
     assert_eq!(queue.request(address(1), DAY_SECS - 1), Ok(included(1)));
+    assert_eq!(
+        queue.current_state(&address(1), DAY_SECS - 1),
+        Some(included(1))
+    );
     assert_eq!(queue.next_batch(), Vec::new());
 
+    assert_eq!(queue.current_state(&address(1), DAY_SECS), None);
     assert_eq!(queue.request(address(1), DAY_SECS), Ok(PayoutState::Queued));
     assert_eq!(queue.next_batch(), batch);
 }

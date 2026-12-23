@@ -4,7 +4,7 @@
 #
 #   1. builds the devnet's two images from the working tree, with the commit as SPQ_NODE_COMMIT,
 #      and pushes them to <registry>/spq-devnet:<tag> (the node) and
-#      <registry>/spq-devnet-tools:<tag> (the miner and the transaction simulator);
+#      <registry>/spq-devnet-tools:<tag> (the miner, the transaction simulator and the faucet);
 #   2. deletes the devnet's workloads and the volumes of the producers and the transaction
 #      simulator, so the chain and every account's history are gone, and what a devnet applied
 #      before this directory dropped it still has (`dropped_objects` below);

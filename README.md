@@ -98,7 +98,7 @@ for wallet, explorer and mining calls.
 | `crates/starknet-pq-p2p` | Peer protocol logic without I/O: pool, relay, sync, validation, execution and state. |
 | `crates/starknet-pq-net` | The peer protocol over TCP. |
 | `crates/starknet-pq-producer`, `-miner`, `-wallet` | Block producer, miner and wallet, as libraries. |
-| `crates/starknet-pq-faucet` | A test network faucet's payout queue, client limit, payer and client of a node's API, as a library. |
+| `crates/starknet-pq-faucet` | The `spq-faucet` binary: a test network's faucet, which takes requests over JSON-RPC and pays them through a node's API. |
 | `crates/starknet-pq-json-rpc-client` | One JSON-RPC request over HTTP and its bounded answer, as the miner calls a producer and the faucet a node. |
 | `crates/starknet-pq-storage` | Chain and state storage on disk. |
 | `crates/starknet-pq-api` | JSON-RPC API for wallets and explorers. |

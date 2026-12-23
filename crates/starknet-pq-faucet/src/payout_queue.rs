@@ -39,6 +39,11 @@ impl PayoutQueue {
         }
     }
 
+    /// The faucet's own account.
+    pub const fn faucet(&self) -> Address {
+        self.faucet
+    }
+
     /// Queues a payout, or answers the state of the one `address` already has: one not yet
     /// included, or one asked for less than [`PAYOUT_INTERVAL_SECS`] before `now_secs`. A
     /// `now_secs` before that request counts as less.
@@ -58,10 +63,8 @@ impl PayoutQueue {
         if address == self.faucet {
             return Err(PayoutRefusal::FaucetAddress);
         }
-        if let Some(payout) = self.payouts.get(&address)
-            && !payout.is_over(now_secs)
-        {
-            return Ok(payout.state);
+        if let Some(state) = self.current_state(&address, now_secs) {
+            return Ok(state);
         }
         if self.queued_addresses.len() >= MAX_QUEUED {
             return Err(PayoutRefusal::QueueFull);
@@ -76,9 +79,18 @@ impl PayoutQueue {
         Ok(payout.state)
     }
 
-    /// The state of the payout of `address`, or `None` if the queue holds none. It may answer
-    /// [`PayoutState::Included`] for a payout a day old that no request has dropped yet.
-    pub fn state(&self, address: &Address) -> Option<PayoutState> {
+    /// The state of the payout that `address` has at `now_secs`, which [`request`](Self::request)
+    /// would answer, or `None` if a request would queue a new one.
+    pub fn current_state(&self, address: &Address, now_secs: u64) -> Option<PayoutState> {
+        self.payouts
+            .get(address)
+            .filter(|payout| !payout.is_over(now_secs))
+            .map(|payout| payout.state)
+    }
+
+    /// What the queue holds for `address`, also a payout that is over and not dropped yet. For
+    /// this crate's own checks; [`current_state`](Self::current_state) is what an address is told.
+    pub(crate) fn state(&self, address: &Address) -> Option<PayoutState> {
         self.payouts.get(address).map(|payout| payout.state)
     }
 

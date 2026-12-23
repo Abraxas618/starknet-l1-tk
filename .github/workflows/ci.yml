@@ -83,13 +83,14 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_selection_test.py'
       - name: Rust files that build paths to read are declared in .github/test-inputs.txt
         run: python3 .github/scripts/test_selection.py check-inputs
-      # The block producer library is the real producer, the miner library the real miner and
-      # the devnet crate the node that runs: none links the test utilities. The node links none
-      # of the transaction simulator either, whose wallet signs fabricated payments, nor the key
-      # file crate: the node never reads a private key.
-      - name: No test utilities in the producer, miner and devnet, and no simulator or key file in the node
+      # The block producer library is the real producer, the miner library the real miner, the
+      # devnet crate the node that runs and the faucet crate the real faucet: none links the test
+      # utilities. The node links none of the transaction simulator either, whose wallet signs
+      # fabricated payments, nor of the faucet, nor the key file crate: the node never reads a
+      # private key.
+      - name: No test utilities in the producer, miner, devnet and faucet, and no simulator, faucet or key file in the node
         run: |
-          for package in starknet-pq-producer starknet-pq-miner starknet-pq-devnet; do
+          for package in starknet-pq-producer starknet-pq-miner starknet-pq-devnet starknet-pq-faucet; do
             dependencies=$(cargo tree -p "$package" -e normal,features --prefix none --format '{p} {f}' --locked)
             if grep -E '^starknet-pq-test-utils ' <<<"$dependencies"; then
               echo "$package links starknet-pq-test-utils" >&2
@@ -97,7 +98,7 @@ jobs:
             fi
           done
           dependencies=$(cargo tree -p starknet-pq-devnet -e normal,features --prefix none --format '{p} {f}' --locked)
-          for package in starknet-pq-tx-simulator starknet-pq-key-file; do
+          for package in starknet-pq-tx-simulator starknet-pq-faucet starknet-pq-key-file; do
             if grep -E "^$package " <<<"$dependencies"; then
               echo "starknet-pq-devnet links $package" >&2
               exit 1
