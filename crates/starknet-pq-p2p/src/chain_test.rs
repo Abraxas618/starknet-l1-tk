@@ -355,7 +355,7 @@ fn from_storage_rebuilds_blocks_and_main_chain() {
             block_hash: *hash,
             stored: *stored,
             aux_pow: None,
-            tx_list: vec![],
+            transactions: vec![],
         });
     }
     store.write(ops);

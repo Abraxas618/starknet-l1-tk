@@ -2,8 +2,8 @@
 //!
 //! One [`Storage::write`] call is one redb write transaction, so it is applied whole or not at
 //! all, also across a crash. A write that changes the chain or the execution state is synced to
-//! disk before the call returns. Peer scores and recovered signatures can wait until the next synced
-//! write. Unconfirmed pool transactions never need a disk write.
+//! disk before the call returns. Peer scores can wait until the next synced write.
+//! Unconfirmed pool transactions never need a disk write.
 //!
 //! redb is enough for the demo's load: one writer, tens of writes a second, few deletes. A
 //! production network may want another engine (for example RocksDB, for its write throughput
@@ -17,22 +17,23 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use redb::{
-    Database, Durability, MultimapTableDefinition, ReadTransaction, ReadableDatabase,
-    ReadableTable, TableDefinition, WriteTransaction,
+    AccessGuard, Database, Durability, MultimapTableDefinition, ReadOnlyTable, ReadTransaction,
+    ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction,
 };
 use starknet_pq_ledger_core::encoding::{Decode, DecodeError, Encode, Reader, decode_exact};
 use starknet_pq_ledger_core::transaction::Transaction;
 use starknet_pq_ledger_core::{
-    AccountPolicyState, AccountRecord, DELAYED_TRANSFER_KEY_BYTES, DelayedTransfer,
-    DelayedTransferKey, PublicKey, RoleLists, TxBody, WatcherState,
+    AccountPolicyState, AccountRecord, Authorization, DELAYED_TRANSFER_KEY_BYTES, DIGEST_BYTES,
+    DelayedTransfer, DelayedTransferKey, RoleLists, TxBody, WatcherState,
 };
-use starknet_pq_p2p::authorization_record::{AuthorizationRecord, RecordSigners, SignerKeys};
+use starknet_pq_p2p::authorization_record::{AuthorizationRecord, SignerKeys};
 use starknet_pq_p2p::chain_proof::ChainProof;
 use starknet_pq_p2p::hash::{Address, BlockHash, TxHash};
 use starknet_pq_p2p::proven_range::ProvenRange;
 use starknet_pq_p2p::release_outcome::ReleaseListEntry;
 use starknet_pq_p2p::storage::{
-    BlockBody, BlockUndo, ChainHead, StateRow, StateStorage, Storage, StoredHeader, WriteOp,
+    BlockBody, BlockUndo, ChainHead, StateRow, StateStorage, Storage, StoredAuthorization,
+    StoredHeader, WriteOp,
 };
 use starknet_pq_p2p::transfer_status::TransferStatusEntry;
 use starknet_pq_p2p::tx_list_entry::TxListEntry;
@@ -42,14 +43,21 @@ use tracing::error;
 
 use crate::table_rows::{
     decode_account, decode_block_records, decode_block_releases, decode_block_signer_keys,
-    decode_block_undo, decode_chain_head, decode_stored_header, decode_tx_list, encode_account,
-    encode_block_records, encode_block_releases, encode_block_signer_keys, encode_block_undo,
-    encode_chain_head, encode_stored_header, encode_tx_list, score_key,
+    decode_block_undo, decode_chain_head, decode_proven_mark, decode_stored_header, decode_tx_list,
+    encode_account, encode_authorization, encode_block_records, encode_block_releases,
+    encode_block_signer_keys, encode_block_undo, encode_chain_head, encode_stored_header,
+    encode_tx_list, score_key,
 };
 
 type HashKey = &'static [u8; 32];
+type EntryKey = &'static [u8; 2 * DIGEST_BYTES];
+type BodyTable = ReadOnlyTable<HashKey, &'static [u8]>;
+type EntryTable = ReadOnlyTable<EntryKey, &'static [u8]>;
 
-const TXS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("txs");
+/// Transaction hash → protocol body, shared by all copies.
+const TX_BODIES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("tx_bodies");
+/// Transaction hash then signer keys hash → authorization or proven mark (design §8.7).
+const TXS: TableDefinition<'_, EntryKey, &[u8]> = TableDefinition::new("txs");
 const HEADERS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("headers");
 /// A block's AuxPoW, in its protocol encoding. Genesis has no row.
 const AUX_POWS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("aux_pows");
@@ -79,15 +87,6 @@ const NEXT_SEQUENCE_NUMBER_KEY: &str = "next_sequence_number";
 const BLOCK_UNDO: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("block_undo");
 const PEER_SCORES: TableDefinition<'_, &str, u8> = TableDefinition::new("peer_scores");
 const CHAIN_META: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("chain_meta");
-/// `tx_hash` → the block hash a `txs` row without an authorization is marked with; no row for one
-/// authorized by its signature (design §8.7).
-const PROVEN_TXS: TableDefinition<'_, HashKey, HashKey> = TableDefinition::new("proven_txs");
-/// The keys that signed a transaction held without its authorization, by transaction hash: a
-/// row for each row of `proven_txs`, written and deleted with it.
-const PROVEN_SIGNERS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("proven_signers");
-/// `tx_hash` → the encoded body of a `txs` row without an authorization (design §8.7): `txs`
-/// holds the rows with one.
-const TX_BODIES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("tx_bodies");
 
 /// `after` → the encoded range of the proven chain that starts after that block (design §8.4).
 const PROVEN_RANGES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("proven_ranges");
@@ -278,8 +277,6 @@ impl RedbStorage {
             transaction.open_table(PROVEN_RANGES)?;
             transaction.open_table(BLOCK_RECORDS)?;
             transaction.open_table(CHECKPOINTS)?;
-            transaction.open_table(PROVEN_TXS)?;
-            transaction.open_table(PROVEN_SIGNERS)?;
             transaction.open_table(TX_BODIES)?;
         }
         transaction.commit()?;
@@ -312,8 +309,6 @@ impl RedbStorage {
             let mut transfer_status = transaction.open_table(TRANSFER_STATUS)?;
             let mut peer_scores = transaction.open_table(PEER_SCORES)?;
             let mut chain_meta = transaction.open_table(CHAIN_META)?;
-            let mut proven_txs = transaction.open_table(PROVEN_TXS)?;
-            let mut proven_signers = transaction.open_table(PROVEN_SIGNERS)?;
             let mut tx_bodies = transaction.open_table(TX_BODIES)?;
             let mut proven_ranges = transaction.open_table(PROVEN_RANGES)?;
             let mut block_records = transaction.open_table(BLOCK_RECORDS)?;
@@ -324,35 +319,61 @@ impl RedbStorage {
                         transaction,
                         tx_hash,
                     } => {
-                        proven_txs.remove(tx_hash.as_bytes())?;
-                        proven_signers.remove(tx_hash.as_bytes())?;
-                        tx_bodies.remove(tx_hash.as_bytes())?;
-                        txs.insert(tx_hash.as_bytes(), transaction.encode().as_slice())?;
+                        let (entry, body, authorization) =
+                            StoredAuthorization::from_transaction(tx_hash, transaction);
+                        let key = entry.storage_key();
+                        if txs
+                            .get(&key)?
+                            .is_none_or(|row| proven_mark(row.value()).is_some())
+                        {
+                            if tx_bodies.get(tx_hash.as_bytes())?.is_none() {
+                                tx_bodies.insert(tx_hash.as_bytes(), body.encode().as_slice())?;
+                            }
+                            txs.insert(&key, encode_authorization(&authorization).as_slice())?;
+                        }
                     }
-                    WriteOp::PutProvenBody {
-                        tx_hash,
-                        body,
-                        signers,
-                        after,
-                    } => {
-                        proven_txs.insert(tx_hash.as_bytes(), after.as_bytes())?;
-                        proven_signers.insert(tx_hash.as_bytes(), signers.encode().as_slice())?;
-                        txs.remove(tx_hash.as_bytes())?;
-                        tx_bodies.insert(tx_hash.as_bytes(), body.encode().as_slice())?;
+                    WriteOp::MarkProven { entry, after } => {
+                        let key = entry.storage_key();
+                        let mark = txs
+                            .get(&key)?
+                            .map(|row| proven_mark(row.value()))
+                            .expect("a covered entry is stored with its block");
+                        if mark.is_none() {
+                            let mark = StoredAuthorization::Proven(after);
+                            txs.insert(&key, encode_authorization(&mark).as_slice())?;
+                        }
                     }
                     WriteOp::PutBlock {
                         block_hash,
                         stored,
                         aux_pow,
-                        tx_list,
+                        transactions,
                     } => {
-                        for (index, entry) in tx_list.iter().enumerate() {
+                        let mut tx_list = Vec::with_capacity(transactions.len());
+                        for (index, transaction) in transactions.into_iter().enumerate() {
+                            let (entry, copy) = transaction.into_parts();
+                            let key = entry.storage_key();
+                            let hash = entry.tx_hash.as_bytes();
+                            if let Some((body, authorization)) = copy {
+                                if tx_bodies.get(hash)?.is_none() {
+                                    tx_bodies.insert(hash, body.encode().as_slice())?;
+                                }
+                                if txs.get(&key)?.is_none() {
+                                    txs.insert(
+                                        &key,
+                                        encode_authorization(&authorization).as_slice(),
+                                    )?;
+                                }
+                            } else {
+                                assert!(
+                                    tx_bodies.get(hash)?.is_some() && txs.get(&key)?.is_some(),
+                                    "a block must supply each body and entry it does not reuse"
+                                );
+                            }
                             let position =
                                 u32::try_from(index).expect("the block transaction count fits u32");
-                            tx_blocks.insert(
-                                entry.tx_hash.as_bytes(),
-                                (block_hash.as_bytes(), position),
-                            )?;
+                            tx_blocks.insert(hash, (block_hash.as_bytes(), position))?;
+                            tx_list.push(entry);
                         }
                         if let Some(aux_pow) = aux_pow {
                             aux_pows.insert(block_hash.as_bytes(), aux_pow.encode().as_slice())?;
@@ -539,14 +560,20 @@ impl RedbStorage {
         Ok(table.get(key)?.map(|row| row.value().to_vec()))
     }
 
-    fn try_txs(&self, tx_hashes: &[TxHash]) -> Result<Vec<Option<Transaction>>, redb::Error> {
-        let table = self.database.begin_read()?.open_table(TXS)?;
-        let mut rows = Vec::with_capacity(tx_hashes.len());
-        for tx_hash in tx_hashes {
-            let row = table.get(tx_hash.as_bytes())?;
-            rows.push(row.map(|bytes| or_abort("txs", decode_exact(bytes.value()))));
-        }
-        Ok(rows)
+    /// Both sides of the transaction lookup from one snapshot.
+    fn transaction_tables(&self) -> (EntryTable, BodyTable) {
+        let read = or_abort("txs", self.database.begin_read());
+        (
+            or_abort("txs", read.open_table(TXS)),
+            or_abort("tx_bodies", read.open_table(TX_BODIES)),
+        )
+    }
+
+    /// Keep the guard for the caller so an entry check need not copy signature bytes.
+    fn entry(&self, entry: &TxListEntry) -> Option<AccessGuard<'static, &'static [u8]>> {
+        let read = or_abort("txs", self.database.begin_read());
+        let txs = or_abort("txs", read.open_table(TXS));
+        or_abort("txs", txs.get(&entry.storage_key()))
     }
 
     /// The first row of `delayed_transfers` whose key is `from` or after it, as its bytes.
@@ -571,71 +598,21 @@ impl RedbStorage {
         Ok(table.get(NEXT_SEQUENCE_NUMBER_KEY)?.map(|row| row.value()))
     }
 
-    /// The body of each of `tx_hashes`, from `txs` or from `tx_bodies`, in one read transaction.
+    /// The body of each of `tx_hashes` in one read transaction.
     fn try_map_bodies<T>(
         read: &ReadTransaction,
         tx_hashes: &[TxHash],
         map: impl Fn(TxHash, TxBody) -> T,
     ) -> Result<Vec<Option<T>>, redb::Error> {
-        let (txs, tx_bodies) = (read.open_table(TXS)?, read.open_table(TX_BODIES)?);
+        let tx_bodies = read.open_table(TX_BODIES)?;
         let mut bodies = Vec::with_capacity(tx_hashes.len());
-        for tx_hash in tx_hashes {
-            let body = match txs.get(tx_hash.as_bytes())? {
-                // A signed copy starts with the body. Leave the entire authorization unread.
-                Some(row) => Some(or_abort(
-                    "txs",
-                    TxBody::decode_from(&mut Reader::new(row.value())),
-                )),
-                None => tx_bodies
-                    .get(tx_hash.as_bytes())?
-                    .map(|row| or_abort("tx_bodies", decode_exact(row.value()))),
-            };
-            bodies.push(body.map(|body| map(*tx_hash, body)));
+        for &tx_hash in tx_hashes {
+            let body = tx_bodies
+                .get(tx_hash.as_bytes())?
+                .map(|row| or_abort("tx_bodies", decode_exact(row.value())));
+            bodies.push(body.map(|body| map(tx_hash, body)));
         }
         Ok(bodies)
-    }
-
-    /// The body of each of `tx_hashes` and the keys that signed it, in one read transaction:
-    /// from `txs`, or from `tx_bodies` and `proven_signers`.
-    fn try_signed_bodies(
-        &self,
-        tx_hashes: &[TxHash],
-    ) -> Result<Vec<Option<(TxBody, RecordSigners)>>, redb::Error> {
-        let read = self.database.begin_read()?;
-        let (txs, tx_bodies) = (read.open_table(TXS)?, read.open_table(TX_BODIES)?);
-        let proven_signers = read.open_table(PROVEN_SIGNERS)?;
-        let mut signed_bodies = Vec::with_capacity(tx_hashes.len());
-        for tx_hash in tx_hashes {
-            if let Some(row) = txs.get(tx_hash.as_bytes())? {
-                let signed = decoded("txs", row.value(), |reader| {
-                    let body = TxBody::decode_from(reader)?;
-                    let signers = RoleLists::<StoredSigner>::decode_from(reader)?;
-                    Ok::<_, DecodeError>((body, RecordSigners::of_signatures(&signers)))
-                });
-                signed_bodies.push(Some(signed));
-                continue;
-            }
-            let Some(body_row) = tx_bodies.get(tx_hash.as_bytes())? else {
-                signed_bodies.push(None);
-                continue;
-            };
-            let body = or_abort("tx_bodies", decode_exact(body_row.value()));
-            let signers_row = proven_signers
-                .get(tx_hash.as_bytes())?
-                .expect("a row without an authorization is written with the keys that signed");
-            let signers = or_abort("proven_signers", decode_exact(signers_row.value()));
-            signed_bodies.push(Some((body, signers)));
-        }
-        Ok(signed_bodies)
-    }
-
-    fn try_has_tx(&self, tx_hash: TxHash) -> Result<bool, redb::Error> {
-        let read = self.database.begin_read()?;
-        Ok(read.open_table(TXS)?.get(tx_hash.as_bytes())?.is_some()
-            || read
-                .open_table(TX_BODIES)?
-                .get(tx_hash.as_bytes())?
-                .is_some())
     }
 
     fn try_headers(&self) -> Result<Vec<(BlockHash, StoredHeader)>, redb::Error> {
@@ -693,13 +670,6 @@ impl RedbStorage {
     fn try_head(&self) -> Result<Option<Vec<u8>>, redb::Error> {
         let table = self.database.begin_read()?.open_table(CHAIN_META)?;
         Ok(table.get(HEAD_KEY)?.map(|row| row.value().to_vec()))
-    }
-
-    fn try_proven_by(&self, tx_hash: TxHash) -> Result<Option<BlockHash>, redb::Error> {
-        let table = self.database.begin_read()?.open_table(PROVEN_TXS)?;
-        Ok(table
-            .get(tx_hash.as_bytes())?
-            .map(|after| BlockHash::from(*after.value())))
     }
 
     fn try_checkpoint(&self, last_height: Height) -> Result<Option<Vec<u8>>, redb::Error> {
@@ -785,26 +755,42 @@ impl Storage for RedbStorage {
     }
 
     fn tx(&self, tx_hash: TxHash) -> Option<Transaction> {
-        or_abort("txs", self.try_row(TXS, tx_hash.as_bytes()))
-            .map(|bytes| or_abort("txs", decode_exact(&bytes)))
+        let (txs, bodies) = self.transaction_tables();
+        let keys = TxListEntry::storage_keys(tx_hash);
+        let mut rows = or_abort(
+            "txs",
+            txs.range::<&[u8; 2 * DIGEST_BYTES]>(keys.start()..=keys.end()),
+        );
+        let authorization = rows.find_map(|row| {
+            let (_, bytes) = or_abort("txs", row);
+            signatures(bytes.value())
+        })?;
+        Some(Transaction {
+            body: required_body(&bodies, tx_hash),
+            authorization,
+        })
     }
 
-    /// One read transaction for all of `tx_hashes`. Rows without an authorization are in
-    /// `tx_bodies`, so they read `None` here.
-    fn txs(&self, tx_hashes: &[TxHash]) -> Vec<Option<Transaction>> {
-        or_abort("txs", self.try_txs(tx_hashes))
+    fn listed_tx(&self, entry: &TxListEntry) -> Option<Transaction> {
+        let (txs, bodies) = self.transaction_tables();
+        let row = or_abort("txs", txs.get(&entry.storage_key()))?;
+        signed_copy(&bodies, entry.tx_hash, row.value())
     }
 
-    /// One read transaction over both tables.
     fn tx_body(&self, tx_hash: TxHash) -> Option<TxBody> {
-        self.tx_bodies(&[tx_hash]).pop().flatten()
+        self.row(
+            TX_BODIES,
+            "tx_bodies",
+            tx_hash.as_bytes(),
+            TxBody::decode_from,
+        )
     }
 
     /// One read transaction for all of `tx_hashes`.
     fn tx_bodies(&self, tx_hashes: &[TxHash]) -> Vec<Option<TxBody>> {
         let read = or_abort("reading bodies", self.database.begin_read());
         or_abort(
-            "txs and tx_bodies",
+            "tx_bodies",
             Self::try_map_bodies(&read, tx_hashes, |_, body| body),
         )
     }
@@ -835,32 +821,54 @@ impl Storage for RedbStorage {
                 })
             })
         });
-        or_abort("txs and tx_bodies", bodies)
+        or_abort("tx_bodies", bodies)
     }
 
-    /// One read transaction over both tables.
     fn has_tx(&self, tx_hash: TxHash) -> bool {
-        or_abort("txs and tx_bodies", self.try_has_tx(tx_hash))
+        let read = or_abort("tx_bodies", self.database.begin_read());
+        let bodies = or_abort("tx_bodies", read.open_table(TX_BODIES));
+        or_abort("tx_bodies", bodies.get(tx_hash.as_bytes())).is_some()
     }
 
-    fn proven_by(&self, tx_hash: TxHash) -> Option<BlockHash> {
-        or_abort("proven_txs", self.try_proven_by(tx_hash))
+    fn has_entry(&self, entry: &TxListEntry) -> bool {
+        self.entry(entry).is_some()
     }
 
-    fn proven_signers(&self, tx_hash: TxHash) -> Option<RecordSigners> {
-        or_abort(
-            "proven_signers",
-            self.try_row(PROVEN_SIGNERS, tx_hash.as_bytes()),
-        )
-        .map(|bytes| or_abort("proven_signers", decode_exact(&bytes)))
+    fn proven_by(&self, entry: &TxListEntry) -> Option<BlockHash> {
+        proven_mark(self.entry(entry)?.value())
     }
 
-    /// One read transaction for all of `tx_hashes`, over the three tables.
-    fn signed_bodies(&self, tx_hashes: &[TxHash]) -> Vec<Option<(TxBody, RecordSigners)>> {
-        or_abort(
-            "txs, tx_bodies and proven_signers",
-            self.try_signed_bodies(tx_hashes),
-        )
+    fn required_proof(&self, entry: &TxListEntry) -> Option<BlockHash> {
+        let row = self
+            .entry(entry)
+            .expect("a stored block has every listed entry");
+        proven_mark(row.value())
+    }
+
+    /// Read only the bodies and check each listed key, without decoding signatures.
+    fn listed_bodies(&self, entries: &[&TxListEntry]) -> Vec<Option<TxBody>> {
+        let (txs, bodies) = self.transaction_tables();
+        entries
+            .iter()
+            .map(|entry| {
+                or_abort("txs", txs.get(&entry.storage_key()))?;
+                Some(required_body(&bodies, entry.tx_hash))
+            })
+            .collect()
+    }
+
+    fn stored_copy(&self, entry: &TxListEntry) -> Option<Transaction> {
+        let (txs, bodies) = self.transaction_tables();
+        required_copy(&txs, &bodies, entry)
+    }
+
+    fn block_copies(&self, block_hash: BlockHash) -> Option<Vec<Transaction>> {
+        let entries = self.block_txs(block_hash)?;
+        let (txs, bodies) = self.transaction_tables();
+        entries
+            .iter()
+            .map(|entry| required_copy(&txs, &bodies, entry))
+            .collect()
     }
 
     fn header(&self, block_hash: BlockHash) -> Option<StoredHeader> {
@@ -1006,17 +1014,16 @@ fn begin_write(database: &Database) -> Result<WriteTransaction, redb::Error> {
     Ok(transaction)
 }
 
-/// Whether a write holding the op is synced to disk before it returns: one that changes the
-/// chain or the execution state, or what the node holds of the proven chain, which is written
-/// with the state it authorizes (design §8.5 step 6) and dropped with the blocks it covers. The
-/// node can recover lost signatures from peers.
+/// Only peer scores can wait for a later sync. A disconnect drops the affected ranges,
+/// records, checkpoints and chain proof, but proven marks stay with their entries (§8.6).
+/// `PutTx` syncs restored signatures because the node has no recovery pass to fetch them
+/// again after a crash.
 const fn must_survive_a_crash(op: &WriteOp) -> bool {
     match op {
+        WriteOp::PutScore { .. } | WriteOp::DeleteScore { .. } => false,
         WriteOp::PutTx { .. }
-        | WriteOp::PutProvenBody { .. }
-        | WriteOp::PutScore { .. }
-        | WriteOp::DeleteScore { .. } => false,
-        WriteOp::PutBlock { .. }
+        | WriteOp::MarkProven { .. }
+        | WriteOp::PutBlock { .. }
         | WriteOp::SetBlockStatus { .. }
         | WriteOp::ConnectHead { .. }
         | WriteOp::DisconnectHead { .. }
@@ -1040,22 +1047,34 @@ const fn must_survive_a_crash(op: &WriteOp) -> bool {
     }
 }
 
-/// A signer read from a stored authorization. Keep the key and consume its signature
-/// without allocating or copying the signature bytes.
-struct StoredSigner(PublicKey);
-
-impl Decode for StoredSigner {
-    fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        let key = PublicKey::decode_from(reader)?;
-        reader.take(key.scheme().signature_bytes())?;
-        Ok(Self(key))
-    }
+fn proven_mark(bytes: &[u8]) -> Option<BlockHash> {
+    or_abort("txs", decode_proven_mark(bytes))
 }
 
-impl AsRef<PublicKey> for StoredSigner {
-    fn as_ref(&self) -> &PublicKey {
-        &self.0
-    }
+fn required_body(bodies: &BodyTable, tx_hash: TxHash) -> TxBody {
+    let row =
+        or_abort("tx_bodies", bodies.get(tx_hash.as_bytes())).expect("a stored entry has its body");
+    or_abort("tx_bodies", decode_exact(row.value()))
+}
+
+fn signatures(bytes: &[u8]) -> Option<RoleLists<Authorization>> {
+    proven_mark(bytes)
+        .is_none()
+        .then(|| or_abort("txs", decode_exact(bytes)))
+}
+
+/// The entry must exist for a stored block. Only a proven mark has no signatures.
+fn required_copy(txs: &EntryTable, bodies: &BodyTable, entry: &TxListEntry) -> Option<Transaction> {
+    let row = or_abort("txs", txs.get(&entry.storage_key()))
+        .expect("a stored block has every listed entry");
+    signed_copy(bodies, entry.tx_hash, row.value())
+}
+
+fn signed_copy(bodies: &BodyTable, tx_hash: TxHash, bytes: &[u8]) -> Option<Transaction> {
+    Some(Transaction {
+        body: required_body(bodies, tx_hash),
+        authorization: signatures(bytes)?,
+    })
 }
 
 fn or_abort<T, E: fmt::Display>(doing: &str, result: Result<T, E>) -> T {

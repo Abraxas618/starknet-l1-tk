@@ -43,6 +43,7 @@ use crate::transaction::Transaction;
 use crate::transaction::test_support::{
     address, body, key_hash, policy, signed_by, signing_key, transaction,
 };
+use crate::tx_list_entry::TxListEntry;
 use crate::units::{Height, PeerId};
 use starknet_pq_authorization_proof::ProofVerifier;
 use starknet_pq_authorization_proof::{
@@ -810,23 +811,33 @@ fn test_a_co_signed_transaction_and_a_later_one_are_covered_under_the_policies_i
         stored_range(&node, &hashes, 1).map(|range| range.num_entries),
         Some(3)
     );
-    // The signatures are replaced by the keys that signed, the guardian's among them.
+    // Each mark belongs to the keys listed for that transaction, the guardian's among them.
     node.tick(NOW);
     assert!(held_as_body_alone(&node, &txs[1], hashes[1]));
+    assert!(held_as_body_alone(&node, &txs[2], hashes[1]));
+    assert_guarded_entries(&node, hashes[2]);
+}
+
+/// The stored list names both keys for the co-signed transfer and only the guardian's
+/// own key for its later transaction.
+pub(crate) fn assert_guarded_entries(node: &TestNode, block_hash: BlockHash) {
+    let entries = node.storage.block_txs(block_hash).unwrap();
+    let [transfer, guardian] = entries.as_slice() else {
+        panic!("the block lists two transactions");
+    };
     assert_eq!(
-        node.storage.proven_signers(txs[1].tx_hash(TEST_NETWORK)),
-        Some(RecordSigners {
+        transfer.signers(),
+        RecordSigners {
             owner: vec![key_hash(8)],
             custodian: vec![key_hash(9)],
-        })
+        }
     );
-    assert!(held_as_body_alone(&node, &txs[2], hashes[1]));
     assert_eq!(
-        node.storage.proven_signers(txs[2].tx_hash(TEST_NETWORK)),
-        Some(RecordSigners {
+        guardian.signers(),
+        RecordSigners {
             owner: vec![key_hash(9)],
             custodian: vec![],
-        })
+        }
     );
 }
 
@@ -1085,14 +1096,10 @@ fn a_transaction_the_proof_does_not_cover_needs_the_signature_the_node_holds() {
 
     // Held as its body alone, the first has no signature to stand on.
     let mut without_signature = node_on_blocks_with_transactions().0;
-    without_signature
-        .storage
-        .write(vec![WriteOp::PutProvenBody {
-            tx_hash: txs[1].tx_hash(TEST_NETWORK),
-            body: txs[1].body.clone(),
-            signers: RecordSigners::of_transaction(&txs[1]),
-            after: hashes[0],
-        }]);
+    without_signature.storage.write(vec![WriteOp::MarkProven {
+        entry: TxListEntry::of_transaction(&txs[1], TEST_NETWORK),
+        after: hashes[0],
+    }]);
     assert_eq!(
         without_signature.extend_proven_chain(hashes[0], &listed),
         Err(ExtendProvenChainError::NotCoveredWithoutSignature {
@@ -1121,10 +1128,10 @@ fn a_transaction_the_proof_does_not_cover_needs_the_signature_the_node_holds() {
 
 /// Whether the node holds `tx` as its body alone, marked with the block `after` (design §8.7).
 fn held_as_body_alone(node: &TestNode, tx: &Transaction, after: BlockHash) -> bool {
-    let tx_hash = tx.tx_hash(TEST_NETWORK);
-    node.storage.tx(tx_hash).is_none()
-        && node.storage.tx_body(tx_hash) == Some(tx.body.clone())
-        && node.storage.proven_by(tx_hash) == Some(after)
+    let entry = TxListEntry::of_transaction(tx, TEST_NETWORK);
+    node.storage.tx(entry.tx_hash).is_none()
+        && node.storage.tx_body(entry.tx_hash) == Some(tx.body.clone())
+        && node.storage.proven_by(&entry) == Some(after)
 }
 
 #[test]
@@ -2185,13 +2192,13 @@ fn test_a_record_of_other_keys_than_its_block_lists_disconnects_its_sender() {
 }
 
 #[test]
-fn test_a_range_covers_the_keys_its_block_lists_whatever_copy_the_node_holds() {
+fn test_replacing_signatures_keeps_the_copy_listed_under_other_keys() {
     let account_body = body(5, 0, 1, 2, 10);
     let tx_hash = account_body.tx_hash(TEST_NETWORK);
     let by_first_key = signed_by(5, account_body.clone());
     let by_second_key = signed_by(6, account_body);
     // Two forks include the same body under different keys. The second block
-    // stays on a side branch until its child arrives, after its copy was released.
+    // stays on a side branch until its child arrives.
     let mut node = two_key_node(config_with_a_two_key_account());
     node.set_proof_verifier(Box::new(HashingVerifier));
     node.config.replace_proven_signatures = true;
@@ -2207,11 +2214,22 @@ fn test_a_range_covers_the_keys_its_block_lists_whatever_copy_the_node_holds() {
     node.drain_actions();
     assert_eq!(node.head().hash, first.hash());
     assert!(node.storage.header(block.hash()).is_some());
-    let child = block_on(block.hash(), &[], 3);
+    let child_tx = transaction(2, 0, 1, 5, 10);
+    deliver(&mut node, peer, &child_tx);
+    let child = block_on(block.hash(), &[&child_tx], 3);
     announce(&mut node, peer, &child);
     assert_eq!(node.head().hash, child.hash());
-    assert_eq!(node.storage.tx(tx_hash), Some(by_first_key));
-    let hashes = vec![genesis, block.hash()];
+    let first_entry = TxListEntry::of_transaction(&by_first_key, TEST_NETWORK);
+    let second_entry = TxListEntry::of_transaction(&by_second_key, TEST_NETWORK);
+    assert_eq!(
+        node.storage.listed_tx(&first_entry),
+        Some(by_first_key.clone())
+    );
+    assert_eq!(
+        node.storage.listed_tx(&second_entry),
+        Some(by_second_key.clone())
+    );
+    let hashes = vec![genesis, block.hash(), child.hash()];
     let second_key_signed = SignerKeys {
         owner_keys: KeyBits::from_bits(0b10).unwrap(),
         custody_keys: KeyBits::NONE,
@@ -2225,7 +2243,7 @@ fn test_a_range_covers_the_keys_its_block_lists_whatever_copy_the_node_holds() {
             .expect("an entry")
     };
 
-    // The record of the copy the node holds is not the block's.
+    // The first fork's record does not match this block's keys.
     assert_eq!(
         node.extend_proven_chain(
             genesis,
@@ -2250,20 +2268,25 @@ fn test_a_range_covers_the_keys_its_block_lists_whatever_copy_the_node_holds() {
         Ok(())
     );
     assert_eq!(node.proven_head().end, hashes[1]);
-    // The body is then held alone with the keys the block lists, in place of the copy of
-    // other keys, so what the node serves agrees with its records.
+    // Only the second entry is covered. A hash-only request still finds the first.
     node.replace_signatures(1);
-    assert_eq!(node.storage.tx(tx_hash), None);
+    assert_eq!(node.storage.proven_by(&second_entry), Some(genesis));
+    assert_eq!(node.storage.listed_tx(&second_entry), None);
+    assert_eq!(node.storage.tx_body(tx_hash), Some(by_second_key.body));
+    assert_eq!(node.storage.proven_by(&first_entry), None);
     assert_eq!(
-        node.storage.tx_body(tx_hash),
-        Some(by_second_key.body.clone())
+        node.storage.listed_tx(&first_entry),
+        Some(by_first_key.clone())
     );
+    assert_eq!(node.storage.tx(tx_hash), Some(by_first_key));
+
+    // If a fresh range leaves the second entry uncovered, the first cannot supply it.
+    node.rewind_proven_chain_to_last_checkpoint();
+    let records = [AuthorizationRecord::NotCovered, SIGNED];
+    let range_listing = listing(&hashes, &[(2, &records)], digest(&[&child_tx]));
     assert_eq!(
-        node.storage.proven_signers(tx_hash),
-        Some(RecordSigners {
-            owner: vec![key_hash(6)],
-            custodian: vec![],
-        })
+        node.extend_proven_chain(genesis, &range_listing),
+        Err(ExtendProvenChainError::NotCoveredWithoutSignature { tx_hash })
     );
 }
 

@@ -9,7 +9,7 @@ use crate::message::{BodiesReply, MAX_TX_HASHES_PER_REQUEST, Message, TxsReply};
 use crate::peer::{Direction, InFlightRequest};
 use crate::pending::BlockOrigin;
 use crate::rules::ConsensusRules;
-use crate::storage::{Storage, WriteOp};
+use crate::storage::Storage;
 use crate::transaction::Transaction;
 use crate::tx_list_entry::TxListEntry;
 use crate::units::{Height, PeerId};
@@ -17,21 +17,10 @@ use crate::units::{Height, PeerId};
 use crate::node::{Action, DisconnectReason, Node, NotAdmitted, Offer, Refusal, SubmitOutcome};
 
 impl<S: Storage, R: ConsensusRules> Node<S, R> {
-    /// Read the complete signed list. After a reorg a row may still contain the other
-    /// fork's copy. Only a local read of a canonical block starts recovery (item 35).
-    pub fn block_transactions(
-        &mut self,
-        block_hash: BlockHash,
-        now: u64,
-    ) -> Option<Vec<Transaction>> {
-        let mut missing_entries = Vec::new();
-        let copies = self
-            .storage
-            .block_copies_with_conflicts(block_hash, |entry| missing_entries.push(entry));
-        if !missing_entries.is_empty() && self.chain.is_on_main_chain(block_hash) {
-            self.recover_copies(block_hash, missing_entries, now);
-        }
-        copies
+    /// The signed copies listed by `block_hash`, in order. Returns `None` for an unknown
+    /// block or one with a proven entry in place of signatures (design §8.7).
+    pub fn block_transactions(&self, block_hash: BlockHash) -> Option<Vec<Transaction>> {
+        self.storage.block_copies(block_hash)
     }
 
     /// A transaction handed to the node locally (a wallet's entry point, a test): verified and
@@ -73,49 +62,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .collect();
         peers.sort();
         peers
-    }
-
-    pub(super) fn recover_copies(
-        &mut self,
-        block_hash: BlockHash,
-        entries: Vec<TxListEntry>,
-        now: u64,
-    ) {
-        let peers = self.handshaken_peers(None);
-        let Some((&peer, fallbacks)) = peers.split_first() else {
-            return;
-        };
-        let deadline = now.saturating_add(self.config.request_timeout_secs);
-        let mut fresh_entries = Vec::new();
-        // Limit a poll to one message. Entries already being fetched leave room for
-        // later entries, even when the first request has no answer yet.
-        for entry in entries {
-            if self.pending.misses(entry.tx_hash) {
-                continue;
-            }
-            // NotFound names only the hash. Never overlap live requests for the same ID.
-            // Only a declined request for a reverted block can give up its slot early.
-            if let Some(request) = self.in_flight.get(&entry.tx_hash)
-                && (request.declined.is_empty()
-                    || request
-                        .recovery_block
-                        .is_none_or(|hash| self.chain.is_on_main_chain(hash)))
-            {
-                continue;
-            }
-            let mut request = InFlightRequest::new(peer, deadline, Some(entry.clone()));
-            request.recovery_block = Some(block_hash);
-            request.fallbacks.extend(fallbacks);
-            self.in_flight.insert(entry.tx_hash, request);
-            self.remember_as_asked(peer, entry.tx_hash);
-            fresh_entries.push(entry);
-            if fresh_entries.len() == MAX_TX_HASHES_PER_REQUEST {
-                break;
-            }
-        }
-        if !fresh_entries.is_empty() {
-            self.send(peer, Message::GetListedTxs(fresh_entries));
-        }
     }
 
     fn submit(&mut self, transaction: Transaction, announce: bool, now: u64) -> SubmitOutcome {
@@ -224,21 +170,15 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             // block misses, which leaves this one out.
             if self.pending.misses(tx_hash) {
                 missed_tx_hashes.push(tx_hash);
-                // No copy settled ([`Self::has_settled_copy`]), with the storage read for
-                // inclusion once; then the copy held for a pending block, or a row.
-                if !self.pool.contains(tx_hash) && !self.is_included(tx_hash) {
-                    let held_transaction = match self.pending.held(tx_hash) {
-                        Some(held) => Some(held.clone()),
-                        None => self.storage.tx(tx_hash),
+                if !self.has_settled_copy(tx_hash)
+                    && let Some(held_transaction) = self.held_tx(tx_hash)
+                {
+                    let offer = Offer {
+                        from: Some(peer),
+                        announce: true,
+                        seen: now,
                     };
-                    if let Some(held_transaction) = held_transaction {
-                        let offer = Offer {
-                            from: Some(peer),
-                            announce: true,
-                            seen: now,
-                        };
-                        let _ = self.offer_held_copy(held_transaction, offer);
-                    }
+                    let _ = self.offer_held_copy(held_transaction, offer);
                 }
                 continue;
             }
@@ -292,9 +232,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     limited_tx_hashes.push(tx_hash);
                 }
             } else if !self.pending.lists(tx_hash) {
-                // Held as its body alone, on a proof (design §8.7). Listed by no pending block
-                // and in no block of the current chain, it counts as not held: a copy whose
-                // signature verifies is fetched to replace it and be pooled.
+                // Every stored entry is proven (§8.7). Outside the current chain and
+                // pending blocks, fetch a signed copy to offer to the pool.
                 limited_tx_hashes.push(tx_hash);
             }
         }
@@ -536,33 +475,17 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         let Some(request) = self.in_flight.get_mut(&tx_hash) else {
             return;
         };
-        if let Some(declined_entry) = &request.entry {
-            if request.declined.contains(declined_entry) {
-                return;
-            }
-            request.declined.push(declined_entry.clone());
-            if self.ask_next_pending_entry(tx_hash, now) {
+        if let Some(declined_entry) = request.entry.take() {
+            request.declined.push(declined_entry);
+            if let Some(next_entry) = self.pending.awaited_entry(tx_hash, &request.declined) {
+                request.entry = Some(next_entry.clone());
+                request.deadline = now.saturating_add(self.config.request_timeout_secs);
+                let peer = request.asked();
+                self.send(peer, Message::GetListedTxs(vec![next_entry]));
                 return;
             }
         }
         self.retry_from_fallback(tx_hash, now);
-    }
-
-    /// The previous reply has arrived, so another entry can now be requested from
-    /// this peer without confusing the two replies.
-    fn ask_next_pending_entry(&mut self, tx_hash: TxHash, now: u64) -> bool {
-        let Some(request) = self.in_flight.get_mut(&tx_hash) else {
-            return false;
-        };
-        let Some(next_entry) = self.pending.awaited_entry(tx_hash, &request.declined) else {
-            return false;
-        };
-        request.recovery_block = None;
-        request.entry = Some(next_entry.clone());
-        request.deadline = now.saturating_add(self.config.request_timeout_secs);
-        let peer = request.asked();
-        self.send(peer, Message::GetListedTxs(vec![next_entry]));
-        true
     }
 
     /// Design §4.4 steps 1–5, up to the authorization; the rest is [`Self::accept_verified`].
@@ -582,40 +505,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // request for any copy of the transaction.
         if request.entry.as_ref().is_some_and(|asked| asked != &entry) {
             return;
-        }
-        if let Some(block_hash) = request.recovery_block {
-            // The block already executed under these keys. Its sender's current nonce and
-            // policy no longer apply. Only the exact entry and its signatures matter here.
-            let proven_signers = self.storage.proven_signers(tx_hash);
-            if proven_signers
-                .as_ref()
-                .is_some_and(|keys| *keys == entry.signers())
-            {
-                // A proof supplied this entry while the request was in flight. The row
-                // satisfies pending blocks already. Discard the reply without expanding it.
-                self.validate_waiting_blocks(&entry, now);
-                self.end_request(tx_hash, now);
-                return;
-            }
-            if self.chain.is_on_main_chain(block_hash) && proven_signers.is_none() {
-                if !self.authorization_verifies(&transaction) {
-                    self.metrics.invalid_signatures += 1;
-                    self.ban(peer, now);
-                    return;
-                }
-                self.storage.write(vec![WriteOp::PutTx {
-                    tx_hash,
-                    transaction,
-                }]);
-                self.validate_waiting_blocks(&entry, now);
-                self.end_request(tx_hash, now);
-                return;
-            }
-            // A reorg can end recovery while a pending block still needs the reply.
-            if !self.pending.awaits(&entry) {
-                self.end_request(tx_hash, now);
-                return;
-            }
         }
         self.known(peer, tx_hash.0);
         // A copy a pending block misses is checked even where the node holds another copy of
@@ -640,9 +529,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 return;
             }
             // E2. The ban is this node's policy (design §4.8). Banning forgets the peer, which
-            // moves its requests to their fallbacks. An invalid authorization is never held:
-            // the hash covers the body alone, so it would stand in for the real transaction in
-            // every block that lists the hash.
+            // moves its requests to their fallbacks. Only verified signatures may
+            // satisfy a pending block's entry.
             Err(NotAdmitted::InvalidSignature) => {
                 self.ban(peer, now);
                 return;
@@ -660,23 +548,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.end_request(tx_hash, now);
     }
 
-    /// Ends the request for `tx_hash`, answered with a copy. While a pending block misses the
-    /// transaction, ask for its entry. A peer answering a local read gets a chance to
-    /// supply the pending copy too. Otherwise move to a fallback (design §4.4 step 3).
+    /// End a request answered with a copy. If a pending block still misses a copy,
+    /// ask the next fallback for its entry (design §4.4 step 3).
     fn end_request(&mut self, tx_hash: TxHash, now: u64) {
-        if !self.pending.misses(tx_hash) {
+        if self.pending.misses(tx_hash) {
+            self.retry_from_fallback(tx_hash, now);
+        } else {
             self.in_flight.remove(&tx_hash);
-            return;
         }
-        if self
-            .in_flight
-            .get(&tx_hash)
-            .is_some_and(|request| request.recovery_block.is_some())
-            && self.ask_next_pending_entry(tx_hash, now)
-        {
-            return;
-        }
-        self.retry_from_fallback(tx_hash, now);
     }
 
     /// Asks `peer` for `tx_hashes`, transactions of which the caller knows the node lacks the copy
@@ -692,24 +571,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         let mut fresh_entries: Vec<TxListEntry> = Vec::new();
         let deadline = now.saturating_add(self.config.request_timeout_secs);
         for tx_hash in tx_hashes {
-            // A pending block takes priority over a local read of an older block.
             if let Some(request) = self.in_flight.get_mut(&tx_hash) {
-                if request.recovery_block.is_none() || !self.pending.misses(tx_hash) {
-                    request.add_fallback(peer);
-                    continue;
-                }
-                // Reuse a live request only for the same entry. For different signers,
-                // finish recovery first and ask this peer again after its reply.
-                if request.asked() == peer && request.declined.is_empty() {
-                    if request
-                        .entry
-                        .as_ref()
-                        .is_some_and(|entry| self.pending.awaits(entry))
-                    {
-                        request.recovery_block = None;
-                    }
-                    continue;
-                }
+                request.add_fallback(peer);
+                continue;
             }
             let entry = self.pending.awaited_entry(tx_hash, &[]);
             self.in_flight
@@ -847,27 +711,16 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// Moves a request to its next connected fallback or retires it (design §5.3
     /// E10). The fallback is asked for the copy a pending block misses now, if one does, or
-    /// for any copy, as [`Self::request_txs_not_held`] asks. A local reader keeps the exact
-    /// entry while its block remains canonical, unless a pending block needs the request.
+    /// for any copy, as [`Self::request_txs_not_held`] asks.
     pub(super) fn retry_from_fallback(&mut self, tx_hash: TxHash, now: u64) {
         let Some(request) = self.in_flight.get_mut(&tx_hash) else {
             return;
         };
-        if let Some(block) = request.recovery_block {
-            if self.pending.misses(tx_hash) {
-                request.recovery_block = None;
-            } else if !self.chain.is_on_main_chain(block) {
-                self.in_flight.remove(&tx_hash);
-                return;
-            }
-        }
         while let Some(next) = request.fallbacks.pop_front() {
             if self.peers.contains_key(&next) {
                 request.deadline = now.saturating_add(self.config.request_timeout_secs);
                 request.declined.clear();
-                if request.recovery_block.is_none() {
-                    request.entry = self.pending.awaited_entry(tx_hash, &[]);
-                }
+                request.entry = self.pending.awaited_entry(tx_hash, &[]);
                 let message = match request.entry.clone() {
                     Some(entry) => Message::GetListedTxs(vec![entry]),
                     None => Message::GetTxs(vec![tx_hash]),
@@ -878,14 +731,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 return;
             }
         }
-        // An exhausted local read stays in flight until its deadline. Otherwise every
-        // poll would ask the same peers again immediately after their negative replies.
-        if request.recovery_block.is_none()
-            || request.deadline <= now
-            || request.declined.is_empty()
-        {
-            self.in_flight.remove(&tx_hash);
-        }
+        self.in_flight.remove(&tx_hash);
     }
 }
 

@@ -2,11 +2,9 @@
 //! connecting and disconnecting blocks, and placing again the transactions a move touched.
 
 use std::collections::{BTreeMap, HashSet};
-use std::mem;
 
-use crate::authorization_record::RecordSigners;
 use crate::executor::SignedBody;
-use crate::hash::{Address, BlockHash, TxHash};
+use crate::hash::{Address, BlockHash};
 use crate::message::Message;
 use crate::node::fast_sync::count_of;
 use crate::rules::ConsensusRules;
@@ -24,19 +22,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     ///
     /// At startup (`None`), search all stored branches in case a stop interrupted a
     /// switch. Afterwards only the newly stored block can beat the previous head.
-    /// Its verified copies that would replace existing rows travel with it until then.
-    pub(super) fn activate_best_chain(
-        &mut self,
-        mut stored_block: Option<(BlockHash, Vec<Transaction>)>,
-        now: u64,
-    ) {
+    pub(super) fn activate_best_chain(&mut self, stored_block: Option<BlockHash>, now: u64) {
         let start = self.chain.head().hash;
         let mut moved = false;
         let mut reorged = false;
         let mut connected = Vec::new();
         let mut best = match stored_block {
             None => self.best_stored_block(start),
-            Some((hash, _)) => {
+            Some(hash) => {
                 let candidate = if self.chain.beats_head(hash) {
                     hash
                 } else {
@@ -58,11 +51,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             }
             let mut failed = false;
             for block_hash in path.connect {
-                let replacements = match &mut stored_block {
-                    Some((hash, copies)) if *hash == block_hash => Some(mem::take(copies)),
-                    _ => None,
-                };
-                if self.connect_block(block_hash, replacements, now) {
+                if self.connect_block(block_hash, now) {
                     connected.push(block_hash);
                     moved = true;
                 } else {
@@ -128,28 +117,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.chain.best_block(Some(stood_on))
     }
 
-    /// The ordered transaction hashes of a stored block.
-    fn stored_block_tx_hashes(&self, block_hash: BlockHash) -> Vec<TxHash> {
-        listed_tx_hashes(
-            &self
-                .storage
-                .block_txs(block_hash)
-                .expect("a stored block's transaction list is stored with it"),
-        )
-    }
-
-    /// Bodies and verified signer keys for a stored block, in transaction order.
-    pub(crate) fn stored_signed_bodies(
-        &self,
-        tx_hashes: &[TxHash],
-    ) -> Vec<(TxBody, RecordSigners)> {
-        self.storage
-            .signed_bodies(tx_hashes)
-            .into_iter()
-            .map(|signed_body| signed_body.expect("the transactions of a stored block are stored"))
-            .collect()
-    }
-
     /// E5: reverts the head block and takes it off the current chain.
     fn disconnect_block(&mut self, block_hash: BlockHash) {
         let head = self.chain.head();
@@ -159,7 +126,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .get(block_hash)
             .expect("the head is stored")
             .header;
-        let tx_hashes = self.stored_block_tx_hashes(block_hash);
+        let tx_list = self
+            .storage
+            .block_txs(block_hash)
+            .expect("a stored block's transaction list is stored with it");
         // The executor reads no node storage: the undo record is read here and handed to it.
         let undo = self
             .storage
@@ -170,7 +140,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .extend(undo.rows_before.iter().filter_map(touched_address));
         // The block's entries in the status index are of its transactions and of the
         // transfers its release phase examined, which its list of releases names.
-        let mut transfer_hashes = tx_hashes.clone();
+        let mut transfer_hashes = listed_tx_hashes(&tx_list);
         transfer_hashes.extend(
             self.storage
                 .block_releases(block_hash)
@@ -196,33 +166,26 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             self.proven_chain_cut_back();
         }
         self.metrics.blocks_disconnected += 1;
-        self.metrics.txs_disconnected += count_of(tx_hashes.len());
-        self.returning.extend(tx_hashes);
+        self.metrics.txs_disconnected += count_of(tx_list.len());
+        self.returning.extend(tx_list);
     }
 
     /// E4: applies a stored child of the head, which is its state validation, and makes it the
     /// head. Returns false if the block fails (E8): it is marked invalid with its descendants
     /// and the state is unchanged.
-    fn connect_block(
-        &mut self,
-        block_hash: BlockHash,
-        new_block_copies: Option<Vec<Transaction>>,
-        now: u64,
-    ) -> bool {
+    fn connect_block(&mut self, block_hash: BlockHash, now: u64) -> bool {
         let stored = *self.chain.get(block_hash).expect("a stored block");
         let header = stored.header;
         let tx_list = self
             .storage
             .block_txs(block_hash)
             .expect("a stored block's transaction list is stored with it");
-        let tx_hashes = listed_tx_hashes(&tx_list);
-        // The block executes under the keys its list names, which its commitment covers,
-        // whatever the keys of the `txs` rows of its transactions (design §4.4 step 3).
+        let entries: Vec<_> = tx_list.iter().collect();
         let bodies: Vec<TxBody> = self
             .storage
-            .tx_bodies(&tx_hashes)
+            .listed_bodies(&entries)
             .into_iter()
-            .map(|body| body.expect("the transactions of a stored block are stored"))
+            .map(|body| body.expect("every stored block has its listed entries and bodies"))
             .collect();
         let signed_bodies = bodies
             .iter()
@@ -241,29 +204,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             self.state_invalid(block_hash, now);
             return false;
         };
-        // A stored ancestor can win later through a child. Keep its listed
-        // copies in the same write as the head before removing them from memory.
-        let replacements = new_block_copies.unwrap_or_else(|| {
-            tx_list
-                .iter()
-                .filter_map(|entry| self.in_memory_copy(entry))
-                .cloned()
-                .collect()
-        });
         let mut ops = applied.writes;
-        for transaction in replacements {
-            let tx_hash = transaction.tx_hash(self.config.network);
-            if self.pending.lists(tx_hash)
-                && let Some(previous) = self.storage.tx(tx_hash)
-                && previous.authorization.signers() != transaction.authorization.signers()
-            {
-                self.retain_displaced(tx_hash, previous);
-            }
-            ops.push(WriteOp::PutTx {
-                tx_hash,
-                transaction,
-            });
-        }
         // The accounts the block changes are those of the state rows it writes: its
         // senders, its recipients and the address its reward goes to.
         self.touched.extend(ops.iter().filter_map(|op| match op {
@@ -279,7 +220,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             self.remove_included(entry);
         }
         self.metrics.blocks_connected += 1;
-        self.metrics.txs_connected += count_of(tx_hashes.len());
+        self.metrics.txs_connected += count_of(tx_list.len());
         self.metrics
             .connected_by_signature_type
             .add(&applied.signature_type_totals);
@@ -319,12 +260,16 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // state: its pool transaction and its returning
         // transactions that no block of the new chain includes; together, in nonce order.
         let mut returning: BTreeMap<Address, Vec<Transaction>> = BTreeMap::new();
-        let mut seen: HashSet<TxHash> = HashSet::new();
-        for tx_hash in std::mem::take(&mut self.returning) {
-            if !seen.insert(tx_hash) || self.pool.contains(tx_hash) || self.is_included(tx_hash) {
+        let mut seen_entries = HashSet::new();
+        for entry in std::mem::take(&mut self.returning) {
+            let tx_hash = entry.tx_hash;
+            if !seen_entries.insert(entry.storage_key())
+                || self.pool.contains(tx_hash)
+                || self.is_included(tx_hash)
+            {
                 continue;
             }
-            if let Some(transaction) = self.storage.tx(tx_hash) {
+            if let Some(transaction) = self.storage.stored_copy(&entry) {
                 returning
                     .entry(transaction.sender())
                     .or_default()

@@ -58,6 +58,45 @@ fn an_unknown_block_status_is_refused() {
 }
 
 #[test]
+fn test_a_proven_mark_holds_exactly_the_range_start() {
+    let after = BlockHash::from([7; 32]);
+    let mut bytes = encode_authorization(&StoredAuthorization::Proven(after));
+    assert_eq!(bytes, [&[0xff][..], &after.as_bytes()[..]].concat());
+    assert_eq!(decode_proven_mark(&bytes), Ok(Some(after)));
+    assert_eq!(
+        decode_proven_mark(&bytes[..32]),
+        Err(DecodeError::UnexpectedEnd {
+            needed: 32,
+            remaining: 31
+        })
+    );
+    bytes.push(0);
+    assert_eq!(
+        decode_proven_mark(&bytes),
+        Err(DecodeError::TrailingBytes { num_bytes: 1 })
+    );
+    let max_sender_count = u8::try_from(MAX_LOGICAL_KEYS).unwrap();
+    assert_eq!(decode_proven_mark(&[max_sender_count]), Ok(None));
+    for tag in [max_sender_count.checked_add(1).unwrap(), 0xfe] {
+        bytes[0] = tag;
+        assert_eq!(
+            decode_proven_mark(&bytes),
+            Err(DecodeError::UnknownTag {
+                type_name: "stored authorization",
+                tag
+            })
+        );
+    }
+    assert_eq!(
+        decode_proven_mark(&[]),
+        Err(DecodeError::UnexpectedEnd {
+            needed: 1,
+            remaining: 0
+        })
+    );
+}
+
+#[test]
 fn test_a_block_signer_keys_row_is_a_count_and_four_bytes_a_transaction() {
     let signer_keys = vec![
         SignerKeys {

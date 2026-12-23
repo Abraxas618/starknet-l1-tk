@@ -211,31 +211,30 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if template.tx_list.iter().any(|entry| {
             self.in_memory_copy(entry).is_none()
                 && !producer.candidate_txs.contains_key(entry)
-                && !self.storage.has_tx(entry.tx_hash)
+                && !self.storage.has_entry(entry)
         }) {
             return Err(NotStored::TransactionGone);
         }
-        let (mut ops, replacements) = self.block_transaction_writes(&template.tx_list);
+        let transactions = self.take_block_transactions(template.tx_list);
         let stored = StoredHeader {
             header,
             height: template.height,
             total_work: head.total_work.plus(header.difficulty_target.work()),
             status: BlockStatus::Stored,
         };
-        ops.push(WriteOp::PutBlock {
+        self.storage.write(vec![WriteOp::PutBlock {
             block_hash,
             stored,
             aux_pow: Some(Box::new(aux_pow)),
-            tx_list: template.tx_list,
-        });
-        self.storage.write(ops);
+            transactions,
+        }]);
         self.chain.insert(block_hash, stored);
         self.first_seen_at_height
             .entry(template.height)
             .or_insert(block_hash);
         // We validated it ourselves: it goes to all peers once it is connected.
         self.relay.insert(block_hash, Relay::NotForwarded);
-        self.activate_best_chain(Some((block_hash, replacements)), now);
+        self.activate_best_chain(Some(block_hash), now);
         // A new head drops expired pool transactions, which may move to `held`.
         self.forget_past_held_cap(now);
         if self.chain.is_on_main_chain(block_hash) {

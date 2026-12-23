@@ -14,12 +14,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 
-use starknet_pq_ledger_core::Action;
 pub use starknet_pq_ledger_core::{
     AccountPolicyState, AccountRecord, DelayedTransfer, DelayedTransferKey, WatcherState,
 };
+use starknet_pq_ledger_core::{Action, Authorization, DIGEST_BYTES, RoleLists};
 
-use crate::authorization_record::{AuthorizationRecord, RecordSigners, SignerKeys};
+use crate::authorization_record::{AuthorizationRecord, SignerKeys};
 use crate::block::BlockHeader;
 use crate::chain_proof::ChainProof;
 use crate::hash::{Address, BlockHash, TxHash};
@@ -27,7 +27,7 @@ use crate::proven_range::ProvenRange;
 use crate::release_outcome::ReleaseListEntry;
 use crate::transaction::{Transaction, TxBody};
 use crate::transfer_status::{TransferEffect, TransferStatusEntry};
-use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
+use crate::tx_list_entry::TxListEntry;
 use crate::units::Height;
 use starknet_pq_pow::aux_pow::AuxPow;
 use starknet_pq_pow::work::Work;
@@ -161,38 +161,90 @@ pub struct BlockUndo {
     pub rows_before: Vec<StateRow>,
 }
 
+/// One entry of `txs`, keyed by the transaction hash and signer keys hash (§5.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredAuthorization {
+    Signed(RoleLists<Authorization>),
+    /// The block the covering range starts after (§8.7).
+    Proven(BlockHash),
+}
+
+impl StoredAuthorization {
+    /// Split a verified transaction, deriving the entry from the signatures being stored.
+    pub fn from_transaction(
+        tx_hash: TxHash,
+        transaction: Transaction,
+    ) -> (TxListEntry, TxBody, Self) {
+        let Transaction {
+            body,
+            authorization,
+        } = transaction;
+        let entry = TxListEntry {
+            tx_hash,
+            keys: authorization.signers(),
+        };
+        (entry, body, Self::Signed(authorization))
+    }
+}
+
+/// One position of a block being stored. Its body and exact entry are supplied
+/// together or must already exist. Existing entries are shared across blocks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockTx {
+    Stored(TxListEntry),
+    Signed {
+        tx_hash: TxHash,
+        transaction: Transaction,
+    },
+    Proven {
+        entry: TxListEntry,
+        body: TxBody,
+        after: BlockHash,
+    },
+}
+
+impl BlockTx {
+    /// The list entry and, unless already stored, the rows to insert with it.
+    pub fn into_parts(self) -> (TxListEntry, Option<(TxBody, StoredAuthorization)>) {
+        match self {
+            Self::Stored(entry) => (entry, None),
+            Self::Signed {
+                tx_hash,
+                transaction,
+            } => {
+                let (entry, body, authorization) =
+                    StoredAuthorization::from_transaction(tx_hash, transaction);
+                (entry, Some((body, authorization)))
+            }
+            Self::Proven { entry, body, after } => {
+                (entry, Some((body, StoredAuthorization::Proven(after))))
+            }
+        }
+    }
+}
+
 /// One write to the tables. A [`Storage::write`] applies its operations in order, atomically.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WriteOp {
-    /// `txs[transaction.tx_hash()] = transaction`: a transaction whose signature verified. It
-    /// replaces a row without an authorization.
+    /// Store verified signatures for these keys, replacing a proof mark but keeping
+    /// the first signed copy (§8.7).
     PutTx {
         tx_hash: TxHash,
         transaction: Transaction,
     },
-    /// `txs[body.tx_hash()] = body`, without an authorization, marked with the block hash
-    /// `after` and with `signers`, the keys that signed it (design §8.7). It replaces a row
-    /// with an authorization, which is then discarded. Fast sync writes it for a transaction a
-    /// chain proof covers, with the block the transaction's range starts after as the mark
-    /// (design §8.5, §8.7) and the keys the proof covers: what executing the transaction
-    /// checks in place of its signatures, in whichever block holds it.
-    PutProvenBody {
-        tx_hash: TxHash,
-        body: TxBody,
-        signers: RecordSigners,
+    /// Replace only the listed signatures with the start of their proven range (§8.7).
+    MarkProven {
+        entry: TxListEntry,
         after: BlockHash,
     },
-    /// A block that passed stateless validation: `headers`, `aux_pows`, `block_txs` and the
-    /// `tx_blocks` reverse index.
+    /// Store the header, proof of work, transaction list, bodies, authorizations and
+    /// reverse index together (§5.3 E3).
     PutBlock {
         block_hash: BlockHash,
         stored: StoredHeader,
-        /// The block's proof of work; `None` for genesis alone, which has none.
+        /// The block's proof of work. Only genesis has none.
         aux_pow: Option<Box<AuxPow>>,
-        /// The block's transaction list, each hash with the public keys of the block's copy:
-        /// kept so that the commitment can be recomputed and served once the signatures are
-        /// gone.
-        tx_list: Vec<TxListEntry>,
+        transactions: Vec<BlockTx>,
     },
     /// `headers[block_hash].status = status` (design §5.3 E8).
     SetBlockStatus {
@@ -308,14 +360,11 @@ pub trait Storage: StateStorage {
     /// Applies `ops` in order as one atomic write.
     fn write(&mut self, ops: Vec<WriteOp>);
 
-    /// The transaction with its authorization; `None` for no row, or a row whose authorization
-    /// a proof replaced (design §8.7).
+    /// Any signed copy of this body, or `None` if none has signatures.
     fn tx(&self, tx_hash: TxHash) -> Option<Transaction>;
 
-    /// Read each signed transaction in order. Missing or proof-only rows return `None`.
-    fn txs(&self, tx_hashes: &[TxHash]) -> Vec<Option<Transaction>> {
-        tx_hashes.iter().map(|hash| self.tx(*hash)).collect()
-    }
+    /// Only the copy signed by the keys of `entry`. Absent and proven entries return `None`.
+    fn listed_tx(&self, entry: &TxListEntry) -> Option<Transaction>;
 
     /// The transaction's body, with or without its authorization; `None` for no row.
     fn tx_body(&self, tx_hash: TxHash) -> Option<TxBody>;
@@ -351,39 +400,35 @@ pub trait Storage: StateStorage {
             .collect()
     }
 
-    /// Whether `txs` holds the transaction, with or without its authorization: the verdict
-    /// that it is authorized (design §4.0), by its signature or by a proof. An invalid verdict
-    /// is kept in memory instead, keyed by the transaction hash and the hash of the
-    /// authorization bytes that failed.
+    /// Whether any stored copy has this transaction hash.
     fn has_tx(&self, tx_hash: TxHash) -> bool;
 
-    /// The block hash the `txs` row of `tx_hash` is marked with, for a row that holds no
-    /// authorization; `None` for a row authorized by its signature, or no row (design §8.7).
-    fn proven_by(&self, tx_hash: TxHash) -> Option<BlockHash>;
+    /// Whether the listed copy is stored, signed or proven.
+    fn has_entry(&self, entry: &TxListEntry) -> bool;
 
-    /// The keys that signed the transaction whose `txs` row holds no authorization, as the
-    /// row was written with them; `None` for a row authorized by its signature, or no row
-    /// (design §8.7).
-    fn proven_signers(&self, tx_hash: TxHash) -> Option<RecordSigners>;
+    /// The range start for this entry, or `None` if signed or absent (§8.7).
+    fn proven_by(&self, entry: &TxListEntry) -> Option<BlockHash>;
 
-    /// Each of `tx_hashes`, in their order, as a block executes it: its body and the keys that
-    /// signed it; `None` for no row. The keys of a row with its authorization are those of
-    /// its signatures, which the node verified before it wrote the row. A row without one has
-    /// the keys it was written with ([`Self::proven_signers`]), which a proof the node
-    /// verified covers. An implementation on disk reads them in one go.
-    fn signed_bodies(&self, tx_hashes: &[TxHash]) -> Vec<Option<(TxBody, RecordSigners)>> {
-        tx_hashes
+    /// As [`Self::proven_by`] for an entry of a stored block, where only a signed
+    /// entry can return `None`.
+    fn required_proof(&self, entry: &TxListEntry) -> Option<BlockHash> {
+        assert!(
+            self.has_entry(entry),
+            "every stored block has its listed entries"
+        );
+        self.proven_by(entry)
+    }
+
+    /// The bodies of signed or proven entries, in order. A new block may list
+    /// keys the node does not hold yet, even for a body it already has.
+    fn listed_bodies(&self, entries: &[&TxListEntry]) -> Vec<Option<TxBody>> {
+        entries
             .iter()
-            .map(|tx_hash| {
-                if let Some(transaction) = self.tx(*tx_hash) {
-                    let signers = RecordSigners::of_transaction(&transaction);
-                    return Some((transaction.body, signers));
-                }
-                let body = self.tx_body(*tx_hash)?;
-                let signers = self
-                    .proven_signers(*tx_hash)
-                    .expect("a row without an authorization is written with the keys that signed");
-                Some((body, signers))
+            .map(|entry| {
+                self.has_entry(entry).then(|| {
+                    self.tx_body(entry.tx_hash)
+                        .expect("every stored entry has its body")
+                })
             })
             .collect()
     }
@@ -400,32 +445,29 @@ pub trait Storage: StateStorage {
     /// block's copy.
     fn block_txs(&self, block_hash: BlockHash) -> Option<Vec<TxListEntry>>;
 
-    /// A stored block's transactions, in block order, each the copy its entry names, with its
-    /// authorization: what a prover proves the block from. `None` for a block not stored, or
-    /// one of whose transactions no row holds that copy: the row holds the body alone (design
-    /// §8.7), or a copy signed by other keys than the entry names (item 35, E3).
-    fn block_copies(&self, block_hash: BlockHash) -> Option<Vec<Transaction>> {
-        self.block_copies_with_conflicts(block_hash, |_| {})
+    /// The exact signed copy of a stored block's entry. Only a proven entry has none.
+    fn stored_copy(&self, entry: &TxListEntry) -> Option<Transaction> {
+        let copy = self.listed_tx(entry);
+        if copy.is_none() {
+            assert!(
+                self.proven_by(entry).is_some(),
+                "every stored block has its listed entries"
+            );
+            assert!(
+                self.has_tx(entry.tx_hash),
+                "every stored entry has its body"
+            );
+        }
+        copy
     }
 
-    /// Like `block_copies`, reporting every entry whose signed row belongs to another fork.
-    /// A proof-only row has no signature by design and stays compact (design §8.7).
-    fn block_copies_with_conflicts(
-        &self,
-        block_hash: BlockHash,
-        mut conflict: impl FnMut(TxListEntry),
-    ) -> Option<Vec<Transaction>> {
-        let entries = self.block_txs(block_hash)?;
-        let mut copies = self.txs(&listed_tx_hashes(&entries));
-        for (copy, entry) in copies.iter_mut().zip(entries) {
-            if let Some(tx) = copy
-                && tx.authorization.signers() != entry.keys
-            {
-                *copy = None;
-                conflict(entry);
-            }
-        }
-        copies.into_iter().collect()
+    /// The signed copies in block order. `None` for an unknown block or a block
+    /// with at least one proven entry (§8.7).
+    fn block_copies(&self, block_hash: BlockHash) -> Option<Vec<Transaction>> {
+        self.block_txs(block_hash)?
+            .iter()
+            .map(|entry| self.stored_copy(entry))
+            .collect()
     }
 
     /// Each stored block containing `tx_hash` and its zero-based position there, across forks.
@@ -480,13 +522,8 @@ pub trait Storage: StateStorage {
 /// The tables in process memory. Lost on exit.
 #[derive(Debug, Default)]
 pub struct MemoryStorage {
-    /// The `txs` rows with their authorization.
-    txs: HashMap<TxHash, Transaction>,
-    /// The `txs` rows without one: bodies a proof authorized (design §8.7).
     tx_bodies: HashMap<TxHash, TxBody>,
-    /// `tx_hash` → the block hash its row without an authorization is marked with; absent for
-    /// a row authorized by its signature.
-    proven_txs: HashMap<TxHash, (BlockHash, RecordSigners)>,
+    txs: BTreeMap<[u8; 2 * DIGEST_BYTES], StoredAuthorization>,
     proven_ranges: HashMap<BlockHash, ProvenRange>,
     block_records: HashMap<BlockHash, Vec<AuthorizationRecord>>,
     checkpoints: BTreeMap<Height, ChainProof>,
@@ -515,18 +552,14 @@ impl MemoryStorage {
         Self::default()
     }
 
-    /// Number of rows in `txs`, with or without an authorization.
+    /// Number of distinct transaction bodies.
     pub fn num_txs(&self) -> usize {
-        self.txs.len() + self.tx_bodies.len()
+        self.tx_bodies.len()
     }
 
     #[cfg(test)]
     pub(crate) fn tx_hashes(&self) -> Vec<TxHash> {
-        self.txs
-            .keys()
-            .chain(self.tx_bodies.keys())
-            .copied()
-            .collect()
+        self.tx_bodies.keys().copied().collect()
     }
 
     /// Number of rows in `accounts`.
@@ -572,6 +605,18 @@ impl MemoryStorage {
     pub fn num_block_undos(&self) -> usize {
         self.block_undo.len()
     }
+
+    fn signed_copy(&self, tx_hash: TxHash, entry: &StoredAuthorization) -> Option<Transaction> {
+        let StoredAuthorization::Signed(authorization) = entry else {
+            return None;
+        };
+        Some(Transaction {
+            body: self
+                .tx_body(tx_hash)
+                .expect("every stored entry has its body"),
+            authorization: authorization.clone(),
+        })
+    }
 }
 
 impl StateStorage for MemoryStorage {
@@ -607,36 +652,51 @@ impl Storage for MemoryStorage {
         for op in ops {
             match op {
                 WriteOp::PutTx {
+                    tx_hash,
                     transaction,
-                    tx_hash,
                 } => {
-                    self.proven_txs.remove(&tx_hash);
-                    self.tx_bodies.remove(&tx_hash);
-                    self.txs.insert(tx_hash, transaction);
+                    let (entry, body, authorization) =
+                        StoredAuthorization::from_transaction(tx_hash, transaction);
+                    self.tx_bodies.entry(tx_hash).or_insert(body);
+                    let key = entry.storage_key();
+                    if !matches!(self.txs.get(&key), Some(StoredAuthorization::Signed(_))) {
+                        self.txs.insert(key, authorization);
+                    }
                 }
-                WriteOp::PutProvenBody {
-                    tx_hash,
-                    body,
-                    signers,
-                    after,
-                } => {
-                    self.proven_txs.insert(tx_hash, (after, signers));
-                    self.txs.remove(&tx_hash);
-                    self.tx_bodies.insert(tx_hash, body);
+                WriteOp::MarkProven { entry, after } => {
+                    let slot = self
+                        .txs
+                        .get_mut(&entry.storage_key())
+                        .expect("every covered entry is stored with its block");
+                    if matches!(slot, StoredAuthorization::Signed(_)) {
+                        *slot = StoredAuthorization::Proven(after);
+                    }
                 }
                 WriteOp::PutBlock {
                     block_hash,
                     stored,
                     aux_pow,
-                    tx_list,
+                    transactions,
                 } => {
-                    for (index, entry) in tx_list.iter().enumerate() {
+                    let mut tx_list = Vec::with_capacity(transactions.len());
+                    for (index, transaction) in transactions.into_iter().enumerate() {
+                        let (entry, rows) = transaction.into_parts();
+                        if let Some((body, authorization)) = rows {
+                            self.tx_bodies.entry(entry.tx_hash).or_insert(body);
+                            self.txs.entry(entry.storage_key()).or_insert(authorization);
+                        } else {
+                            assert!(
+                                self.has_tx(entry.tx_hash) && self.has_entry(&entry),
+                                "a block must supply each body and entry it does not reuse"
+                            );
+                        }
                         let position =
                             u32::try_from(index).expect("the block transaction count fits u32");
                         self.tx_blocks
                             .entry(entry.tx_hash)
                             .or_default()
                             .insert((block_hash, position));
+                        tx_list.push(entry);
                     }
                     self.headers.insert(block_hash, stored);
                     if let Some(aux_pow) = aux_pow {
@@ -766,28 +826,32 @@ impl Storage for MemoryStorage {
     }
 
     fn tx(&self, tx_hash: TxHash) -> Option<Transaction> {
-        self.txs.get(&tx_hash).cloned()
+        self.txs
+            .range(TxListEntry::storage_keys(tx_hash))
+            .find_map(|(_, authorization)| self.signed_copy(tx_hash, authorization))
+    }
+
+    fn listed_tx(&self, entry: &TxListEntry) -> Option<Transaction> {
+        self.signed_copy(entry.tx_hash, self.txs.get(&entry.storage_key())?)
     }
 
     fn tx_body(&self, tx_hash: TxHash) -> Option<TxBody> {
-        self.txs
-            .get(&tx_hash)
-            .map(|transaction| transaction.body.clone())
-            .or_else(|| self.tx_bodies.get(&tx_hash).cloned())
+        self.tx_bodies.get(&tx_hash).cloned()
     }
 
     fn has_tx(&self, tx_hash: TxHash) -> bool {
-        self.txs.contains_key(&tx_hash) || self.tx_bodies.contains_key(&tx_hash)
+        self.tx_bodies.contains_key(&tx_hash)
     }
 
-    fn proven_by(&self, tx_hash: TxHash) -> Option<BlockHash> {
-        self.proven_txs.get(&tx_hash).map(|(after, _)| *after)
+    fn has_entry(&self, entry: &TxListEntry) -> bool {
+        self.txs.contains_key(&entry.storage_key())
     }
 
-    fn proven_signers(&self, tx_hash: TxHash) -> Option<RecordSigners> {
-        self.proven_txs
-            .get(&tx_hash)
-            .map(|(_, signers)| signers.clone())
+    fn proven_by(&self, entry: &TxListEntry) -> Option<BlockHash> {
+        match self.txs.get(&entry.storage_key())? {
+            StoredAuthorization::Signed(_) => None,
+            StoredAuthorization::Proven(after) => Some(*after),
+        }
     }
 
     fn header(&self, block_hash: BlockHash) -> Option<StoredHeader> {

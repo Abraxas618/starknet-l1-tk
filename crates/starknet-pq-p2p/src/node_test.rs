@@ -11,7 +11,7 @@ use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::*;
-use crate::authorization_record::{AuthorizationRecord, KeyBits, RecordSigners, SignerKeys};
+use crate::authorization_record::{AuthorizationRecord, KeyBits, SignerKeys};
 use crate::block::test_support::{
     aux_pow, aux_pow_with_extra_nonce, header, relayed, with_aux_pow,
 };
@@ -35,7 +35,8 @@ use crate::rules::test_support::rules;
 use crate::scheme_set::SchemeSet;
 use crate::signature_type::{SignatureTypeTotals, TypeTotals};
 use crate::storage::{
-    BlockUndo, DelayedTransfer, DelayedTransferKey, MemoryStorage, StateStorage, WatcherState,
+    BlockTx, BlockUndo, DelayedTransfer, DelayedTransferKey, MemoryStorage, StateStorage,
+    WatcherState,
 };
 use crate::transaction::size_bytes;
 use crate::transaction::test_support::{
@@ -614,7 +615,7 @@ fn test_pooled_signatures_do_not_overwrite_a_proven_body_with_other_signers() {
     let policy = policy(&[1, 9], Delay::Zero, vec![]);
     let tx = transaction(1, 1, 2, 2, 100);
     let tx_hash = tx.tx_hash(TEST_NETWORK);
-    let signers = RecordSigners::of_transaction(&tx);
+    let entry = TxListEntry::of_transaction(&tx, TEST_NETWORK);
     let after = BlockHash::from([9; 32]);
     let mut storage = MemoryStorage::new();
     storage.write(vec![
@@ -630,10 +631,12 @@ fn test_pooled_signatures_do_not_overwrite_a_proven_body_with_other_signers() {
             address(1),
             Some(configured(policy)),
         )),
-        WriteOp::PutProvenBody {
+        WriteOp::PutTx {
             tx_hash,
-            body: tx.body.clone(),
-            signers,
+            transaction: tx.clone(),
+        },
+        WriteOp::MarkProven {
+            entry: entry.clone(),
             after,
         },
     ]);
@@ -646,10 +649,12 @@ fn test_pooled_signatures_do_not_overwrite_a_proven_body_with_other_signers() {
     assert_eq!(other_copy.tx_hash(TEST_NETWORK), tx_hash);
     let actions = deliver(&mut node, first, &other_copy);
     assert_eq!(node.metrics().signatures_verified, 1);
-    assert_eq!(node.storage().proven_by(tx_hash), Some(after));
-    assert_eq!(
-        node.storage().proven_signers(tx_hash),
-        Some(RecordSigners::of_transaction(&tx))
+    assert_eq!(node.storage().required_proof(&entry), Some(after));
+    assert_eq!(node.storage().listed_tx(&entry), None);
+    assert!(
+        !node
+            .storage()
+            .has_entry(&TxListEntry::of_transaction(&other_copy, TEST_NETWORK))
     );
     node.handle_message(second, Message::GetTxs(vec![tx_hash]), NOW);
     assert_eq!(
@@ -817,12 +822,17 @@ fn a_row_held_as_its_body_alone_is_served_as_a_body_until_a_verified_copy_replac
     let tx = transaction(1, 0, 2, 2, 100);
     let tx_hash = tx.tx_hash(TEST_NETWORK);
     let mut storage = MemoryStorage::new();
-    storage.write(vec![WriteOp::PutProvenBody {
-        tx_hash,
-        body: tx.body.clone(),
-        signers: RecordSigners::of_transaction(&tx),
-        after: BlockHash::from([9; 32]),
-    }]);
+    let entry = TxListEntry::of_transaction(&tx, TEST_NETWORK);
+    storage.write(vec![
+        WriteOp::PutTx {
+            tx_hash,
+            transaction: tx.clone(),
+        },
+        WriteOp::MarkProven {
+            entry: entry.clone(),
+            after: BlockHash::from([9; 32]),
+        },
+    ]);
     let mut node = Node::new(funded(&[(1, FUNDS), (2, FUNDS)]), storage, rules(), NOW).unwrap();
     node.drain_actions();
     let (first, second) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
@@ -848,7 +858,7 @@ fn a_row_held_as_its_body_alone_is_served_as_a_body_until_a_verified_copy_replac
     // In no block and listed by no pending block, it counts as not held: an announced copy
     // is fetched, and once its signature verifies it replaces the row and is pooled.
     let actions = deliver(&mut node, first, &tx);
-    assert_eq!(node.storage().proven_by(tx_hash), None);
+    assert_eq!(node.storage().required_proof(&entry), None);
     assert_eq!(node.storage().tx(tx_hash), Some(tx.clone()));
     assert!(node.pool().contains(tx_hash));
     assert_eq!(node.metrics().signatures_verified, 1);
@@ -2350,7 +2360,7 @@ fn a_transaction_a_pending_block_misses_is_asked_for_before_one_announced_ahead_
 }
 
 #[test]
-fn a_request_a_pending_block_takes_over_from_a_local_read_counts_for_its_new_peer_alone() {
+fn test_a_local_block_read_leaves_a_pending_requests_peer_and_limit_unchanged() {
     let mut config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
     config.max_tx_requests_in_flight_per_peer = 1;
     config.max_tx_announces_tracked_per_peer = 3;
@@ -2358,20 +2368,19 @@ fn a_request_a_pending_block_takes_over_from_a_local_read_counts_for_its_new_pee
     let (reader, peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
     let tx = transaction(1, 0, 2, 2, 100);
     let tx_hash = tx.tx_hash(TEST_NETWORK);
-    // A local read of a stored block asks the first peer for a copy of the transaction.
-    node.recover_copies(node.head().hash, vec![entry_of_hash(tx_hash)], NOW);
-    node.drain_actions();
-    let request = node.in_flight.get(&tx_hash).unwrap();
-    assert_eq!(request.asked(), reader);
-    assert_eq!(request.recovery_block, Some(node.head().hash));
-
-    // A block the other peer announces misses the transaction, and takes the request over.
-    let block = block_on(node.head().hash, &[&tx], 1);
+    let first = block_on(node.head().hash, &[&tx], 1);
+    deliver(&mut node, reader, &tx);
+    announce(&mut node, reader, &first);
+    let other_copy = signed_by(2, tx.body.clone());
+    let block = block_on(first.header.parent_hash, &[&other_copy], 2);
     let actions = announce(&mut node, peer, &block);
-    assert_eq!(messages_to(&actions, peer), vec![listed_request(&[&tx])]);
-    let request = node.in_flight.get(&tx_hash).unwrap();
-    assert_eq!(request.asked(), peer);
-    assert_eq!(request.recovery_block, None);
+    assert_eq!(
+        messages_to(&actions, peer),
+        vec![listed_request(&[&other_copy])]
+    );
+    assert_eq!(node.block_transactions(first.hash()), Some(vec![tx]));
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(node.in_flight.get(&tx_hash).unwrap().asked(), peer);
     assert_eq!(node.in_flight.num_asked_of(reader), 0);
     assert_eq!(node.in_flight.num_asked_of(peer), 1);
     // One the peer announces then finds its one request taken, and waits.
@@ -3504,17 +3513,21 @@ impl Storage for CountingStorage {
         self.count_tx_read();
         self.inner.has_tx(tx_hash)
     }
-    fn proven_by(&self, tx_hash: TxHash) -> Option<BlockHash> {
+    fn listed_tx(&self, entry: &TxListEntry) -> Option<Transaction> {
         self.count_tx_read();
-        self.inner.proven_by(tx_hash)
+        self.inner.listed_tx(entry)
     }
-    fn proven_signers(&self, tx_hash: TxHash) -> Option<RecordSigners> {
-        self.inner.proven_signers(tx_hash)
+    fn has_entry(&self, entry: &TxListEntry) -> bool {
+        self.count_tx_read();
+        self.inner.has_entry(entry)
     }
-    /// One read for each transaction, as the storage on disk reads each row once.
-    fn signed_bodies(&self, tx_hashes: &[TxHash]) -> Vec<Option<(TxBody, RecordSigners)>> {
-        tx_hashes.iter().for_each(|_| self.count_tx_read());
-        self.inner.signed_bodies(tx_hashes)
+    fn proven_by(&self, entry: &TxListEntry) -> Option<BlockHash> {
+        self.count_tx_read();
+        self.inner.proven_by(entry)
+    }
+    fn listed_bodies(&self, entries: &[&TxListEntry]) -> Vec<Option<TxBody>> {
+        entries.iter().for_each(|_| self.count_tx_read());
+        self.inner.listed_bodies(entries)
     }
     fn aux_pow(&self, block_hash: BlockHash) -> Option<AuxPow> {
         self.inner.aux_pow(block_hash)
@@ -4474,7 +4487,7 @@ fn test_an_unauthorized_copy_stored_with_an_invalid_block_gives_way_to_a_submitt
     announce(&mut node, peer, &child);
     assert_eq!(node.head().hash, child.hash());
     assert_eq!(
-        node.block_transactions(sibling.hash(), NOW),
+        node.block_transactions(sibling.hash()),
         Some(vec![second, other])
     );
 }
@@ -4949,312 +4962,245 @@ fn node_with_two_owner_keys(threshold: u8) -> TestNode {
     node_with_policy(with_producer(funded(&[(1, FUNDS), (2, FUNDS)])), 1, policy)
 }
 
-fn fork_with_two_copies(node: &mut TestNode, peer: PeerId) -> (BlockHash, BlockHash, Transaction) {
-    let original_copy = transaction(1, 0, 2, 2, 100);
-    let listed_copy = signed_by(2, original_copy.body.clone());
-    let first_block = block_on(node.head().hash, &[&original_copy], 1);
-    let second_block = block_on(node.head().hash, &[&listed_copy], 2);
-    deliver(node, peer, &original_copy);
+fn competing_copies(node: &mut TestNode, peer: PeerId) -> [(BlockHash, Transaction); 2] {
+    let first_copy = transaction(1, 0, 2, 2, 100);
+    let other_copy = signed_by(2, first_copy.body.clone());
+    let first_block = block_on(node.head().hash, &[&first_copy], 1);
+    let other_block = block_on(node.head().hash, &[&other_copy], 2);
+    deliver(node, peer, &first_copy);
     announce(node, peer, &first_block);
-    announce(node, peer, &second_block);
-    node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
+    let actions = announce(node, peer, &other_block);
+    assert_eq!(
+        messages_to(&actions, peer),
+        vec![listed_request(&[&other_copy])]
+    );
+    node.handle_message(peer, txs_reply(&[&other_copy]), NOW);
     node.drain_actions();
     assert_eq!(node.head().hash, first_block.hash());
-    assert_eq!(node.block_transactions(second_block.hash(), NOW), None);
-    assert!(node.drain_actions().is_empty());
+    assert!(node.chain().contains(other_block.hash()));
+    [
+        (first_block.hash(), first_copy),
+        (other_block.hash(), other_copy),
+    ]
+}
 
-    let child = block_on(second_block.hash(), &[], 3);
-    announce(node, peer, &child);
-    assert_eq!(node.head().hash, child.hash());
-    assert_eq!(
-        node.storage().block_copies(first_block.hash()),
-        Some(vec![original_copy])
-    );
-    (first_block.hash(), second_block.hash(), listed_copy)
+fn assert_serves_copies(node: &mut TestNode, peer: PeerId, forks: &[(BlockHash, Transaction)]) {
+    for (block, tx) in forks {
+        assert_eq!(node.block_transactions(*block), Some(vec![tx.clone()]));
+        assert_eq!(node.drain_actions(), vec![]);
+        node.handle_message(peer, listed_request(&[tx]), NOW);
+        assert_eq!(
+            messages_to(&node.drain_actions(), peer),
+            vec![txs_reply(&[tx])]
+        );
+        assert_eq!(node.in_flight.num_asked_of(peer), 0);
+    }
 }
 
 #[test]
-fn test_recover_listed_copy_on_demand_after_reorg() {
+fn test_both_forks_serve_their_listed_copies_before_and_after_a_switch_and_restart() {
     let mut node = node_with_two_owner_keys(1);
-    let first_peer = pool_peer(&mut node, 1);
-    let fallback_peer = pool_peer(&mut node, 2);
-    let last_peer = pool_peer(&mut node, 3);
-    let (_, block, listed_copy) = fork_with_two_copies(&mut node, first_peer);
-    assert_eq!(node.block_transactions(block, NOW), None);
-    assert_eq!(node.block_transactions(block, NOW), None);
+    let peer = pool_peer(&mut node, 1);
+    let genesis = node.head().hash;
+    let forks = competing_copies(&mut node, peer);
+    let [(first_hash, _), (other_hash, tx)] = &forks;
+    assert_serves_copies(&mut node, peer, &forks);
+    let child = block_on(*other_hash, &[], 3);
+    announce(&mut node, peer, &child);
+    assert_eq!(node.head().hash, child.hash());
+    assert_eq!(nonce(&node, 1), 1);
+    assert_serves_copies(&mut node, peer, &forks);
+
+    let config = node.config().clone();
+    let mut node = Node::new(config, node.into_storage(), rules(), NOW).unwrap();
+    node.drain_actions();
+    let peer = pool_peer(&mut node, 1);
+    assert_eq!(node.head().hash, child.hash());
+    assert_serves_copies(&mut node, peer, &forks);
+
+    // A header sync can store another block listing the same entry immediately.
+    let sibling = block_on(genesis, &[tx], 4);
+    let hash = sibling.hash();
+    node.on_block(peer, sibling, BlockOrigin::Sync, NOW);
+    assert!(node.chain().contains(hash));
+    assert_eq!(node.block_transactions(hash), Some(vec![tx.clone()]));
+    assert_eq!(node.in_flight.num_asked_of(peer), 0);
+
+    // Switch back. A late unsolicited reply leaves both entries as they were.
+    let child = block_on(*first_hash, &[], 5);
+    announce(&mut node, peer, &child);
+    let head = block_on(child.hash(), &[], 6);
+    announce(&mut node, peer, &head);
+    assert_eq!(node.head().hash, head.hash());
+    node.handle_message(peer, txs_reply(&[tx]), NOW);
+    assert_serves_copies(&mut node, peer, &forks);
+}
+
+#[test]
+fn test_a_proven_entry_is_shared_and_only_the_other_keys_can_serve_a_signed_copy() {
+    let mut node = node_with_two_owner_keys(1);
+    let peer = pool_peer(&mut node, 1);
+    let genesis = node.head().hash;
+    let [(first_hash, tx), (other_hash, signed_copy)] = competing_copies(&mut node, peer);
+    let entry = TxListEntry::of_transaction(&tx, TEST_NETWORK);
+    node.storage.write(vec![WriteOp::MarkProven {
+        entry: entry.clone(),
+        after: genesis,
+    }]);
+    let sibling = block_on(genesis, &[&tx], 3);
+    let actions = announce(&mut node, peer, &sibling);
+    assert_eq!(messages_to(&actions, peer), vec![]);
+    assert!(node.chain().contains(sibling.hash()));
+    assert_eq!(node.storage().required_proof(&entry), Some(genesis));
+    assert_eq!(node.block_transactions(first_hash), None);
+    assert_eq!(node.block_transactions(sibling.hash()), None);
     assert_eq!(
-        messages_to(&node.drain_actions(), first_peer),
-        vec![listed_request(&[&listed_copy])]
+        node.block_transactions(other_hash),
+        Some(vec![signed_copy.clone()])
     );
-    node.handle_message(first_peer, not_found(&listed_copy), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    node.handle_message(peer, listed_request(&[&tx]), NOW);
+    node.handle_message(peer, listed_request(&[&signed_copy]), NOW);
+    node.handle_message(peer, Message::GetTxs(vec![entry.tx_hash]), NOW);
+    node.handle_message(peer, Message::GetBodies(vec![entry.tx_hash]), NOW);
     assert_eq!(
-        messages_to(&node.drain_actions(), fallback_peer),
-        vec![listed_request(&[&listed_copy])]
+        messages_to(&node.drain_actions(), peer),
+        vec![
+            not_found(&tx),
+            txs_reply(&[&signed_copy]),
+            txs_reply(&[&signed_copy]),
+            Message::Bodies(BodiesReply {
+                bodies: vec![tx.body.clone()],
+                not_found: vec![]
+            }),
+        ]
     );
-    // The right keys are necessary but the bytes must still verify.
+
+    let empty_block = block_on(genesis, &[], 4);
+    let child = block_on(empty_block.hash(), &[], 5);
+    announce(&mut node, peer, &empty_block);
+    announce(&mut node, peer, &child);
+    assert_eq!(node.head().hash, child.hash());
+    assert_eq!(node.pool().transaction(entry.tx_hash), None);
+    assert_eq!(
+        node.submit_transaction(tx.clone(), NOW),
+        SubmitOutcome::Pool
+    );
+    assert_eq!(node.pool().transaction(entry.tx_hash), Some(&tx));
+    assert_eq!(node.block_transactions(first_hash), Some(vec![tx.clone()]));
+    assert_eq!(node.block_transactions(sibling.hash()), Some(vec![tx]));
+    assert_eq!(node.block_transactions(other_hash), Some(vec![signed_copy]));
+}
+
+#[test]
+fn test_a_late_pending_reply_reuses_the_mark_of_an_included_entry() {
+    let mut node = new_node();
+    let peer = pool_peer(&mut node, 1);
+    let tx = transaction(1, 0, 2, 2, 100);
+    let entry = TxListEntry::of_transaction(&tx, TEST_NETWORK);
+    let genesis = node.head().hash;
+    let pending_block = block_on(genesis, &[&tx], 1);
+    let actions = announce(&mut node, peer, &pending_block);
+    assert_eq!(messages_to(&actions, peer), vec![listed_request(&[&tx])]);
+
+    // Supply the entry as proof sync does while the peer's reply is in flight.
+    node.storage.write(vec![
+        WriteOp::PutTx {
+            tx_hash: entry.tx_hash,
+            transaction: tx.clone(),
+        },
+        WriteOp::MarkProven {
+            entry: entry.clone(),
+            after: genesis,
+        },
+    ]);
+    let sibling = block_on(genesis, &[&tx], 2);
+    announce(&mut node, peer, &sibling);
+    assert_eq!(node.head().hash, sibling.hash());
+    assert!(node.pending().contains(pending_block.hash()));
+    node.handle_message(peer, txs_reply(&[&tx]), NOW);
+    assert!(node.chain().contains(pending_block.hash()));
+    assert_eq!(node.storage().required_proof(&entry), Some(genesis));
+    assert_eq!(node.block_transactions(pending_block.hash()), None);
+    assert_eq!(node.block_transactions(sibling.hash()), None);
+    assert_eq!(node.in_flight.num_asked_of(peer), 0);
+}
+
+#[test]
+fn test_the_pool_gets_the_undone_blocks_listed_copy() {
+    for switch_first in [false, true] {
+        let mut node = node_with_two_owner_keys(1);
+        let peer = pool_peer(&mut node, 1);
+        let genesis = node.head().hash;
+        let [(first_hash, first_tx), (other_hash, other_tx)] = competing_copies(&mut node, peer);
+        let returning_tx = if switch_first {
+            let child = block_on(other_hash, &[], 3);
+            announce(&mut node, peer, &child);
+            assert_eq!(node.head().hash, child.hash());
+            other_tx
+        } else {
+            assert_eq!(node.head().hash, first_hash);
+            first_tx
+        };
+        let mut parent = genesis;
+        for salt in 4..=6 {
+            let empty_block = block_on(parent, &[], salt);
+            announce(&mut node, peer, &empty_block);
+            parent = empty_block.hash();
+        }
+        assert_eq!(node.head().hash, parent);
+        assert_eq!(
+            node.pool().transaction(returning_tx.tx_hash(TEST_NETWORK)),
+            Some(&returning_tx)
+        );
+    }
+}
+
+#[test]
+fn test_pending_requests_for_new_keys_are_independent_of_reads_on_both_forks() {
+    let mut node = node_with_two_owner_keys(1);
+    let peer = pool_peer(&mut node, 1);
+    let fallback = pool_peer(&mut node, 2);
+    let last = pool_peer(&mut node, 3);
+    let genesis = node.head().hash;
+    let forks = competing_copies(&mut node, peer);
+    let [(_, tx), _] = &forks;
+    let third_copy = signed_by(3, tx.body.clone());
+    let sibling = block_on(genesis, &[&third_copy], 3);
+    let actions = announce(&mut node, peer, &sibling);
+    assert_eq!(
+        messages_to(&actions, peer),
+        vec![listed_request(&[&third_copy])]
+    );
+    announce(&mut node, fallback, &sibling);
+    announce(&mut node, last, &sibling);
+    for (block, copy) in &forks {
+        assert_eq!(node.block_transactions(*block), Some(vec![copy.clone()]));
+        assert_eq!(node.drain_actions(), vec![]);
+    }
+    node.handle_message(peer, not_found(&third_copy), NOW);
+    assert_eq!(
+        messages_to(&node.drain_actions(), fallback),
+        vec![listed_request(&[&third_copy])]
+    );
     node.handle_message(
-        fallback_peer,
-        txs_reply(&[&forged(2, listed_copy.body.clone())]),
+        fallback,
+        txs_reply(&[&forged(3, third_copy.body.clone())]),
         NOW,
     );
     assert_eq!(node.metrics().invalid_signatures, 1);
-    assert_eq!(node.storage().block_copies(block), None);
     assert_eq!(
-        messages_to(&node.drain_actions(), last_peer),
-        vec![listed_request(&[&listed_copy])]
+        messages_to(&node.drain_actions(), last),
+        vec![listed_request(&[&third_copy])]
     );
-    node.handle_message(last_peer, txs_reply(&[&listed_copy]), NOW);
-    assert_eq!(node.block_transactions(block, NOW), Some(vec![listed_copy]));
-    assert_eq!(nonce(&node, 1), 1);
-}
-
-#[test]
-fn test_recover_listed_copy_counts_only_fresh_entries_toward_the_message_limit() {
-    let mut node = new_node();
-    let peer = pool_peer(&mut node, 1);
-    let limit = u16::try_from(MAX_TX_HASHES_PER_REQUEST).unwrap();
-    let entries: Vec<_> = (0..=limit)
-        .map(|index| entry_of_hash(synthetic_tx_hash(index)))
-        .collect();
-    let (first_batch, last_batch) = entries.split_at(MAX_TX_HASHES_PER_REQUEST);
-    for expected_entries in [first_batch, last_batch] {
-        node.recover_copies(node.head().hash, entries.clone(), NOW);
-        assert_eq!(
-            messages_to(&node.drain_actions(), peer),
-            vec![Message::GetListedTxs(expected_entries.to_vec())]
-        );
-    }
-}
-
-#[test]
-fn test_recover_listed_copy_waits_for_the_deadline_after_not_found() {
-    let mut node = node_with_two_owner_keys(1);
-    let peer = pool_peer(&mut node, 1);
-    let (_, block, listed_copy) = fork_with_two_copies(&mut node, peer);
-    let deadline = NOW + node.config().request_timeout_secs;
-    assert_eq!(node.block_transactions(block, NOW), None);
-    assert_eq!(
-        messages_to(&node.drain_actions(), peer),
-        vec![listed_request(&[&listed_copy])]
-    );
-    node.handle_message(peer, not_found(&listed_copy), NOW);
-
-    assert_eq!(node.block_transactions(block, deadline - 1), None);
-    assert!(node.drain_actions().is_empty());
-    node.tick(deadline);
-    assert_eq!(node.block_transactions(block, deadline), None);
-    assert_eq!(
-        messages_to(&node.drain_actions(), peer),
-        vec![listed_request(&[&listed_copy])]
-    );
-}
-
-fn queue_sibling_during_recovery(
-    node: &mut TestNode,
-    peer: PeerId,
-) -> (BlockHash, BlockHash, BlockHash, Transaction) {
-    let genesis = node.head().hash;
-    let (first_block, block, listed_copy) = fork_with_two_copies(node, peer);
-    assert_eq!(node.block_transactions(block, NOW), None);
+    node.handle_message(last, txs_reply(&[&third_copy]), NOW);
     node.drain_actions();
-
-    // A header sync registered another block with the same entry, but the sync window
-    // has not asked for its transactions yet.
-    let sibling = block_on(genesis, &[&listed_copy], 4);
-    let hash = sibling.hash();
-    node.on_block(peer, sibling, BlockOrigin::Sync, NOW);
-    assert!(node.pending().contains(hash));
-    (first_block, block, hash, listed_copy)
-}
-
-#[test]
-fn test_recover_listed_copy_completes_a_block_waiting_for_its_sync_turn() {
-    let mut node = node_with_two_owner_keys(1);
-    let peer = pool_peer(&mut node, 1);
-    let (_, block, sibling, listed_copy) = queue_sibling_during_recovery(&mut node, peer);
-    node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
-    assert!(node.chain().contains(sibling));
-    assert_eq!(node.storage().block_copies(block), Some(vec![listed_copy]));
-}
-
-#[test]
-fn test_recover_listed_copy_yields_to_a_pending_block_on_fallback_or_direct_request() {
-    for (via_fallback, same_peer) in [(true, false), (false, false), (false, true)] {
-        let mut node = node_with_two_owner_keys(1);
-        let first_peer = pool_peer(&mut node, 1);
-        let next_peer = pool_peer(&mut node, 2);
-        let (_, block, sibling, listed_copy) = queue_sibling_during_recovery(&mut node, first_peer);
-        let tx_hash = listed_copy.tx_hash(TEST_NETWORK);
-        let original_copy = node.storage().tx(tx_hash).unwrap();
-        let source = if same_peer { first_peer } else { next_peer };
-        if via_fallback {
-            node.handle_message(first_peer, not_found(&listed_copy), NOW);
-        } else {
-            node.fetch_missing_from(source, sibling, NOW);
-        }
-        let requests = messages_to(&node.drain_actions(), source);
-        if same_peer {
-            assert!(requests.is_empty());
-        } else {
-            assert_eq!(requests, vec![listed_request(&[&listed_copy])]);
-        }
-
-        // The reply belongs to the pending sibling. Its validation does not replace
-        // the signed row, so a subsequent local read can still recover it.
-        node.handle_message(source, txs_reply(&[&listed_copy]), NOW);
-        assert!(node.chain().contains(sibling));
-        assert_eq!(node.storage().tx(tx_hash), Some(original_copy));
-        node.drain_actions();
-        assert_eq!(node.block_transactions(block, NOW), None);
-        assert_eq!(
-            messages_to(&node.drain_actions(), first_peer),
-            vec![listed_request(&[&listed_copy])]
-        );
-    }
-}
-
-#[test]
-fn test_recover_listed_copy_then_requests_a_different_pending_entry_from_the_same_peer() {
-    for has_copy in [true, false] {
-        let mut node = node_with_two_owner_keys(1);
-        let peer = pool_peer(&mut node, 1);
-        let genesis = node.head().hash;
-        let (_, block, listed_copy) = fork_with_two_copies(&mut node, peer);
-        assert_eq!(node.block_transactions(block, NOW), None);
-        assert_eq!(
-            messages_to(&node.drain_actions(), peer),
-            vec![listed_request(&[&listed_copy])]
-        );
-
-        // The side block only undergoes stateless checks until its branch wins.
-        let other_copy = signed_by(3, listed_copy.body.clone());
-        let sibling = block_on(genesis, &[&other_copy], 4);
-        let actions = announce(&mut node, peer, &sibling);
-        assert!(messages_to(&actions, peer).is_empty());
-        assert!(node.pending().contains(sibling.hash()));
-
-        let reply = if has_copy {
-            txs_reply(&[&listed_copy])
-        } else {
-            not_found(&listed_copy)
-        };
-        node.handle_message(peer, reply, NOW);
-        assert_eq!(
-            messages_to(&node.drain_actions(), peer),
-            vec![listed_request(&[&other_copy])]
-        );
-        node.handle_message(peer, txs_reply(&[&other_copy]), NOW);
-        assert!(node.chain().contains(sibling.hash()));
-        assert_eq!(
-            node.storage().block_copies(block),
-            has_copy.then_some(vec![listed_copy])
-        );
-    }
-}
-
-#[test]
-fn test_recover_listed_copy_keeps_a_compacted_row_and_completes_the_waiting_block() {
-    let mut node = node_with_two_owner_keys(1);
-    let peer = pool_peer(&mut node, 1);
-    let genesis = node.head().hash;
-    let (_, block, sibling, listed_copy) = queue_sibling_during_recovery(&mut node, peer);
-    let tx_hash = listed_copy.tx_hash(TEST_NETWORK);
-    node.storage.write(vec![WriteOp::PutProvenBody {
-        tx_hash,
-        body: listed_copy.body.clone(),
-        signers: RecordSigners::of_transaction(&listed_copy),
-        after: genesis,
-    }]);
-    node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
-    assert!(node.chain().contains(sibling));
-    assert_eq!(node.storage().proven_by(tx_hash), Some(genesis));
-    assert_eq!(node.storage().block_copies(block), None);
-}
-
-fn overtake_fork(node: &mut TestNode, peer: PeerId, parent: BlockHash) {
-    let child = block_on(parent, &[], 5);
-    announce(node, peer, &child);
-    let head = block_on(child.hash(), &[], 6);
-    announce(node, peer, &head);
-    assert_eq!(node.head().hash, head.hash());
-}
-
-#[test]
-fn test_recover_listed_copy_replaces_only_an_exhausted_request_for_a_reverted_block() {
-    for request_exhausted in [false, true] {
-        let mut node = node_with_two_owner_keys(1);
-        let peer = pool_peer(&mut node, 1);
-        let genesis = node.head().hash;
-        let (_, block, listed_copy) = fork_with_two_copies(&mut node, peer);
-        // A third branch lists the same keys as the current one. Both conflict with disk.
-        let third_block = block_on(genesis, &[&listed_copy], 4);
-        announce(&mut node, peer, &third_block);
-        node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
-        assert!(node.chain().contains(third_block.hash()));
-        node.drain_actions();
-        assert_eq!(node.block_transactions(block, NOW), None);
-        assert_eq!(
-            messages_to(&node.drain_actions(), peer),
-            vec![listed_request(&[&listed_copy])]
-        );
-        if request_exhausted {
-            node.handle_message(peer, not_found(&listed_copy), NOW);
-        }
-
-        overtake_fork(&mut node, peer, third_block.hash());
-        if !request_exhausted {
-            // A negative reply names only the hash. Consume the old reply before making
-            // another request to this peer for the same transaction.
-            assert_eq!(node.block_transactions(third_block.hash(), NOW), None);
-            assert!(messages_to(&node.drain_actions(), peer).is_empty());
-            node.handle_message(peer, not_found(&listed_copy), NOW);
-        }
-        assert_eq!(node.block_transactions(third_block.hash(), NOW), None);
-        assert_eq!(
-            messages_to(&node.drain_actions(), peer),
-            vec![listed_request(&[&listed_copy])]
-        );
-        node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
-        assert_eq!(
-            node.storage().block_copies(third_block.hash()),
-            Some(vec![listed_copy])
-        );
-    }
-}
-
-#[test]
-fn test_recover_listed_copy_discards_a_late_reply_after_another_reorg() {
-    let mut node = node_with_two_owner_keys(1);
-    let peer = pool_peer(&mut node, 1);
-    let (original_block, block, listed_copy) = fork_with_two_copies(&mut node, peer);
-    let original_copies = node.storage().block_copies(original_block).unwrap();
-    assert_eq!(node.block_transactions(block, NOW), None);
+    assert!(node.chain().contains(sibling.hash()));
     assert_eq!(
-        messages_to(&node.drain_actions(), peer),
-        vec![listed_request(&[&listed_copy])]
+        node.block_transactions(sibling.hash()),
+        Some(vec![third_copy])
     );
-
-    overtake_fork(&mut node, peer, original_block);
-    node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
-    assert_eq!(
-        node.storage().block_copies(original_block),
-        Some(original_copies)
-    );
-    assert_eq!(node.storage().block_copies(block), None);
-}
-
-#[test]
-fn test_recover_listed_copy_delivers_a_late_reply_to_a_pending_sibling_after_reorg() {
-    let mut node = node_with_two_owner_keys(1);
-    let peer = pool_peer(&mut node, 1);
-    let (first_block, _, sibling, listed_copy) = queue_sibling_during_recovery(&mut node, peer);
-    let tx_hash = listed_copy.tx_hash(TEST_NETWORK);
-    let original_copy = node.storage().tx(tx_hash).unwrap();
-    overtake_fork(&mut node, peer, first_block);
-    assert!(node.pending().contains(sibling));
-    node.handle_message(peer, txs_reply(&[&listed_copy]), NOW);
-    assert!(node.chain().contains(sibling));
-    assert_eq!(node.storage().tx(tx_hash), Some(original_copy));
+    assert_serves_copies(&mut node, peer, &forks);
 }
 
 #[test]
@@ -5299,8 +5245,12 @@ fn test_the_pool_copy_survives_for_a_pending_sibling_with_different_signers() {
     let child = block_on(competing.hash(), &[], 5);
     announce(&mut node, peer, &child);
     assert_eq!(node.head().hash, child.hash());
-    assert_eq!(node.storage().tx(hash), Some(pooled));
-    assert_eq!(node.pending().held(hash), Some(&listed));
+    assert_eq!(
+        node.block_transactions(competing.hash()),
+        Some(vec![pooled])
+    );
+    assert_eq!(node.block_transactions(block.hash()), Some(vec![listed]));
+    assert_eq!(node.pending().held(hash), None);
     node.handle_message(peer, txs_reply(&[&other]), NOW);
     assert!(node.chain().contains(sibling.hash()));
     assert!(node.chain().contains(waiting.hash()));
@@ -6117,7 +6067,7 @@ fn test_a_failed_switch_keeps_the_first_seen_head_and_its_candidate_signatures()
         Ok(candidate.block_hash)
     );
     assert_eq!(
-        node.block_transactions(candidate.block_hash, NOW + 2),
+        node.block_transactions(candidate.block_hash),
         Some(vec![original])
     );
 }
@@ -8271,7 +8221,7 @@ fn store_unconnected(storage: &mut MemoryStorage, block: &RelayedBlock) {
             status: BlockStatus::Stored,
         },
         aux_pow: Some(block.aux_pow.clone()),
-        tx_list: block.tx_list.clone(),
+        transactions: block.tx_list.iter().cloned().map(BlockTx::Stored).collect(),
     }]);
 }
 
@@ -9091,6 +9041,30 @@ fn a_proof_for_an_earlier_candidate_is_taken_while_its_transactions_are_held() {
     assert_eq!(node.head().hash, earlier.block_hash);
     assert_eq!(node.storage().tx(cheap.tx_hash(TEST_NETWORK)), Some(cheap));
     assert_eq!(node.account(address(50)).balance, earlier.credit);
+}
+
+#[test]
+fn test_a_candidate_requires_its_listed_keys_even_when_the_body_is_stored() {
+    let mut node = node_with_two_owner_keys(1);
+    let first_copy = transaction(1, 0, 10, 2, 5);
+    let tx_hash = first_copy.tx_hash(TEST_NETWORK);
+    let other_copy = signed_by(2, first_copy.body.clone());
+    assert_eq!(
+        node.submit_transaction(first_copy, NOW),
+        SubmitOutcome::Pool
+    );
+    let candidate = node.candidate_for(address(50), NOW + 1).unwrap();
+    // Leave only the entry signed by the other owner.
+    node.pool.remove(tx_hash).unwrap();
+    node.storage.write(vec![WriteOp::PutTx {
+        tx_hash,
+        transaction: other_copy,
+    }]);
+    assert_eq!(
+        node.aux_proof_submitted(candidate.block_hash, &proof_of(&candidate), NOW + 2),
+        Err(AuxProofRefusal::TransactionGone)
+    );
+    assert_eq!(node.storage().header(candidate.block_hash), None);
 }
 
 #[test]
@@ -10513,7 +10487,7 @@ fn asked_of(actions: &[Action], peer: PeerId) -> Vec<Message> {
 
 /// Takes `node` past account 1's first transaction, then stores a block, from `peer`, that lists
 /// the account's next transaction signed by account 9's key, which is not the account's: the
-/// block fails its state validation, and that copy is the transaction's `txs` row. Returns
+/// block fails its state validation and keeps its listed entry. Returns
 /// the account's own copy of the transaction.
 fn node_holding_an_unauthorized_copy(node: &mut TestNode, peer: PeerId) -> Transaction {
     let (block, second) = node_past_account_1s_first_transaction(node, peer);

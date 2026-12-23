@@ -10,8 +10,8 @@ use crate::merkle::tx_list_root;
 use crate::message::Message;
 use crate::pending::{BlockOrigin, PendingBlock};
 use crate::rules::ConsensusRules;
-use crate::storage::{BlockStatus, Storage, StoredHeader, WriteOp};
-use crate::transaction::{Transaction, TxBody};
+use crate::storage::{BlockStatus, BlockTx, Storage, StoredHeader, WriteOp};
+use crate::transaction::TxBody;
 use crate::tx_list_entry::TxListEntry;
 use crate::units::{Height, PeerId};
 
@@ -230,7 +230,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             return false;
         }
 
-        let (mut ops, replacements) = self.block_transaction_writes(&tx_list);
+        let transactions = self.take_block_transactions(tx_list);
         let removed = self.pending.remove(block_hash).expect("present");
         let stored = StoredHeader {
             header,
@@ -238,71 +238,40 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             total_work: removed.total_work,
             status: BlockStatus::Stored,
         };
-        ops.push(WriteOp::PutBlock {
+        self.storage.write(vec![WriteOp::PutBlock {
             block_hash,
             stored,
             aux_pow: Some(removed.aux_pow),
-            tx_list,
-        });
-        self.storage.write(ops);
+            transactions,
+        }]);
         self.chain.insert(block_hash, stored);
 
-        self.activate_best_chain(Some((block_hash, replacements)), now);
+        self.activate_best_chain(Some(block_hash), now);
         self.pending_resolved(block_hash, now);
         true
     }
 
-    /// Signed copies to store with a block and those to replace only if it wins.
-    pub(super) fn block_transaction_writes(
-        &mut self,
-        tx_list: &[TxListEntry],
-    ) -> (Vec<WriteOp>, Vec<Transaction>) {
-        // Preserve the current chain's copy until this block connects (E4).
-        let mut ops = Vec::new();
-        let mut replacements = Vec::new();
-        for entry in tx_list {
-            let tx_hash = entry.tx_hash;
-            let other_copy = self
-                .pool
-                .listed_copy(entry)
-                .or_else(|| self.producer.as_ref()?.candidate_txs.get(entry));
-            let Some(copy) = self.pending.held_copy(entry).or(other_copy) else {
-                continue;
-            };
-            let previous = self.storage.tx(tx_hash);
-            let write = match &previous {
-                Some(tx) if tx.authorization.signers() == entry.keys => false,
-                Some(_) if !self.is_included(tx_hash) => true,
-                None if self
-                    .storage
-                    .proven_signers(tx_hash)
-                    .is_none_or(|keys| keys == entry.signers()) =>
-                {
-                    true
+    /// Take the pending holds before removing the block. Once the write commits,
+    /// every sibling can read its listed copy from storage (§5.3 E3).
+    pub(super) fn take_block_transactions(&mut self, tx_list: Vec<TxListEntry>) -> Vec<BlockTx> {
+        tx_list
+            .into_iter()
+            .map(|entry| {
+                let copy = self.pending.unhold(&entry).or_else(|| {
+                    self.pool
+                        .listed_copy(&entry)
+                        .or_else(|| self.producer.as_ref()?.candidate_txs.get(&entry))
+                        .cloned()
+                });
+                match copy {
+                    Some(transaction) => BlockTx::Signed {
+                        tx_hash: entry.tx_hash,
+                        transaction,
+                    },
+                    None => BlockTx::Stored(entry),
                 }
-                // Leave the hold for pending siblings while a canonical or proof-only row
-                // prevents replacement.
-                _ => {
-                    replacements.push(copy.clone());
-                    continue;
-                }
-            };
-            let held = self.pending.unhold(entry);
-            if !write {
-                continue;
-            }
-            let transaction = held
-                .or_else(|| other_copy.cloned())
-                .expect("the copy came from a pending block, the pool or an issued candidate");
-            if let Some(previous) = previous {
-                self.retain_displaced(tx_hash, previous);
-            }
-            ops.push(WriteOp::PutTx {
-                tx_hash,
-                transaction,
-            });
-        }
-        (ops, replacements)
+            })
+            .collect()
     }
 
     /// Announces the head once if it was never announced: for a head reached by sync, once the
@@ -328,7 +297,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     .aux_pow(block_hash)
                     .expect("every stored block but genesis has an AuxPoW"),
             ),
-            tx_list: self.storage.block_txs(block_hash).unwrap_or_default(),
+            tx_list: self
+                .storage
+                .block_txs(block_hash)
+                .expect("every stored block has its list"),
         }
     }
 
@@ -367,28 +339,24 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if header.gas_used > self.config.block_gas_limit {
             return Err(BlockRuleFailure::GasAboveLimit);
         }
-        let unheld_tx_hashes: Vec<TxHash> = tx_list
-            .iter()
-            .filter(|entry| self.in_memory_copy(entry).is_none())
-            .map(|entry| entry.tx_hash)
-            .collect();
-        let mut rows = self.storage.signed_bodies(&unheld_tx_hashes).into_iter();
-        let mut missing = Vec::new();
+        let mut unheld_entries = Vec::new();
         for entry in tx_list {
-            if let Some(held) = self.in_memory_copy(entry) {
-                self.check_block_body(&held.body)?;
-                continue;
-            }
-            let row = rows
-                .next()
-                .expect("one row is read for each entry without a held copy");
-            if let Some((body, _)) = row.filter(|(_, signers)| *signers == entry.signers()) {
-                self.check_block_body(&body)?;
+            if let Some(held_copy) = self.in_memory_copy(entry) {
+                self.check_block_body(&held_copy.body)?;
             } else {
-                missing.push(entry.tx_hash);
+                unheld_entries.push(entry);
             }
         }
-        Ok(missing)
+        let rows = self.storage.listed_bodies(&unheld_entries);
+        let mut missing_hashes = Vec::new();
+        for (entry, row) in unheld_entries.into_iter().zip(rows) {
+            if let Some(body) = row {
+                self.check_block_body(&body)?;
+            } else {
+                missing_hashes.push(entry.tx_hash);
+            }
+        }
+        Ok(missing_hashes)
     }
 
     /// Design §4.5 step 2: a block that hangs from headers this node does not hold. An

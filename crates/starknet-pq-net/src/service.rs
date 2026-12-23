@@ -171,7 +171,7 @@ pub struct BlockContents {
     pub stored: StoredHeader,
     /// The block's transaction list: each hash with the public keys of the copy the block holds.
     pub tx_list: Vec<TxListEntry>,
-    /// Keep a slot for every transaction even if some bodies are unavailable.
+    /// The RPC has a slot per transaction. A stored block must supply every body.
     pub bodies: Option<Vec<Option<BlockBody>>>,
     /// Each transfer examined in queue order, with its hash and local effect. Only final
     /// outcomes appear in the RPC (ACCOUNT_TX_DESIGN.md §4.4). Absent off chain or when unrequested.
@@ -215,10 +215,14 @@ impl BlockContents {
             )
         };
         let bodies = (parts.bodies || parts.raw).then(|| {
-            storage.block_bodies(
+            let bodies = storage.block_bodies(
                 &listed_tx_hashes(&tx_list),
                 (parts.bodies && read_chain_state).then_some(hash),
-            )
+            );
+            if bodies.iter().any(Option::is_none) {
+                error!(target: "net::service", %hash, "stored block is missing a transaction body");
+            }
+            bodies
         });
         Ok(Some(Self {
             hash,
@@ -514,8 +518,8 @@ impl NodeHandle {
         self.ask(Command::PeerCounts).await
     }
 
-    /// Whether the node holds the transaction in the pool, in a stored block or
-    /// for a pending block.
+    /// Whether the node holds the body of `tx_hash` in the pool, in a stored block
+    /// or for a pending block, regardless of signer keys or proof coverage.
     pub async fn has_tx(&self, tx_hash: TxHash) -> Result<bool, ServiceStopped> {
         self.ask(|reply| Command::HasTx(tx_hash, reply)).await
     }
@@ -609,11 +613,9 @@ impl NodeHandle {
         self.ask(|reply| Command::MainChainAt(height, reply)).await
     }
 
-    /// A stored block's transactions, in block order, each the copy its entry in the block's
-    /// list names, with its authorization ([`Storage::block_copies`]); `None` for a block not
-    /// stored, or one of whose transactions the node holds no such copy: a row may hold the
-    /// body alone (design §8.7), or a copy signed by other keys (item 35). In the latter
-    /// case a read on the current chain requests the listed copy. Poll again for the result.
+    /// The signed copies listed by `block_hash`, in block order ([`Storage::block_copies`]).
+    /// Returns `None` for an unknown block or one with a proven entry in place of signatures
+    /// (design §8.7).
     pub async fn block_transactions(
         &self,
         block_hash: BlockHash,
@@ -1226,8 +1228,8 @@ where
                 let _ = reply.send(self.node.chain().main_chain_at(height));
             }
             Command::BlockTransactions(block_hash, reply) => {
-                // One read of all of a block's rows, which may be thousands, on the service task.
-                let _ = reply.send(self.node.block_transactions(block_hash, now));
+                // After reading the list, disk storage reads all listed copies from one snapshot.
+                let _ = reply.send(self.node.block_transactions(block_hash));
             }
             Command::BlockSignerKeys(block_hash, reply) => {
                 let _ = reply.send(self.node.storage().block_signer_keys(block_hash));

@@ -142,8 +142,8 @@ pub enum ExtendProvenChainError {
     RangeNotOnChain { index: usize },
     /// The range at `index` does not list one record per transaction of its blocks.
     RecordCount { index: usize },
-    /// A record says the proof does not cover the transaction, and the node holds no
-    /// signature of it.
+    /// A record leaves the transaction uncovered and the node has a proof mark for the
+    /// listed keys instead of signatures.
     NotCoveredWithoutSignature { tx_hash: TxHash },
     /// A covered record does not name `signer_keys`: the keys the block's transaction list
     /// names for the transaction, as bits under the policies in force at its point in its
@@ -1301,11 +1301,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
     }
 
-    /// Replaces with its body alone each covered transaction the node holds with its
-    /// signature, in the ranges of its proven chain after the range end it last reached
-    /// (genesis after a start), marked with the block its range starts after; in one write. It
-    /// stops past the range in which it read the records of `max_txs` transactions, or at the
-    /// proven chain's end.
+    /// Replaces the signatures of each covered entry with the block its range starts after
+    /// (design §8.7). One write covers all the ranges after the last one visited (genesis
+    /// after a start) through the range in which the node read the records of `max_txs`
+    /// transactions, or the proven chain's end.
     pub(crate) fn replace_signatures(&mut self, max_txs: usize) {
         let (mut range_start, mut range_start_height) = self.replaced_signatures_to;
         let mut ops = Vec::new();
@@ -1333,27 +1332,16 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     "a block's records are one per transaction, checked when they are written"
                 );
                 num_txs += tx_list.len();
-                let signed_covered: Vec<TxListEntry> = tx_list
-                    .into_iter()
-                    .zip(records)
-                    .filter(|(entry, record)| {
-                        *record != AuthorizationRecord::NotCovered
-                            && self.storage.proven_by(entry.tx_hash).is_none()
-                    })
-                    .map(|(entry, _)| entry)
-                    .collect();
-                // Each is held with signatures, which the node verified, of the keys the block
-                // lists or of other keys: the row keeps the keys the proof covers, which are
-                // the list's, checked against the record when the range was stored.
-                let signed_bodies = self.stored_signed_bodies(&listed_tx_hashes(&signed_covered));
-                ops.extend(signed_bodies.into_iter().zip(&signed_covered).map(
-                    |((body, _), entry)| WriteOp::PutProvenBody {
-                        tx_hash: entry.tx_hash,
-                        body,
-                        signers: entry.signers(),
-                        after: range.after,
-                    },
-                ));
+                for (entry, record) in tx_list.into_iter().zip(records) {
+                    if record != AuthorizationRecord::NotCovered
+                        && self.storage.required_proof(&entry).is_none()
+                    {
+                        ops.push(WriteOp::MarkProven {
+                            entry,
+                            after: range.after,
+                        });
+                    }
+                }
             }
             (range_start, range_start_height) = (range.last, range.last_height);
         }
@@ -1485,7 +1473,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// One range of a listing, the one at `index`, which starts after the block `range_start`
     /// at `range_start_height`: its row with the digest of its entries, and the records of
     /// each of its blocks. The entries are derived from the keys each block's transaction list
-    /// names (design §8.3), whichever copy of a transaction the node holds.
+    /// names (design §8.3).
     fn derive_range(
         &self,
         verifier: &dyn ProofVerifier,
@@ -1537,15 +1525,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     }
                 })?;
             }
-            if let Some((tx_hash, _)) = tx_hashes.iter().zip(records).find(|(tx_hash, record)| {
+            if let Some((entry, _)) = tx_list.iter().zip(records).find(|(entry, record)| {
                 **record == AuthorizationRecord::NotCovered
-                    && self.storage.proven_by(**tx_hash).is_some()
+                    && self.storage.required_proof(entry).is_some()
             }) {
                 return Err(ExtendProvenChainError::NotCoveredWithoutSignature {
-                    tx_hash: *tx_hash,
+                    tx_hash: entry.tx_hash,
                 });
             }
-            // The entries are of the keys the block lists, whichever copy the node holds.
             let signers: Vec<RecordSigners> = tx_list.iter().map(TxListEntry::signers).collect();
             blocks.push((block_hash, tx_hashes, signers, records));
         }

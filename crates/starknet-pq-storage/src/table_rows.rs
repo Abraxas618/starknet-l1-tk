@@ -1,5 +1,4 @@
-//! The byte encoding of the table rows that are not already a protocol object. A transaction
-//! row is the transaction's protocol encoding.
+//! The byte encoding of the table rows that are not already a protocol object.
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -10,13 +9,15 @@ use starknet_pq_ledger_core::encoding::{
 };
 use starknet_pq_ledger_core::{
     AccountPolicyState, AccountRecord, Amount, DELAYED_TRANSFER_KEY_BYTES, DelayedTransfer,
-    DelayedTransferKey, Nonce, WatcherState,
+    DelayedTransferKey, MAX_LOGICAL_KEYS, Nonce, WatcherState, decode_exact,
 };
 use starknet_pq_p2p::authorization_record::{AuthorizationRecord, SignerKeys};
 use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::hash::{Address, BlockHash};
 use starknet_pq_p2p::release_outcome::ReleaseListEntry;
-use starknet_pq_p2p::storage::{BlockStatus, BlockUndo, ChainHead, StateRow, StoredHeader};
+use starknet_pq_p2p::storage::{
+    BlockStatus, BlockUndo, ChainHead, StateRow, StoredAuthorization, StoredHeader,
+};
 use starknet_pq_p2p::tx_list_entry::TxListEntry;
 use starknet_pq_p2p::units::Height;
 use starknet_pq_pow::work::Work;
@@ -85,6 +86,39 @@ pub fn decode_chain_head(reader: &mut Reader<'_>) -> Result<ChainHead, DecodeErr
         height: Height::decode_from(reader)?,
         total_work: Work::decode_from(reader)?,
     })
+}
+
+/// A signed `txs` entry begins with its sender count. Reserve a byte beyond the
+/// largest such count for a proven entry (§8.7).
+const PROVEN_MARK: u8 = 0xff;
+const _: () = assert!(MAX_LOGICAL_KEYS < PROVEN_MARK as u16);
+
+pub(crate) fn encode_authorization(authorization: &StoredAuthorization) -> Vec<u8> {
+    match authorization {
+        StoredAuthorization::Signed(signatures) => signatures.encode(),
+        StoredAuthorization::Proven(after) => {
+            let mut bytes = vec![PROVEN_MARK];
+            after.encode_to(&mut bytes);
+            bytes
+        }
+    }
+}
+
+/// Read the mark without decoding signatures. A signed row is decoded as a whole
+/// by the caller when it needs the signed transaction.
+pub(crate) fn decode_proven_mark(bytes: &[u8]) -> Result<Option<BlockHash>, DecodeError> {
+    match bytes {
+        [PROVEN_MARK, after @ ..] => decode_exact(after).map(Some),
+        [count, ..] if u16::from(*count) <= MAX_LOGICAL_KEYS => Ok(None),
+        [tag, ..] => Err(DecodeError::UnknownTag {
+            type_name: "stored authorization",
+            tag: *tag,
+        }),
+        [] => Err(DecodeError::UnexpectedEnd {
+            needed: 1,
+            remaining: 0,
+        }),
+    }
 }
 
 /// A `block_txs` row: a `u32` count, then each entry of the block's transaction list, in block

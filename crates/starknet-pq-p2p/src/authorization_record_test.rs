@@ -16,8 +16,6 @@ fn key_hash(byte: u8) -> KeyHash {
     KeyHash(Digest([byte; 32]))
 }
 
-const MAX_KEYS: usize = MAX_LOGICAL_KEYS as usize;
-
 fn covered(owner_bits: u16, custody_bits: u16) -> AuthorizationRecord {
     AuthorizationRecord::Covered {
         owner_keys: KeyBits::from_bits(owner_bits).unwrap(),
@@ -361,70 +359,5 @@ fn test_a_covered_record_passes_only_with_the_bits_of_the_keys_that_signed() {
         Err(NotTheSigners {
             signer_keys: signer_keys(0b1, 0)
         })
-    );
-}
-
-#[test]
-fn test_record_signers_encode_as_two_counted_lists_of_key_hashes() {
-    let signers = RecordSigners {
-        owner: vec![key_hash(3), key_hash(1)],
-        custodian: vec![key_hash(7)],
-    };
-    let mut bytes = vec![2];
-    bytes.extend_from_slice(&[3; 32]);
-    bytes.extend_from_slice(&[1; 32]);
-    bytes.push(1);
-    bytes.extend_from_slice(&[7; 32]);
-    assert_eq!(signers.encode(), bytes);
-    assert_eq!(decode_exact::<RecordSigners>(&bytes), Ok(signers));
-    // No keys at all: two zero counts.
-    assert_eq!(RecordSigners::default().encode(), vec![0, 0]);
-    assert_eq!(
-        decode_exact::<RecordSigners>(&[0, 0]),
-        Ok(RecordSigners::default())
-    );
-}
-
-#[test]
-fn test_record_signers_of_more_keys_than_a_policy_has_or_cut_short_do_not_decode() {
-    // As many signatures as each role permits.
-    let full = RecordSigners {
-        owner: vec![key_hash(1); MAX_KEYS],
-        custodian: vec![key_hash(2); 6],
-    };
-    let bytes = full.encode();
-    assert_eq!(decode_exact::<RecordSigners>(&bytes), Ok(full));
-    // One more, of either role.
-    let num_over = u8::try_from(MAX_KEYS + 1).unwrap();
-    let mut owner_over = vec![num_over];
-    owner_over.extend_from_slice(&[1; 32 * (MAX_KEYS + 1)]);
-    owner_over.push(0);
-    assert_eq!(
-        decode_exact::<RecordSigners>(&owner_over),
-        Err(DecodeError::LengthOverCap {
-            type_name: "RecordSigners.owner",
-            len: u64::from(num_over),
-            cap: MAX_KEYS,
-        })
-    );
-    assert_eq!(
-        decode_exact::<RecordSigners>(&[0, 7]),
-        Err(DecodeError::LengthOverCap {
-            type_name: "RecordSigners.custodian",
-            len: 7,
-            cap: 6,
-        })
-    );
-    // Cut short, and with a byte after the value.
-    assert_eq!(
-        decode_exact::<RecordSigners>(&bytes[..bytes.len() - 1]),
-        Err(DecodeError::UnexpectedEnd {
-            needed: 32,
-            remaining: 31
-        })
-    );
-    assert_eq!(
-        decode_exact::<RecordSigners>(&[0, 0, 0]),
-        Err(DecodeError::TrailingBytes { num_bytes: 1 })
     );
 }

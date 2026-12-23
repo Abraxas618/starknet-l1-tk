@@ -50,8 +50,9 @@ use crate::release_outcome::ReleaseListEntry;
 use crate::rules::ConsensusRules;
 use crate::signature_type::SignatureTypeTotals;
 use crate::storage::{
-    AccountPolicyState, AccountRecord, BlockStatus, ChainHead, DelayedTransfer, DelayedTransferKey,
-    StateRow, StateRowKey, StateStorage, Storage, StoredHeader, WatcherState, WriteOp,
+    AccountPolicyState, AccountRecord, BlockStatus, BlockTx, ChainHead, DelayedTransfer,
+    DelayedTransferKey, StateRow, StateRowKey, StateStorage, Storage, StoredHeader, WatcherState,
+    WriteOp,
 };
 use crate::transaction::{Transaction, TxBody};
 use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
@@ -130,12 +131,6 @@ struct DerivedInterval {
     derived_ranges: Vec<DerivedRange>,
     /// The size of the listing.
     listed: IntervalSize,
-    /// The bodies of each block's transactions, in the block's order.
-    block_bodies: Vec<Vec<TxBody>>,
-    /// The keys of each block's transactions, in the block's order: those its entry names,
-    /// which every transaction executed under, a covered body and a copy fetched whole alike.
-    /// Each covered record was checked against their bits ([`check_record`]).
-    block_signers: Vec<Vec<RecordSigners>>,
     /// The writes of executing each block, in order, on the state the blocks before it
     /// reached.
     block_writes: Vec<Vec<WriteOp>>,
@@ -216,7 +211,7 @@ pub(crate) struct IntervalSync {
     tx_hashes_asked: Vec<BlockHash>,
     bodies: HashMap<TxHash, TxBody>,
     /// The transactions the proof does not cover, each with its signature verified.
-    transactions: HashMap<TxHash, Transaction>,
+    transactions: HashMap<TxListEntry, Transaction>,
     bodies_to_ask: VecDeque<TxHash>,
     /// The entries whose copies the node asks for, signed by the keys each names.
     transactions_to_ask: VecDeque<TxListEntry>,
@@ -910,7 +905,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     // block's copy only when signed by the keys the entry names.
                     match self.held_copy(entry) {
                         Some(transaction) => {
-                            sync.transactions.insert(tx_hash, transaction);
+                            sync.transactions.insert(entry.clone(), transaction);
                         }
                         None => sync.transactions_to_ask.push_back(entry.clone()),
                     }
@@ -1012,7 +1007,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .take_interval_sync(peer, Stage::Transactions)
             .expect("checked above");
         sync.transactions_awaited.remove(&entry);
-        sync.transactions.insert(entry.tx_hash, transaction.clone());
+        sync.transactions.insert(entry, transaction.clone());
         self.ask_interval_transactions(&mut sync, now);
         self.finish_or_continue(sync, Ok(()), now);
         true
@@ -1060,7 +1055,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// before they were fetched, and the interval is committed at once.
     fn complete_interval(&mut self, mut sync: IntervalSync, now: u64) {
         let peer = sync.peer;
-        let derived = match self.derive_interval(&mut sync) {
+        let derived = match self.derive_interval(&sync) {
             Ok(derived) => derived,
             Err(end) => {
                 self.end_interval_sync(peer, end, now);
@@ -1174,7 +1169,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// the state in memory, and derives the ranges, with the digest of each, from what
     /// executing found and the records. A block that breaks a rule, whatever the state or on
     /// it, ends the interval before any proof is looked at.
-    fn derive_interval(&self, sync: &mut IntervalSync) -> Result<DerivedInterval, IntervalEnd> {
+    fn derive_interval(&self, sync: &IntervalSync) -> Result<DerivedInterval, IntervalEnd> {
         let fault = |error| IntervalEnd::Fault(DisconnectReason::InvalidProvenRanges(error));
         // The node's chain moved while the interval was fetched: it no longer starts at the
         // head.
@@ -1189,9 +1184,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // the keys its block's list names, which the header commits to; a covered record must
         // name the same keys, as bits under the policies in force at its point, which depend on
         // the state before it. So the blocks are executed before the ranges are derived, and
-        // the state they reach is kept until the interval is written. The bodies move to what
-        // is kept: the wait for a verdict has no deadline, and holds them once.
-        let bodies = std::mem::take(&mut sync.bodies);
+        // the state they reach is kept until the interval is written. Borrow the bodies so
+        // the interval holds each only once while it waits for the verdict.
         let params = self.config.execution_params();
         let mut state = IntervalState {
             base: &self.storage,
@@ -1199,55 +1193,40 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         };
         let mut executor = Executor::new(self.config.account_cache_size);
         let mut block_writes: Vec<Vec<WriteOp>> = Vec::with_capacity(sync.blocks.len());
-        let mut block_bodies: Vec<Vec<TxBody>> = Vec::with_capacity(sync.blocks.len());
         let mut block_signers: Vec<Vec<RecordSigners>> = Vec::with_capacity(sync.blocks.len());
         let mut block_releases: Vec<Vec<ReleaseListEntry>> = Vec::with_capacity(sync.blocks.len());
         let mut signature_type_totals = SignatureTypeTotals::default();
         for block in &sync.blocks {
             let header = &block.stored.header;
-            // Each transaction's body: of a covered one as the interval holds it, of another
-            // the copy fetched whole, signed by the keys its entry names.
-            let mut tx_bodies: Vec<TxBody> = Vec::with_capacity(block.tx_list.len());
-            for (tx_hash, record) in block
-                .tx_list
-                .iter()
-                .map(|entry| &entry.tx_hash)
-                .zip(&block.records)
-            {
-                match *record {
-                    AuthorizationRecord::Covered { .. } => {
-                        let body = bodies.get(tx_hash).expect(
-                            "a complete interval holds the body of every covered transaction",
-                        );
-                        tx_bodies.push(body.clone());
-                    }
-                    AuthorizationRecord::NotCovered => {
-                        if bodies.contains_key(tx_hash) {
-                            // A body the interval holds for a covered record, and this one is
-                            // not: the blocks list the transaction twice, and no chain holds
-                            // both.
-                            return Err(IntervalEnd::NotTaken);
-                        }
-                        let transaction = sync.transactions.get(tx_hash).expect(
-                            "a complete interval holds every transaction whose record is not \
-                             covered",
-                        );
-                        tx_bodies.push(transaction.body.clone());
-                    }
-                }
-            }
-            // A block that breaks a rule is not the peer's fault: the header chain holds
-            // it. The sync by signatures marks it invalid.
-            if header.gas_used > self.config.block_gas_limit
-                || tx_bodies.iter().any(|body| !self.is_body_includable(body))
-            {
+            // A block that breaks a rule is not the peer's fault. Sync by signatures
+            // checks the block and marks it invalid.
+            if header.gas_used > self.config.block_gas_limit {
                 return Err(IntervalEnd::NotTaken);
             }
-            let signed_bodies = tx_bodies
-                .iter()
-                .zip(&block.tx_list)
-                .map(|(body, entry)| SignedBody::from_entry(body, entry))
-                .collect::<Vec<_>>();
+            let mut signed_bodies = Vec::with_capacity(block.tx_list.len());
+            for (entry, record) in block.tx_list.iter().zip(&block.records) {
+                let body = match record {
+                    AuthorizationRecord::Covered { .. } => sync
+                        .bodies
+                        .get(&entry.tx_hash)
+                        .expect("a complete interval holds the body of every covered transaction"),
+                    AuthorizationRecord::NotCovered => {
+                        if sync.bodies.contains_key(&entry.tx_hash) {
+                            // The interval lists this transaction both covered and uncovered.
+                            return Err(IntervalEnd::NotTaken);
+                        }
+                        &sync
+                            .transactions
+                            .get(entry)
+                            .expect("a complete interval holds every uncovered transaction")
+                            .body
+                    }
+                };
+                if !self.is_body_includable(body) {
+                    return Err(IntervalEnd::NotTaken);
+                }
+                signed_bodies.push(SignedBody::from_entry(body, entry));
+            }
             // A block that fails on the state, its listed keys included, is not the peer's
             // fault: the header chain holds it. The sync by signatures marks it invalid.
             let applied = executor
@@ -1285,7 +1264,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             block_writes.push(applied.writes);
             block_releases.push(applied.releases);
             signature_type_totals.add(&applied.signature_type_totals);
-            block_bodies.push(tx_bodies);
             // The keys execution read for each transaction: the ones its entry names.
             block_signers.push(
                 applied
@@ -1296,7 +1274,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             );
         }
         drop(state);
-        drop(bodies);
 
         // Step 5: the entries and the digests.
         let mut derived_ranges = Vec::with_capacity(sync.ranges.len());
@@ -1339,8 +1316,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         Ok(DerivedInterval {
             derived_ranges,
             listed,
-            block_bodies,
-            block_signers,
             block_writes,
             block_releases,
             signature_type_totals,
@@ -1356,7 +1331,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// chain or proven chain moved since the interval was executed, nothing is written.
     fn commit_interval(
         &mut self,
-        sync: IntervalSync,
+        mut sync: IntervalSync,
         derived: DerivedInterval,
         proof: RangesProof,
         now: u64,
@@ -1364,8 +1339,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         let DerivedInterval {
             derived_ranges,
             listed,
-            block_bodies,
-            block_signers,
             block_writes,
             block_releases,
             signature_type_totals,
@@ -1383,68 +1356,62 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
         let (chain_proof, proof_ahead) = proof.into_parts();
 
-        // Step 6: one write. A body held alone is marked with the block its range starts
-        // after.
-        let range_starts: Vec<BlockHash> = derived_ranges
+        // Each proven entry names the block its range starts after.
+        let range_starts = derived_ranges
             .iter()
-            .flat_map(|derived| repeat_n(derived.range.after, derived.block_records.len()))
-            .collect();
+            .flat_map(|derived| repeat_n(derived.range.after, derived.block_records.len()));
         let mut ops = Vec::new();
         let mut touched = Vec::new();
         let mut num_txs = 0;
-        let blocks = sync.blocks.iter().zip(block_bodies).zip(block_signers);
-        for (((block, bodies), all_signers), (writes, range_start)) in
-            blocks.zip(block_writes.into_iter().zip(range_starts))
+        for (block, (writes, range_start)) in sync
+            .blocks
+            .iter()
+            .zip(block_writes.into_iter().zip(range_starts))
         {
-            for ((tx_hash, body), signers) in block
-                .tx_list
-                .iter()
-                .map(|entry| &entry.tx_hash)
-                .zip(bodies)
-                .zip(all_signers)
-            {
-                // A copy with signatures, in a row or in memory, is kept only if its keys are
-                // the ones execution read: those the block's entry names. The `tx_hash` covers
-                // the body alone, so a copy the node holds may be signed by other keys of the
-                // account, and the entry's keys are the ones the node stores per block, serves
-                // and extends its proven chain over.
-                let signed_by_these_keys =
-                    |copy: &Transaction| RecordSigners::of_transaction(copy) == signers;
-                // A row that holds such a copy stays as it is.
-                if self
-                    .storage
-                    .tx(*tx_hash)
-                    .is_some_and(|copy| signed_by_these_keys(&copy))
-                {
-                    continue;
-                }
-                // Keep a verified copy from memory when the signer keys match.
-                let signed = sync
-                    .transactions
-                    .get(tx_hash)
-                    .into_iter()
-                    .chain(self.pool.transaction(*tx_hash))
-                    .chain(self.pending.held_copies(*tx_hash))
-                    .find(|copy| signed_by_these_keys(copy))
-                    .cloned();
-                match signed {
-                    Some(transaction) => ops.push(WriteOp::PutTx {
-                        tx_hash: *tx_hash,
-                        transaction,
-                    }),
-                    None => ops.push(WriteOp::PutProvenBody {
-                        tx_hash: *tx_hash,
-                        body,
-                        signers,
-                        after: range_start,
-                    }),
-                }
+            let mut transactions = Vec::with_capacity(block.tx_list.len());
+            for (entry, record) in block.tx_list.iter().zip(&block.records) {
+                let tx_hash = entry.tx_hash;
+                let transaction = match record {
+                    AuthorizationRecord::NotCovered => {
+                        let transaction = sync.transactions.remove(entry).expect(
+                            "execution checks nonces, so each verified uncovered entry occurs once",
+                        );
+                        // A dropped range may have left a mark. The new range needs
+                        // the verified signatures to serve this uncovered entry.
+                        if self.storage.proven_by(entry).is_some() {
+                            ops.push(WriteOp::PutTx {
+                                tx_hash,
+                                transaction,
+                            });
+                            BlockTx::Stored(entry.clone())
+                        } else {
+                            BlockTx::Signed {
+                                tx_hash,
+                                transaction,
+                            }
+                        }
+                    }
+                    AuthorizationRecord::Covered { .. } => match self.in_memory_copy(entry) {
+                        Some(copy) => BlockTx::Signed {
+                            tx_hash,
+                            transaction: copy.clone(),
+                        },
+                        None => BlockTx::Proven {
+                            entry: entry.clone(),
+                            body: sync.bodies.remove(&tx_hash).expect(
+                                "execution checks nonces, so each covered transaction occurs once",
+                            ),
+                            after: range_start,
+                        },
+                    },
+                };
+                transactions.push(transaction);
             }
             ops.push(WriteOp::PutBlock {
                 block_hash: block.block_hash,
                 stored: block.stored,
                 aux_pow: Some(Box::new(block.aux_pow.clone())),
-                tx_list: block.tx_list.clone(),
+                transactions,
             });
             touched.extend(writes.iter().filter_map(|write| match write {
                 WriteOp::PutStateRow(row) => touched_address(row),

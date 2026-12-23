@@ -1,7 +1,7 @@
-use starknet_pq_pow::compact_target::CompactTarget;
+use std::collections::HashSet;
 
 use proptest::prelude::*;
-use redb::TableHandle;
+use redb::{ReadableTableMetadata, TableHandle};
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_ledger_core::transaction::{Transfer, Transfers};
 use starknet_pq_ledger_core::{
@@ -13,15 +13,22 @@ use starknet_pq_p2p::authorization_record::{AuthorizationRecord, KeyBits, Signer
 use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::chain::{ChainIndex, ChainRecoveryError};
 use starknet_pq_p2p::chain_proof::ChainProof;
+use starknet_pq_p2p::config::{GenesisParams, NodeConfig};
 use starknet_pq_p2p::executor::{Executor, SignedBody, StateFailure};
+use starknet_pq_p2p::message::{Handshake, Message, TxsReply};
+use starknet_pq_p2p::node::{Action as NodeAction, Node};
+use starknet_pq_p2p::peer::Direction;
+use starknet_pq_p2p::pool::PoolLimits;
 use starknet_pq_p2p::proven_range::ProvenRange;
 use starknet_pq_p2p::release_outcome::{ReleaseEffect, ReleaseListEntry};
 use starknet_pq_p2p::rules::FixedTargetRules;
-use starknet_pq_p2p::storage::{BlockStatus, MemoryStorage};
+use starknet_pq_p2p::storage::{BlockStatus, BlockTx, MemoryStorage};
 use starknet_pq_p2p::transfer_status::{TransferEffect, TransferStatusEntry};
 use starknet_pq_p2p::tx_execution::{ExecutionParams, Signers};
 use starknet_pq_p2p::tx_list_entry::TxListEntry;
+use starknet_pq_p2p::units::{ConnectionNonce, PeerId, ProtocolVersion};
 use starknet_pq_pow::bitcoin_job::BitcoinJob;
+use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_pow::work::Work;
 use tempfile::TempDir;
 
@@ -42,12 +49,14 @@ fn sender_address(sender: u8) -> Address {
     public_key(sender).address()
 }
 
-/// The keys that signed a transaction of account `sender`, as a row without an authorization
-/// holds them: the account's one key.
-fn signers(sender: u8) -> RecordSigners {
-    RecordSigners {
-        owner: vec![public_key(sender).key_hash()],
-        custodian: vec![],
+fn listed_entry(transaction: &Transaction) -> TxListEntry {
+    TxListEntry::of_transaction(transaction, NetworkId(1))
+}
+
+fn signed_tx(transaction: Transaction) -> BlockTx {
+    BlockTx::Signed {
+        tx_hash: transaction.tx_hash(NetworkId(1)),
+        transaction,
     }
 }
 
@@ -115,6 +124,15 @@ fn aux_pow_of(stored: &StoredHeader) -> AuxPow {
         .aux_pow(0)
 }
 
+fn store_block(stored: StoredHeader, transactions: Vec<BlockTx>) -> WriteOp {
+    WriteOp::PutBlock {
+        block_hash: stored.header.hash(),
+        stored,
+        aux_pow: Some(Box::new(aux_pow_of(&stored))),
+        transactions,
+    }
+}
+
 fn head_of(block_hash: BlockHash, stored: &StoredHeader) -> ChainHead {
     ChainHead {
         hash: block_hash,
@@ -133,7 +151,7 @@ fn account(balance: u128, nonce: u64) -> AccountRecord {
 
 /// Writes that between them use every op: a chain of two blocks with transactions and their
 /// undo records, a side block marked invalid, a reorg of one block, accounts and
-/// peer scores, then rows that hold a transaction's body alone.
+/// peer scores, then proof marks and a signed copy.
 fn writes() -> Vec<Vec<WriteOp>> {
     let (tx_a, tx_b, tx_c) = (transaction(1, 0), transaction(2, 0), transaction(3, 0));
     let (hash_a, hash_b, hash_c) = (
@@ -141,11 +159,7 @@ fn writes() -> Vec<Vec<WriteOp>> {
         tx_b.tx_hash(NetworkId(1)),
         tx_c.tx_hash(NetworkId(1)),
     );
-    let (entry_a, entry_b, entry_c) = (
-        TxListEntry::of_transaction(&tx_a, NetworkId(1)),
-        TxListEntry::of_transaction(&tx_b, NetworkId(1)),
-        TxListEntry::of_transaction(&tx_c, NetworkId(1)),
-    );
+    let (entry_a, entry_b) = (listed_entry(&tx_a), listed_entry(&tx_b));
     let (genesis_hash, genesis) = block(BlockHash::default(), 0, 0);
     let (first_hash, first) = block(genesis_hash, 1, 0);
     let (side_hash, side) = block(genesis_hash, 1, 1);
@@ -157,7 +171,7 @@ fn writes() -> Vec<Vec<WriteOp>> {
                 block_hash: genesis_hash,
                 stored: genesis,
                 aux_pow: None,
-                tx_list: vec![],
+                transactions: vec![],
             },
             WriteOp::ConnectHead {
                 head: head_of(genesis_hash, &genesis),
@@ -198,10 +212,6 @@ fn writes() -> Vec<Vec<WriteOp>> {
                 tx_hash: tx_b.tx_hash(NetworkId(1)),
                 transaction: tx_b,
             },
-            WriteOp::PutTx {
-                tx_hash: tx_c.tx_hash(NetworkId(1)),
-                transaction: tx_c,
-            },
             WriteOp::PutScore {
                 ip: "10.0.0.1".parse().unwrap(),
                 score: 13,
@@ -223,18 +233,17 @@ fn writes() -> Vec<Vec<WriteOp>> {
             WriteOp::DeleteScore {
                 ip: "10.0.0.3".parse().unwrap(),
             },
-            WriteOp::PutBlock {
-                block_hash: first_hash,
-                stored: first,
-                aux_pow: Some(Box::new(aux_pow_of(&first))),
-                tx_list: vec![entry_a, entry_b.clone()],
-            },
-            WriteOp::PutBlock {
-                block_hash: side_hash,
-                stored: side,
-                aux_pow: Some(Box::new(aux_pow_of(&side))),
-                tx_list: vec![entry_b, entry_c],
-            },
+            store_block(
+                first,
+                vec![
+                    BlockTx::Stored(entry_a.clone()),
+                    BlockTx::Stored(entry_b.clone()),
+                ],
+            ),
+            store_block(
+                side,
+                vec![BlockTx::Stored(entry_b.clone()), signed_tx(tx_c)],
+            ),
         ],
         vec![
             WriteOp::ConnectHead {
@@ -324,12 +333,7 @@ fn writes() -> Vec<Vec<WriteOp>> {
             },
         ],
         vec![
-            WriteOp::PutBlock {
-                block_hash: second_hash,
-                stored: second,
-                aux_pow: Some(Box::new(aux_pow_of(&second))),
-                tx_list: vec![],
-            },
+            store_block(second, vec![]),
             WriteOp::ConnectHead {
                 head: head_of(second_hash, &second),
             },
@@ -386,16 +390,12 @@ fn writes() -> Vec<Vec<WriteOp>> {
         ],
         // A signed copy can supersede a proven body.
         vec![
-            WriteOp::PutProvenBody {
-                tx_hash: hash_a,
-                body: transaction(1, 0).body,
-                signers: signers(1),
+            WriteOp::MarkProven {
+                entry: entry_a,
                 after: genesis_hash,
             },
-            WriteOp::PutProvenBody {
-                tx_hash: hash_b,
-                body: transaction(2, 0).body,
-                signers: signers(2),
+            WriteOp::MarkProven {
+                entry: entry_b,
                 after: first_hash,
             },
         ],
@@ -415,7 +415,7 @@ struct TxContents {
     held: bool,
     blocks_including: Vec<(BlockHash, u32)>,
     proven_by: Option<BlockHash>,
-    proven_signers: Option<RecordSigners>,
+    listed_copy: Option<Transaction>,
 }
 
 /// What the tables hold of one stored block.
@@ -444,8 +444,8 @@ struct Contents {
     txs: Vec<TxContents>,
     /// The bodies of the known transactions, read in one go.
     bodies_read_together: Vec<Option<TxBody>>,
-    /// The known transactions as a block executes them, read in one go.
-    signed_bodies_read_together: Vec<Option<(TxBody, RecordSigners)>>,
+    /// The bodies that match the requested signer keys, in one read.
+    listed_bodies: Vec<Option<TxBody>>,
     blocks: Vec<BlockRows>,
     /// The undo record of every stored block, `None` for a block that has none.
     block_undos: Vec<Option<BlockUndo>>,
@@ -487,38 +487,38 @@ fn assert_same_contents(on_disk: &RedbStorage, in_memory: &MemoryStorage) {
     let expected = contents(in_memory);
     assert_eq!(contents(on_disk), expected);
 
-    // Every held transaction has exactly one row across the two tables.
+    // Each transaction in this script has one body and one entry, even when
+    // multiple blocks list it or a mark replaces its signatures.
     let mut expected_hashes: Vec<_> = expected
         .txs
         .iter()
         .filter(|tx| tx.held)
         .map(|tx| tx.tx_hash)
         .collect();
-    let read = on_disk.database.begin_read().unwrap();
-    let mut hashes = Vec::new();
-    for table in [TXS, TX_BODIES] {
-        for row in read.open_table(table).unwrap().iter().unwrap() {
-            hashes.push(TxHash::from(*row.unwrap().0.value()));
-        }
-    }
-    hashes.sort_unstable();
     expected_hashes.sort_unstable();
+    let hashes: Vec<_> = table_bytes(on_disk, TX_BODIES)
+        .into_iter()
+        .map(|(hash, _)| TxHash::from(hash))
+        .collect();
     assert_eq!(hashes, expected_hashes);
+    let read = on_disk.database.begin_read().unwrap();
+    assert_eq!(
+        read.open_table(TXS).unwrap().len().unwrap(),
+        u64::try_from(hashes.len()).unwrap()
+    );
 }
 
 fn contents(storage: &impl Storage) -> Contents {
     let known_txs = [transaction(1, 0), transaction(2, 0), transaction(3, 0)];
-    let known_tx_hashes: Vec<TxHash> = known_txs
-        .iter()
-        .map(|tx| tx.tx_hash(NetworkId(1)))
-        .collect();
+    let entries = known_txs.each_ref().map(listed_entry);
+    let known_tx_hashes = entries.each_ref().map(|entry| entry.tx_hash);
     let bodies_read_together = storage.tx_bodies(&known_tx_hashes);
-    let signed_bodies_read_together = storage.signed_bodies(&known_tx_hashes);
-    // Asked by hash, so a transaction that is no longer stored is looked up too.
-    let txs: Vec<TxContents> = known_txs
-        .iter()
-        .map(|transaction| {
-            let tx_hash = transaction.tx_hash(NetworkId(1));
+    let listed_bodies = storage.listed_bodies(&entries.each_ref());
+    let txs: Vec<TxContents> = entries
+        .into_iter()
+        .map(|entry| {
+            let tx_hash = entry.tx_hash;
+            assert_eq!(storage.has_tx(tx_hash), storage.has_entry(&entry));
             let mut blocks = storage.blocks_including(tx_hash);
             blocks.sort();
             TxContents {
@@ -527,8 +527,8 @@ fn contents(storage: &impl Storage) -> Contents {
                 body: storage.tx_body(tx_hash),
                 held: storage.has_tx(tx_hash),
                 blocks_including: blocks,
-                proven_by: storage.proven_by(tx_hash),
-                proven_signers: storage.proven_signers(tx_hash),
+                proven_by: storage.proven_by(&entry),
+                listed_copy: storage.listed_tx(&entry),
             }
         })
         .collect();
@@ -558,32 +558,24 @@ fn contents(storage: &impl Storage) -> Contents {
         .iter()
         .map(|block| storage.block_releases(block.block_hash))
         .collect();
-    let transfer_status = [transaction(1, 0), transaction(2, 0), transaction(3, 0)]
-        .iter()
-        .map(|tx| storage.transfer_status(tx.tx_hash(NetworkId(1))))
+    let transfer_status = known_tx_hashes
+        .into_iter()
+        .map(|tx_hash| storage.transfer_status(tx_hash))
         .collect();
     let mut scores = storage.peer_scores();
     scores.sort();
     let one_by_one: Vec<Option<TxBody>> =
         txs.iter().map(|tx: &TxContents| tx.body.clone()).collect();
     assert_eq!(bodies_read_together, one_by_one);
-    // Read together, each is its row's body with the keys of its signatures, or its body
-    // with the keys its row without an authorization was written with.
-    let signed_one_by_one: Vec<Option<(TxBody, RecordSigners)>> = txs
-        .iter()
-        .map(|tx: &TxContents| {
-            let signers = match &tx.row {
-                Some(transaction) => RecordSigners::of_transaction(transaction),
-                None => tx.proven_signers.clone()?,
-            };
-            Some((tx.body.clone()?, signers))
-        })
-        .collect();
-    assert_eq!(signed_bodies_read_together, signed_one_by_one);
+    assert_eq!(listed_bodies, one_by_one);
+    for tx in &txs {
+        assert_eq!(tx.row, tx.listed_copy);
+        assert_eq!(tx.held, tx.listed_copy.is_some() || tx.proven_by.is_some());
+    }
     Contents {
         txs,
         bodies_read_together,
-        signed_bodies_read_together,
+        listed_bodies,
         blocks,
         block_undos,
         block_signer_keys,
@@ -833,7 +825,7 @@ fn a_new_file_is_empty() {
 fn test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots() {
     let directory = TempDir::new().unwrap();
     let mut disk = open(&directory);
-    let block = BlockHash::from([7; 32]);
+    let (block, stored) = block(BlockHash::default(), 1, 7);
     let paid = transaction(1, 0);
     let queued = transaction(2, 0);
     let hashes = [
@@ -842,16 +834,17 @@ fn test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots() {
         queued.tx_hash(NetworkId(1)),
     ];
     disk.write(vec![
-        WriteOp::PutTx {
-            tx_hash: hashes[0],
-            transaction: paid,
-        },
-        WriteOp::PutProvenBody {
-            tx_hash: hashes[2],
-            body: queued.body,
-            signers: signers(2),
-            after: block,
-        },
+        store_block(
+            stored,
+            vec![
+                signed_tx(paid),
+                BlockTx::Proven {
+                    entry: listed_entry(&queued),
+                    body: queued.body,
+                    after: stored.header.parent_hash,
+                },
+            ],
+        ),
         WriteOp::PutTransferStatus {
             tx_hash: hashes[2],
             block_hash: block,
@@ -899,8 +892,7 @@ fn every_write_reads_back_as_from_the_memory_storage() {
         ]
     );
     assert_eq!(end.next_delayed_sequence_number, 4);
-    // The first transaction stays held as its body alone, the second was verified by its
-    // signature, the third is deleted.
+    // The first transaction keeps its mark. The second and third have signatures.
     let (genesis_hash, _) = block(BlockHash::default(), 0, 0);
     let proven: Vec<Option<BlockHash>> = end.txs.iter().map(|tx| tx.proven_by).collect();
     assert_eq!(proven, vec![Some(genesis_hash), None, None]);
@@ -921,17 +913,271 @@ fn transactions_read_in_one_go_are_those_read_one_by_one_in_order() {
             transaction: other.clone(),
         },
     ]);
-    let tx_hashes = [
-        other.tx_hash(NetworkId(1)),
-        never_written.tx_hash(NetworkId(1)),
-        held.tx_hash(NetworkId(1)),
-        other.tx_hash(NetworkId(1)),
+    let entries = [
+        listed_entry(&other),
+        listed_entry(&never_written),
+        listed_entry(&held),
+        listed_entry(&other),
     ];
     assert_eq!(
-        on_disk.txs(&tx_hashes),
-        vec![Some(other.clone()), None, Some(held), Some(other)]
+        on_disk.listed_bodies(&entries.each_ref()),
+        vec![
+            Some(other.body.clone()),
+            None,
+            Some(held.body.clone()),
+            Some(other.body.clone())
+        ]
     );
-    assert_eq!(on_disk.txs(&[]), vec![]);
+    assert_eq!(on_disk.listed_bodies(&[]), vec![]);
+    assert_eq!(
+        entries.each_ref().map(|entry| on_disk.listed_tx(entry)),
+        [Some(other.clone()), None, Some(held), Some(other)]
+    );
+}
+
+/// The same payment can be listed with different signer keys and signature bytes.
+fn copy_of(payment: &Transaction, signer: u8, signature: u8) -> Transaction {
+    Transaction {
+        body: payment.body.clone(),
+        authorization: transaction(signer, u64::from(signature)).authorization,
+    }
+}
+
+fn node(storage: RedbStorage) -> Node<RedbStorage, FixedTargetRules> {
+    let config = NodeConfig {
+        network: NetworkId(1),
+        relay_txs: true,
+        min_version: ProtocolVersion::V1,
+        max_version: ProtocolVersion::V1,
+        genesis: GenesisParams {
+            timestamp: 1_700_000_000,
+            difficulty_target: CompactTarget::EASIEST,
+        },
+        genesis_accounts: vec![],
+        signature_schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
+        block_gas_limit: BLOCK_GAS_LIMIT,
+        fee_params: FeeParams::new(GasPrice(1), GasPrice(1_000)).unwrap(),
+        delay_params: DelayParams::new(BLOCK_GAS_LIMIT).unwrap(),
+        max_txs_per_block: 8,
+        max_headers_per_reply: 3,
+        max_pending_headers_per_peer: 6,
+        max_blocks_in_flight_per_peer: 2,
+        max_sync_txs_per_pass: 4_096,
+        max_pending_blocks_per_peer: 8,
+        max_held_bytes: 1 << 20,
+        block_interval_secs: 10,
+        max_future_timestamp_secs: 60,
+        pending_forget_intervals: 3,
+        pool_limits: PoolLimits {
+            max_txs: 8,
+            max_bytes: 1 << 20,
+        },
+        pool_tx_ttl_secs: 3_600,
+        replace_bump_percent: 10,
+        account_cache_size: 16,
+        request_timeout_secs: 5,
+        inbound_tx_request_delay_millis: 300,
+        max_tx_requests_in_flight_per_peer: 256,
+        max_tx_announces_tracked_per_peer: 4_096,
+        invalid_cache_size: 16,
+        known_inventory_size: 64,
+        producer: None,
+        replace_proven_signatures: false,
+        checkpoint_cap: None,
+    };
+    let rules = FixedTargetRules {
+        target: CompactTarget::EASIEST,
+        reward: Amount(1_000),
+    };
+    Node::new(config, storage, rules, 1_700_000_000).unwrap()
+}
+
+#[test]
+fn test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen() {
+    let directory = TempDir::new().unwrap();
+    let mut disk = node(open(&directory)).into_storage();
+    let genesis = disk.head().unwrap();
+    let (first_hash, first) = block(genesis.hash, 1, 1);
+    let (second_hash, second) = block(genesis.hash, 1, 2);
+    let payment = transaction(1, 0);
+    let other_copy = copy_of(&payment, 2, 1);
+    disk.write(vec![
+        store_block(first, vec![signed_tx(payment.clone())]),
+        store_block(second, vec![signed_tx(other_copy.clone())]),
+        WriteOp::ConnectHead {
+            head: head_of(first_hash, &first),
+        },
+    ]);
+    let check = |disk, head| {
+        let mut node = node(disk);
+        assert_eq!(node.head().hash, head);
+        let now = 1_700_000_000;
+        let peer = PeerId(1);
+        node.peer_connected(
+            peer,
+            IpAddr::from([127, 0, 0, 1]),
+            Direction::Outbound,
+            ConnectionNonce(1),
+            now,
+        );
+        node.handle_message(
+            peer,
+            Message::Handshake(Handshake {
+                version: ProtocolVersion::V1,
+                network: node.config().network,
+                relay_txs: true,
+                head,
+                work: node.head().total_work,
+                nonce: ConnectionNonce(2),
+            }),
+            now,
+        );
+        node.drain_actions();
+        for (hash, copy) in [(first_hash, &payment), (second_hash, &other_copy)] {
+            let entries = node.storage().block_txs(hash).unwrap();
+            assert_eq!(entries, vec![listed_entry(copy)]);
+            assert_eq!(node.storage().block_copies(hash), Some(vec![copy.clone()]));
+            node.handle_message(peer, Message::GetListedTxs(entries), now);
+            assert_eq!(
+                node.drain_actions(),
+                vec![NodeAction::Send {
+                    peer,
+                    message: Message::Txs(TxsReply {
+                        txs: vec![copy.clone()],
+                        not_found: vec![]
+                    }),
+                }]
+            );
+        }
+        node.into_storage()
+    };
+    let mut disk = check(disk, first_hash);
+    disk.write(vec![
+        WriteOp::DisconnectHead { new_head: genesis },
+        WriteOp::ConnectHead {
+            head: head_of(second_hash, &second),
+        },
+    ]);
+    drop(check(disk, second_hash));
+    check(open(&directory), second_hash);
+}
+
+#[test]
+fn test_forks_listing_the_same_keys_share_one_body_and_the_first_authorization() {
+    let directory = TempDir::new().unwrap();
+    let mut disk = open(&directory);
+    let payment = transaction(1, 0);
+    let other_copy = copy_of(&payment, 1, 1);
+    let (first_hash, first) = block(BlockHash::default(), 1, 1);
+    let (second_hash, second) = block(BlockHash::default(), 1, 2);
+    disk.write(vec![
+        store_block(first, vec![signed_tx(payment.clone())]),
+        store_block(second, vec![signed_tx(other_copy)]),
+    ]);
+    let read = disk.database.begin_read().unwrap();
+    let entries = read.open_table(TXS).unwrap();
+    assert_eq!(entries.len().unwrap(), 1);
+    let entry = listed_entry(&payment);
+    let key = entry.storage_key();
+    assert_eq!(&key[..32], entry.tx_hash.as_bytes());
+    assert_eq!(&key[32..], entry.signer_keys_hash().as_bytes());
+    assert_eq!(
+        entries.get(&key).unwrap().unwrap().value(),
+        payment.authorization.encode()
+    );
+    assert_eq!(
+        table_bytes(&disk, TX_BODIES),
+        vec![(
+            *payment.tx_hash(NetworkId(1)).as_bytes(),
+            payment.body.encode()
+        )]
+    );
+    for hash in [first_hash, second_hash] {
+        assert_eq!(disk.block_copies(hash), Some(vec![payment.clone()]));
+    }
+}
+
+#[test]
+fn test_a_mark_replaces_only_its_listed_signatures() {
+    let directory = TempDir::new().unwrap();
+    let mut disk = open(&directory);
+    let payment = transaction(1, 0);
+    // Put the mark first in a hash scan so finding the signed copy requires moving past it.
+    let mut copies = [payment.clone(), copy_of(&payment, 2, 2)];
+    copies.sort_by_key(|copy| listed_entry(copy).storage_key());
+    let [covered_copy, uncovered_copy] = copies;
+    let covered_entry = listed_entry(&covered_copy);
+    let uncovered_entry = listed_entry(&uncovered_copy);
+    let after = BlockHash::from([8; 32]);
+    let (first_hash, first) = block(after, 1, 1);
+    let (second_hash, second) = block(after, 1, 2);
+    let (third_hash, third) = block(after, 1, 3);
+    disk.write(vec![
+        store_block(first, vec![signed_tx(covered_copy.clone())]),
+        store_block(second, vec![signed_tx(uncovered_copy.clone())]),
+        WriteOp::MarkProven {
+            entry: covered_entry.clone(),
+            after,
+        },
+        store_block(third, vec![signed_tx(covered_copy)]),
+    ]);
+    drop(disk);
+    let disk = open(&directory);
+    assert_eq!(disk.block_copies(first_hash), None);
+    assert_eq!(disk.block_copies(third_hash), None);
+    assert_eq!(disk.proven_by(&covered_entry), Some(after));
+    assert_eq!(disk.listed_tx(&covered_entry), None);
+    assert_eq!(disk.tx_body(covered_entry.tx_hash), Some(payment.body));
+    assert_eq!(disk.proven_by(&uncovered_entry), None);
+    assert_eq!(
+        disk.block_copies(second_hash),
+        Some(vec![uncovered_copy.clone()])
+    );
+    assert_eq!(disk.tx(uncovered_entry.tx_hash), Some(uncovered_copy));
+}
+
+#[test]
+#[should_panic(expected = "a block must supply each body and entry it does not reuse")]
+fn test_an_existing_body_cannot_supply_a_missing_entry() {
+    let directory = TempDir::new().unwrap();
+    let mut disk = open(&directory);
+    let payment = transaction(1, 0);
+    let other_entry = listed_entry(&copy_of(&payment, 2, 1));
+    let (_, stored) = block(BlockHash::default(), 1, 1);
+    disk.write(vec![
+        WriteOp::PutTx {
+            tx_hash: payment.tx_hash(NetworkId(1)),
+            transaction: payment,
+        },
+        store_block(stored, vec![BlockTx::Stored(other_entry)]),
+    ]);
+}
+
+#[test]
+#[should_panic(expected = "a stored entry has its body")]
+fn test_even_a_proven_entry_requires_a_stored_body() {
+    let directory = TempDir::new().unwrap();
+    let mut disk = open(&directory);
+    let (hash, stored) = block(BlockHash::default(), 1, 1);
+    let payment = transaction(1, 0);
+    let entry = listed_entry(&payment);
+    let tx_hash = entry.tx_hash;
+    disk.write(vec![store_block(
+        stored,
+        vec![BlockTx::Proven {
+            entry,
+            body: payment.body,
+            after: stored.header.parent_hash,
+        }],
+    )]);
+    let write = disk.database.begin_write().unwrap();
+    write
+        .open_table(TX_BODIES)
+        .unwrap()
+        .remove(tx_hash.as_bytes())
+        .unwrap();
+    write.commit().unwrap();
+    disk.block_copies(hash);
 }
 
 #[test]
@@ -1039,8 +1285,11 @@ fn a_file_another_process_holds_open_is_refused() {
     assert!(matches!(error, OpenError::Database(_)), "{error}");
 }
 
+const HASH_ONLY_TXS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("txs");
+
 #[test]
 fn test_a_database_without_a_marker_is_refused_without_changing_its_rows() {
+    let marks: TableDefinition<'_, HashKey, HashKey> = TableDefinition::new("proven_txs");
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("chain.redb");
     let whole = transaction(1, 0);
@@ -1054,12 +1303,12 @@ fn test_a_database_without_a_marker_is_refused_without_changing_its_rows() {
                 .insert("unrelated", 15_u64.to_be_bytes().as_slice())
                 .unwrap();
             write
-                .open_table(TXS)
+                .open_table(HASH_ONLY_TXS)
                 .unwrap()
                 .insert(&tx_hash, whole.encode().as_slice())
                 .unwrap();
             write
-                .open_table(PROVEN_TXS)
+                .open_table(marks)
                 .unwrap()
                 .insert(&tx_hash, &[9; 32])
                 .unwrap();
@@ -1076,13 +1325,13 @@ fn test_a_database_without_a_marker_is_refused_without_changing_its_rows() {
     let read = database.begin_read().unwrap();
     let chain_meta = read.open_table(CHAIN_META).unwrap();
     // The transaction is still whole in `txs`, and no table of this build was created.
-    let txs = read.open_table(TXS).unwrap();
+    let txs = read.open_table(HASH_ONLY_TXS).unwrap();
     assert_eq!(
         txs.get(&tx_hash).unwrap().unwrap().value(),
         whole.encode().as_slice()
     );
     assert_eq!(
-        read.open_table(PROVEN_TXS)
+        read.open_table(marks)
             .unwrap()
             .get(&tx_hash)
             .unwrap()
@@ -1111,8 +1360,41 @@ fn test_incompatible_transaction_index_requires_a_fresh_directory() {
         write.open_multimap_table(hash_only).unwrap();
         write.commit().unwrap();
     }
-    let before = tables_and_meta_rows(&path);
-    let error = RedbStorage::open(&path).unwrap_err();
+    assert_fresh_directory_required(&path);
+}
+
+#[test]
+fn test_a_database_with_transaction_hashes_as_the_only_keys_requires_a_fresh_directory() {
+    let directory = file_with_meta_row(FORMAT_VERSION_KEY, &format_marker(FORMAT_VERSION));
+    let path = directory.path().join("chain.redb");
+    let payment = transaction(1, 0);
+    let hash = payment.tx_hash(NetworkId(1));
+    {
+        let database = Database::open(&path).unwrap();
+        let write = database.begin_write().unwrap();
+        write
+            .open_table(HASH_ONLY_TXS)
+            .unwrap()
+            .insert(hash.as_bytes(), payment.encode().as_slice())
+            .unwrap();
+        write.commit().unwrap();
+    }
+    assert_fresh_directory_required(&path);
+    let database = Database::open(&path).unwrap();
+    let table = database
+        .begin_read()
+        .unwrap()
+        .open_table(HASH_ONLY_TXS)
+        .unwrap();
+    assert_eq!(
+        table.get(hash.as_bytes()).unwrap().unwrap().value(),
+        payment.encode()
+    );
+}
+
+fn assert_fresh_directory_required(path: &Path) {
+    let before = tables_and_meta_rows(path);
+    let error = RedbStorage::open(path).unwrap_err();
     assert!(
         matches!(
             error,
@@ -1126,7 +1408,7 @@ fn test_incompatible_transaction_index_requires_a_fresh_directory() {
         ),
         "{error}"
     );
-    assert_eq!(tables_and_meta_rows(&path), before);
+    assert_eq!(tables_and_meta_rows(path), before);
 }
 
 #[test]
@@ -1172,13 +1454,13 @@ fn an_aux_pow_is_stored_with_its_block_and_outlives_a_reopen() {
             block_hash: genesis_hash,
             stored: genesis,
             aux_pow: None,
-            tx_list: vec![],
+            transactions: vec![],
         },
         WriteOp::PutBlock {
             block_hash: first_hash,
             stored: first,
             aux_pow: Some(Box::new(aux_pow_of(&first))),
-            tx_list: vec![],
+            transactions: vec![],
         },
     ]);
     // A status change rewrites the header row and leaves the AuxPoW alone.
@@ -1504,9 +1786,81 @@ fn generated_txs(
         .collect()
 }
 
+fn assert_listed_entry(
+    storage: &impl Storage,
+    hash: BlockHash,
+    copy: &Transaction,
+    proof: Option<BlockHash>,
+) {
+    let entry = listed_entry(copy);
+    assert_eq!(storage.block_txs(hash), Some(vec![entry.clone()]));
+    assert_eq!(storage.tx_body(entry.tx_hash).as_ref(), Some(&copy.body));
+    assert!(storage.has_entry(&entry));
+    assert_eq!(storage.proven_by(&entry), proof);
+    let expected_copy = proof.is_none().then_some(copy);
+    assert_eq!(storage.listed_tx(&entry).as_ref(), expected_copy);
+    assert_eq!(storage.stored_copy(&entry).as_ref(), expected_copy);
+}
+
 proptest::proptest! {
     // Every write of the state is synced to the disk, so the cases are few.
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
+
+    /// Each step adds a sibling, optionally switches to it and optionally replaces
+    /// its signatures. Repeated body and key choices must keep any earlier mark.
+    #[test]
+    fn test_all_stored_forks_keep_their_listed_entries(
+        steps in proptest::collection::vec((0u8..3, 0u8..3, any::<bool>(), any::<bool>()), 2..9),
+    ) {
+        let directory = TempDir::new().unwrap();
+        let mut disk = open(&directory);
+        let mut memory = MemoryStorage::new();
+        let (parent_hash, parent) = block(BlockHash::default(), 0, 0);
+        let genesis = head_of(parent_hash, &parent);
+        let mut blocks = Vec::new();
+        let mut marks = HashSet::new();
+        let mut head = genesis;
+        let ops = vec![
+            WriteOp::PutBlock { block_hash: parent_hash, stored: parent, aux_pow: None, transactions: vec![] },
+            WriteOp::ConnectHead { head: genesis },
+        ];
+        memory.write(ops.clone());
+        disk.write(ops);
+        for (index, (sender, signer, switch, prove)) in steps.into_iter().enumerate() {
+            let (hash, header) = block(parent_hash, 1, u8::try_from(index).unwrap());
+            let copy = copy_of(&transaction(sender, 0), signer, 0);
+            let mut ops = vec![store_block(header, vec![signed_tx(copy.clone())])];
+            if index == 0 || switch {
+                if index != 0 {
+                    ops.push(WriteOp::DisconnectHead { new_head: genesis });
+                }
+                head = head_of(hash, &header);
+                ops.push(WriteOp::ConnectHead { head });
+            }
+            if prove {
+                let entry = listed_entry(&copy);
+                marks.insert(entry.clone());
+                ops.push(WriteOp::MarkProven { entry, after: parent_hash });
+            }
+            blocks.push((hash, copy));
+            memory.write(ops.clone());
+            disk.write(ops);
+            prop_assert_eq!(memory.head(), Some(head));
+            prop_assert_eq!(disk.head(), Some(head));
+            prop_assert_eq!(disk.main_chain().collect::<Vec<_>>(), memory.main_chain().collect::<Vec<_>>());
+            for (block_hash, tx) in &blocks {
+                let entry = listed_entry(tx);
+                let proof = marks.contains(&entry).then_some(parent_hash);
+                assert_listed_entry(&memory, *block_hash, tx, proof);
+                assert_listed_entry(&disk, *block_hash, tx, proof);
+                prop_assert_eq!(disk.block_copies(*block_hash), memory.block_copies(*block_hash));
+                prop_assert_eq!(disk.tx(entry.tx_hash), memory.tx(entry.tx_hash));
+                let mut inclusions = memory.blocks_including(entry.tx_hash);
+                inclusions.sort_unstable();
+                prop_assert_eq!(disk.blocks_including(entry.tx_hash), inclusions);
+            }
+        }
+    }
 
     /// Differential: after any writes of state rows and undo records, the file reads as the
     /// memory storage does, its state tables hold that state byte for byte, with no

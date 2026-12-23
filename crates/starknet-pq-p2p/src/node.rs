@@ -17,7 +17,6 @@ use starknet_pq_ledger_core::{
     AccountPolicy, Delay, MAX_BLOCK_TIMESTAMP, PendingPolicyChange, PolicyRef, WatcherState,
 };
 
-use crate::authorization_record::RecordSigners;
 use crate::block::BlockHeader;
 use crate::candidate_book::{Candidate, CandidateBook};
 use crate::chain::{ChainIndex, ChainRecoveryError};
@@ -636,7 +635,7 @@ pub struct Node<S, R> {
     /// Bad points per IP (design §5.1, `peer_scores`).
     scores: PeerScores,
     /// Transactions of blocks disconnected since the last head change (design §5.2).
-    returning: Vec<TxHash>,
+    returning: Vec<TxListEntry>,
     /// Accounts changed by blocks applied or reverted since the last head change (design §5.2).
     touched: BTreeSet<Address>,
     /// Whether a block was undone since the last head change: the gas of any pool transaction
@@ -741,7 +740,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                             status: BlockStatus::Stored,
                         },
                         aux_pow: None,
-                        tx_list: vec![],
+                        transactions: vec![],
                     },
                     WriteOp::ConnectHead { head },
                 ];
@@ -1536,16 +1535,6 @@ fn check_timestamp(header: &BlockHeader, parent: &StoredHeader) -> Result<(), He
         ));
     }
     Ok(())
-}
-
-/// The keys of the `txs` row of `tx_hash`: those of its signatures, or for a row of its body
-/// alone the keys it was written with (design §8.7). `None` when the node holds no row of it.
-fn row_signers<S: Storage>(storage: &S, tx_hash: TxHash) -> Option<RecordSigners> {
-    storage.proven_signers(tx_hash).or_else(|| {
-        storage
-            .tx(tx_hash)
-            .map(|row| RecordSigners::of_transaction(&row))
-    })
 }
 
 #[cfg(test)]

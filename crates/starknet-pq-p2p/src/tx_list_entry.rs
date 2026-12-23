@@ -1,6 +1,8 @@
 //! The transaction hash commits the body. The block separately commits the signed
 //! copy through the ordered public keys for both roles (working design §6.1).
 
+use std::ops::RangeInclusive;
+
 use starknet_pq_ledger_core::domain_tags::SIGNERS_TAG;
 use starknet_pq_ledger_core::{
     DIGEST_BYTES, Decode, DecodeError, Digest, Encode, MAX_SIGNATURES, PublicKey, Reader,
@@ -50,7 +52,25 @@ impl TxListEntry {
         hash_encoded(SIGNERS_TAG, &self.keys)
     }
 
-    /// Key hashes for proof records and matching copies stored without signatures.
+    /// The storage key for this copy, ordered first by transaction hash (§5.1).
+    pub fn storage_key(&self) -> [u8; 2 * DIGEST_BYTES] {
+        let mut key = [0; 2 * DIGEST_BYTES];
+        key[..DIGEST_BYTES].copy_from_slice(self.tx_hash.as_bytes());
+        key[DIGEST_BYTES..].copy_from_slice(self.signer_keys_hash().as_bytes());
+        key
+    }
+
+    /// All entries for one body, including both ends of the signer digest range.
+    pub fn storage_keys(tx_hash: TxHash) -> RangeInclusive<[u8; 2 * DIGEST_BYTES]> {
+        let bound = |byte| {
+            let mut key = [byte; 2 * DIGEST_BYTES];
+            key[..DIGEST_BYTES].copy_from_slice(tx_hash.as_bytes());
+            key
+        };
+        bound(0)..=bound(0xff)
+    }
+
+    /// Key hashes for proof records.
     pub fn signers(&self) -> RecordSigners {
         RecordSigners::of_signatures(&self.keys)
     }

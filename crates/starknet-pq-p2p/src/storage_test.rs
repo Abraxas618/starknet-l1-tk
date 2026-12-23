@@ -6,7 +6,7 @@ use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_ledger_core::{CancelCount, Delay, RoleLists};
 
 use super::*;
-use crate::authorization_record::{AuthorizationRecord, KeyBits, RecordSigners};
+use crate::authorization_record::{AuthorizationRecord, KeyBits};
 use crate::block::test_support::{aux_pow, header};
 use crate::chain_proof::ChainProof;
 use crate::proven_range::ProvenRange;
@@ -50,10 +50,10 @@ fn test_written_transactions_are_servable() {
 #[test]
 fn blocks_reverse_index_and_status() {
     let mut storage = MemoryStorage::new();
-    let (first_entry, second_entry) = (
-        TxListEntry::of_transaction(&transaction(1, 0, 5, 2, 10), TEST_NETWORK),
-        TxListEntry::of_transaction(&transaction(3, 0, 5, 2, 10), TEST_NETWORK),
-    );
+    let first_tx = transaction(1, 0, 5, 2, 10);
+    let second_tx = transaction(3, 0, 5, 2, 10);
+    let first_entry = TxListEntry::of_transaction(&first_tx, TEST_NETWORK);
+    let second_entry = TxListEntry::of_transaction(&second_tx, TEST_NETWORK);
     let (first, second) = (first_entry.tx_hash, second_entry.tx_hash);
     let block_a = stored(BlockHash::default(), 1, 2);
     let block_b = stored(BlockHash::default(), 2, 3);
@@ -63,13 +63,13 @@ fn blocks_reverse_index_and_status() {
             block_hash: hash_a,
             stored: block_a,
             aux_pow: Some(Box::new(aux_pow(&block_a.header))),
-            tx_list: vec![first_entry.clone(), second_entry.clone()],
+            transactions: vec![signed(first_tx), signed(second_tx)],
         },
         WriteOp::PutBlock {
             block_hash: hash_b,
             stored: block_b,
             aux_pow: None,
-            tx_list: vec![second_entry.clone()],
+            transactions: vec![BlockTx::Stored(second_entry.clone())],
         },
     ]);
     assert_eq!(storage.header(hash_a), Some(block_a));
@@ -239,149 +239,133 @@ fn a_state_row_with_the_absent_value_is_no_row_and_the_rows_read_in_key_order() 
     }
 }
 
-#[test]
-fn a_txs_row_without_an_authorization_holds_the_body_alone() {
-    let mut storage = MemoryStorage::new();
-    let tx = transaction(1, 0, 5, 2, 10);
-    let tx_hash = tx.tx_hash(TEST_NETWORK);
-    let after = BlockHash::from([4; 32]);
-    let signers = RecordSigners::of_transaction(&tx);
-    storage.write(vec![WriteOp::PutProvenBody {
-        tx_hash: tx.tx_hash(TEST_NETWORK),
-        body: tx.body.clone(),
-        signers: signers.clone(),
-        after,
-    }]);
-    assert_eq!(storage.proven_signers(tx_hash), Some(signers.clone()));
-    assert!(storage.has_tx(tx_hash));
-    assert_eq!(storage.tx(tx_hash), None);
-    assert_eq!(storage.tx_body(tx_hash), Some(tx.body.clone()));
-    assert_eq!(storage.proven_by(tx_hash), Some(after));
-    assert_eq!(storage.tx_hashes(), vec![tx_hash]);
-    assert_eq!(storage.num_txs(), 1);
-    // A copy whose signature verified: held with its authorization, by its signature.
-    storage.write(vec![WriteOp::PutTx {
-        tx_hash: tx.tx_hash(TEST_NETWORK),
-        transaction: tx.clone(),
-    }]);
-    assert_eq!(storage.tx(tx_hash), Some(tx.clone()));
-    assert_eq!(storage.tx_body(tx_hash), Some(tx.body.clone()));
-    assert_eq!(storage.proven_by(tx_hash), None);
-    assert_eq!(storage.proven_signers(tx_hash), None);
-    assert_eq!(storage.num_txs(), 1);
-    // Written as its body alone again: the authorization is discarded, the body kept.
-    storage.write(vec![WriteOp::PutProvenBody {
-        tx_hash: tx.tx_hash(TEST_NETWORK),
-        body: tx.body.clone(),
-        signers: signers.clone(),
-        after,
-    }]);
-    assert_eq!(storage.proven_signers(tx_hash), Some(signers));
-    assert_eq!(storage.tx(tx_hash), None);
-    assert_eq!(storage.tx_body(tx_hash), Some(tx.body.clone()));
-    assert_eq!(storage.proven_by(tx_hash), Some(after));
-    assert_eq!(storage.num_txs(), 1);
+fn signed(transaction: Transaction) -> BlockTx {
+    BlockTx::Signed {
+        tx_hash: transaction.tx_hash(TEST_NETWORK),
+        transaction,
+    }
 }
 
 #[test]
-fn test_a_blocks_copies_are_its_rows_signed_by_the_keys_its_list_names() {
+fn test_a_proven_entry_keeps_its_body_when_signatures_are_restored_or_replaced() {
     let mut storage = MemoryStorage::new();
-    let first = transaction(1, 0, 5, 2, 10);
-    // The same body, so the same hash, signed by another key than the sender's.
-    let first_of_other_keys = signed_by(3, body(1, 0, 5, 2, 10));
-    assert_eq!(
-        first_of_other_keys.tx_hash(TEST_NETWORK),
-        first.tx_hash(TEST_NETWORK)
-    );
-    let second = transaction(4, 0, 5, 2, 10);
-    let block = stored(BlockHash::default(), 1, 2);
+    let tx = transaction(1, 0, 5, 2, 10);
+    let entry = TxListEntry::of_transaction(&tx, TEST_NETWORK);
+    let tx_hash = entry.tx_hash;
+    let after = BlockHash::from([4; 32]);
+    let block = stored(after, 1, 2);
     let block_hash = block.header.hash();
-    assert_eq!(storage.block_copies(block_hash), None, "no block stored");
+    storage.write(vec![WriteOp::PutBlock {
+        block_hash,
+        stored: block,
+        aux_pow: None,
+        transactions: vec![BlockTx::Proven {
+            entry: entry.clone(),
+            body: tx.body.clone(),
+            after,
+        }],
+    }]);
+    assert!(storage.has_tx(tx_hash));
+    assert_eq!(storage.tx_hashes(), vec![tx_hash]);
+    assert_eq!(storage.block_txs(block_hash), Some(vec![entry.clone()]));
+    for _ in 0..2 {
+        assert_eq!(storage.tx(tx_hash), None);
+        assert_eq!(storage.block_copies(block_hash), None);
+        assert_eq!(storage.tx_body(tx_hash), Some(tx.body.clone()));
+        assert_eq!(storage.required_proof(&entry), Some(after));
+        assert_eq!(storage.num_txs(), 1);
+        storage.write(vec![WriteOp::PutTx {
+            tx_hash,
+            transaction: tx.clone(),
+        }]);
+        assert_eq!(storage.tx(tx_hash), Some(tx.clone()));
+        assert_eq!(storage.tx_body(tx_hash), Some(tx.body.clone()));
+        assert_eq!(storage.required_proof(&entry), None);
+        assert_eq!(storage.num_txs(), 1);
+        storage.write(vec![WriteOp::MarkProven {
+            entry: entry.clone(),
+            after,
+        }]);
+    }
+}
+
+#[test]
+#[should_panic(expected = "a block must supply each body and entry it does not reuse")]
+fn test_an_existing_body_cannot_supply_a_missing_entry() {
+    let mut storage = MemoryStorage::new();
+    let tx = transaction(1, 0, 5, 2, 10);
+    let other_copy = signed_by(3, tx.body.clone());
+    let block = stored(BlockHash::default(), 1, 2);
     storage.write(vec![
         WriteOp::PutTx {
-            tx_hash: first.tx_hash(TEST_NETWORK),
-            transaction: first.clone(),
+            tx_hash: tx.tx_hash(TEST_NETWORK),
+            transaction: tx,
         },
         WriteOp::PutBlock {
-            block_hash,
+            block_hash: block.header.hash(),
             stored: block,
             aux_pow: None,
-            tx_list: vec![
-                TxListEntry::of_transaction(&first, TEST_NETWORK),
-                TxListEntry::of_transaction(&second, TEST_NETWORK),
-            ],
+            transactions: vec![BlockTx::Stored(TxListEntry::of_transaction(
+                &other_copy,
+                TEST_NETWORK,
+            ))],
         },
     ]);
+}
+
+#[test]
+fn test_blocks_share_only_entries_with_the_same_sender_and_guardian_keys() {
+    let mut storage = MemoryStorage::new();
+    let first = transaction(1, 0, 5, 2, 10);
+    let second = transaction(4, 0, 5, 2, 10);
+    let first_copies = [first, second.clone(), co_signed(9)];
+    let other_copies = [signed_by(3, body(1, 0, 5, 2, 10)), second, co_signed(3)];
+    let first_block = stored(BlockHash::default(), 1, 2);
+    let other_block = stored(BlockHash::from([1; 32]), 1, 2);
+    let first_hash = first_block.header.hash();
+    let other_hash = other_block.header.hash();
+    assert_eq!(storage.block_copies(first_hash), None);
+    for (block, copies) in [(first_block, &first_copies), (other_block, &other_copies)] {
+        storage.write(vec![WriteOp::PutBlock {
+            block_hash: block.header.hash(),
+            stored: block,
+            aux_pow: None,
+            transactions: copies.iter().cloned().map(signed).collect(),
+        }]);
+    }
+    assert_eq!(storage.num_txs(), 3);
+    assert_eq!(storage.txs.len(), 5);
     assert_eq!(
-        storage.block_copies(block_hash),
-        None,
-        "no row of the second"
+        storage.block_copies(first_hash),
+        Some(first_copies.to_vec())
     );
-    storage.write(vec![WriteOp::PutTx {
-        tx_hash: second.tx_hash(TEST_NETWORK),
-        transaction: second.clone(),
-    }]);
     assert_eq!(
-        storage.block_copies(block_hash),
-        Some(vec![first.clone(), second.clone()])
+        storage.block_copies(other_hash),
+        Some(other_copies.to_vec())
     );
-    // A row of a copy signed by other keys than the entry names is not the block's.
-    storage.write(vec![WriteOp::PutTx {
-        tx_hash: first_of_other_keys.tx_hash(TEST_NETWORK),
-        transaction: first_of_other_keys.clone(),
-    }]);
-    assert_eq!(storage.block_copies(block_hash), None);
-    // Nor is a row of the body alone, though it was written with the entry's keys.
-    storage.write(vec![WriteOp::PutProvenBody {
-        tx_hash: first.tx_hash(TEST_NETWORK),
-        body: first.body.clone(),
-        signers: TxListEntry::of_transaction(&first, TEST_NETWORK).signers(),
+    let [first, _, _] = &first_copies;
+    let entry = TxListEntry::of_transaction(first, TEST_NETWORK);
+    storage.write(vec![WriteOp::MarkProven {
+        entry: entry.clone(),
         after: BlockHash::default(),
     }]);
-    assert_eq!(storage.block_copies(block_hash), None);
-    // The entry's copy back in the row makes the block's copies whole again.
+    assert_eq!(storage.block_copies(first_hash), None);
+    assert_eq!(
+        storage.block_copies(other_hash),
+        Some(other_copies.to_vec())
+    );
     storage.write(vec![WriteOp::PutTx {
-        tx_hash: first.tx_hash(TEST_NETWORK),
+        tx_hash: entry.tx_hash,
         transaction: first.clone(),
     }]);
     assert_eq!(
-        storage.block_copies(block_hash),
-        Some(vec![first.clone(), second])
+        storage.block_copies(first_hash),
+        Some(first_copies.to_vec())
     );
-    // A transaction the owner and a guardian co-signed: the block's copy is the row whose
-    // guardian is the one its entry names, and no row whose guardian is another key.
-    let co_signed_by_guardian = co_signed(9);
-    let co_signed_by_other_guardian = co_signed(3);
     assert_eq!(
-        co_signed_by_other_guardian.tx_hash(TEST_NETWORK),
-        co_signed_by_guardian.tx_hash(TEST_NETWORK)
+        storage.block_copies(other_hash),
+        Some(other_copies.to_vec())
     );
-    let co_signed_block = stored(block_hash, 2, 3);
-    let co_signed_block_hash = co_signed_block.header.hash();
-    storage.write(vec![
-        WriteOp::PutTx {
-            tx_hash: co_signed_by_guardian.tx_hash(TEST_NETWORK),
-            transaction: co_signed_by_guardian.clone(),
-        },
-        WriteOp::PutBlock {
-            block_hash: co_signed_block_hash,
-            stored: co_signed_block,
-            aux_pow: None,
-            tx_list: vec![TxListEntry::of_transaction(
-                &co_signed_by_guardian,
-                TEST_NETWORK,
-            )],
-        },
-    ]);
-    assert_eq!(
-        storage.block_copies(co_signed_block_hash),
-        Some(vec![co_signed_by_guardian])
-    );
-    storage.write(vec![WriteOp::PutTx {
-        tx_hash: co_signed_by_other_guardian.tx_hash(TEST_NETWORK),
-        transaction: co_signed_by_other_guardian,
-    }]);
-    assert_eq!(storage.block_copies(co_signed_block_hash), None);
 }
 
 #[test]

@@ -17,8 +17,8 @@
 use core::fmt;
 
 use starknet_pq_ledger_core::{
-    Decode, DecodeError, Encode, KeyHash, MAX_GUARDIAN_SIGNATURES, MAX_LOGICAL_KEYS, PolicyRef,
-    PublicKey, Reader, RoleLists, TxHash,
+    Decode, DecodeError, Encode, KeyHash, MAX_LOGICAL_KEYS, PolicyRef, PublicKey, Reader,
+    RoleLists, TxHash,
 };
 
 use crate::transaction::{SignatureScheme, Transaction};
@@ -242,43 +242,6 @@ pub struct RecordSigners {
     pub custodian: Vec<KeyHash>,
 }
 
-impl Encode for RecordSigners {
-    /// The number of the owner's keys in one byte and their hashes, then the same for the
-    /// custodian's.
-    fn encode_to(&self, out: &mut Vec<u8>) {
-        for key_hashes in [&self.owner, &self.custodian] {
-            let num_keys = u8::try_from(key_hashes.len())
-                .expect("the keys of one policy that signed: at most MAX_LOGICAL_KEYS, a byte");
-            out.push(num_keys);
-            for key_hash in key_hashes {
-                key_hash.encode_to(out);
-            }
-        }
-    }
-}
-
-impl Decode for RecordSigners {
-    fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        let mut read_key_hashes = |type_name, cap: u16| {
-            let num_keys = reader.read_u8()?;
-            if usize::from(num_keys) > usize::from(cap) {
-                return Err(DecodeError::LengthOverCap {
-                    type_name,
-                    len: u64::from(num_keys),
-                    cap: usize::from(cap),
-                });
-            }
-            (0..num_keys)
-                .map(|_| KeyHash::decode_from(reader))
-                .collect::<Result<Vec<KeyHash>, DecodeError>>()
-        };
-        Ok(Self {
-            owner: read_key_hashes("RecordSigners.owner", MAX_LOGICAL_KEYS)?,
-            custodian: read_key_hashes("RecordSigners.custodian", MAX_GUARDIAN_SIGNATURES)?,
-        })
-    }
-}
-
 impl RecordSigners {
     /// Hash every key in signed list order.
     pub fn of_signatures<T: AsRef<PublicKey>>(keys: &RoleLists<T>) -> Self {
@@ -287,11 +250,6 @@ impl RecordSigners {
             owner: hashes(keys.sender()),
             custodian: hashes(keys.guardian()),
         }
-    }
-
-    /// Hash the signed copy's keys without copying them out of the authorization.
-    pub fn of_transaction(transaction: &Transaction) -> Self {
-        Self::of_signatures(&transaction.authorization)
     }
 
     /// The entries the proof must cover for the transaction `tx_hash`: one per key, the
