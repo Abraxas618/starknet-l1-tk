@@ -98,10 +98,12 @@ impl Write for Printed {
 }
 
 impl Printed {
-    /// What follows `prefix` on the line that starts with it, once it is printed.
+    /// What follows `prefix` on the line that starts with it, once the whole line is printed.
     fn after(&self, prefix: &str) -> Option<String> {
         let printed = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
-        printed
+        // Whole lines only: a line is written in pieces, and its end is its newline.
+        let (whole_lines, _) = printed.rsplit_once('\n')?;
+        whole_lines
             .lines()
             .find_map(|line| line.strip_prefix(prefix).map(str::to_string))
     }
@@ -120,6 +122,20 @@ impl Printed {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
+}
+
+#[test]
+fn a_printed_value_is_found_only_once_its_line_ends() {
+    let mut printed = Printed::default();
+    write!(printed, "listening on 127.0.0.1:1\nmining calls on 127.0").unwrap();
+    assert_eq!(printed.after("mining calls on "), None);
+    write!(printed, ".0.1:9550").unwrap();
+    assert_eq!(printed.after("mining calls on "), None);
+    writeln!(printed).unwrap();
+    assert_eq!(
+        printed.after("mining calls on ").as_deref(),
+        Some("127.0.0.1:9550")
+    );
 }
 
 /// The first line of the answer to a JSON-RPC call on `mining_addr` with `authorization`
