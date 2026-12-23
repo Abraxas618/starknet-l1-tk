@@ -37,11 +37,12 @@ The images must have this chart's entrypoint, which reads `PRODUCER_NUMBER` and 
 image built before it dials names this chart does not make.
 
 **`network` and `ports` must be identical in the values of every cluster.** The nodes join
-the testnet unless `network.devnet` is `true`, and only then may `network` set `id`, `scheme`,
-`blockIntervalSecs`, `difficulty`, `minPrice` or `maxPrice` (`values.yaml` lists them): the
-render fails on one of them without `devnet`. A node with a different network ID, scheme,
-block interval, difficulty, price bounds or genesis allocation starts another chain and needs
-fresh volumes. Keep the proof format consistent. The P2P port is 9000.
+the testnet unless `network.devnet` is `true`, and only then may `network` set `id`,
+`genesisTimestamp`, `scheme`, `blockIntervalSecs`, `difficulty`, `minPrice` or `maxPrice`
+(`values.yaml` lists them): the render fails on one of them without `devnet`. Another
+network ID, genesis timestamp, scheme, block interval, difficulty, price bounds or genesis
+allocation is another chain: a node refuses to start on the volumes of the old one and needs
+fresh ones. Keep the proof format consistent. The P2P port is 9000.
 
 **Simulators.** Give every cluster a distinct, stable `producer.number`. The
 simulator combines it with its StatefulSet ordinal to derive its own accounts.
