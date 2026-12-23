@@ -24,6 +24,13 @@ export type ActivityItem =
   /** A change from a block that replaced the head block at the same height: shown as it is. */
   | { kind: "replaced"; at: number; change: BalanceChange };
 
+/** Only outgoing transfers already queued for release can be canceled by a policy change. */
+export function waitingTransfer(item: ActivityItem): SentTransaction | undefined {
+  if (item.kind !== "sent" || item.entry.kind !== "transfer" || item.entry.answer.kind === "refused") return;
+  const { status } = item.entry;
+  return status?.kind === "included" && status.delayed?.state === "waiting" ? item.entry : undefined;
+}
+
 /**
  * The activity of the account at `address`, newest first.
  *

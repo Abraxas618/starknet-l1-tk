@@ -453,6 +453,11 @@ A sender can resubmit its current full policy to cancel earlier requests.
 The same authorization, fee, replacement and wait rules apply. This action
 also cancels earlier requests when the selected delay is zero.
 
+The demo wallet offers **Cancel all** in Activity for outgoing transfers
+waiting for release. It displays the greater of the selected change rule’s
+delay and the current watcher delay before signing. The cancellation applies
+to the whole account, including transfers outside this browser’s history.
+
 ### 3.8 Boundary cases
 
 Check the last second before replacement or activation and the first eligible

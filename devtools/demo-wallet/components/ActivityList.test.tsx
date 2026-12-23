@@ -301,6 +301,11 @@ it("counts down to eligibility without claiming release before the node confirms
     );
   }
   const { rerender } = render(list(0));
+  expect(screen.getByRole("button", { name: "Cancel all" })).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "Received" }));
+  expect(screen.queryByRole("button", { name: "Cancel all" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sent" }));
+  expect(screen.getByRole("heading", { name: "Delayed transfers" })).toBeDefined();
   const progress = screen.getByRole("progressbar", { name: "Elapsed transfer delay" }) as HTMLProgressElement;
   expect([progress.value, progress.max]).toEqual([35, 3700]);
   expect(screen.getByText("Est. release in 1:01:05")).toBeDefined();
@@ -318,5 +323,6 @@ it("counts down to eligibility without claiming release before the node confirms
   rerender(list(3_675_000));
   expect(screen.queryByText("Awaiting release block")).toBeNull();
   expect(screen.getByText("Released")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Cancel all" })).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
 });

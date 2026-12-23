@@ -843,6 +843,55 @@ describe("WalletApp", () => {
     expect(node.statusReads).toBe(failedReads + 2);
   });
 
+  it("reviews all delayed payments for this account and submits the unchanged policy only on confirmation", async () => {
+    const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const address = "0x" + (502).toString(16).padStart(64, "0");
+    const hash = "0x" + "33".repeat(32);
+    const transfer = {
+      kind: "transfer", hash, fromLabel: "Account 502", from: address, nonce: 0,
+      transfers: [{ to: watchedAddress, amount: "700" }, { to: sender, amount: "100" }], amount: "800",
+      gas: 60_000, maxFee: "120000", sentAt: 100, signingMs: 25, answer: { kind: "accepted", hash, where: "pool" },
+      status: { kind: "included", height: 4, blockHash: blockHash(4), position: 0, depth: 7,
+        delayed: { state: "waiting", releaseAt: 1000 } },
+    };
+    window.localStorage.setItem(prefix + ":choice", JSON.stringify({ kind: "funded", index: 502 }));
+    window.localStorage.setItem(prefix + ":sent", JSON.stringify([transfer]));
+    vi.stubGlobal("Worker", FundedKeysWorker);
+    const { node, fetchImpl } = fakeNode();
+    node.accountsDown = false;
+    vi.stubGlobal("fetch", fetchImpl);
+    vi.spyOn(NodeApi.prototype, "statuses").mockResolvedValue(new Map());
+    const submit = vi.spyOn(NodeApi.prototype, "submitSigned").mockResolvedValue({
+      kind: "accepted", hash: delayedHash, where: "pool",
+    });
+    render(<WalletApp />);
+    const cancelAll = await screen.findByRole("button", { name: "Cancel all" });
+    await waitFor(() => expect(cancelAll).toHaveProperty("disabled", false));
+    fireEvent.click(cancelAll);
+    const dialog = within(await screen.findByRole("dialog", { name: "Cancel all waiting transfers?" }));
+    expect(dialog.getAllByRole("listitem").map(item => item.querySelector("strong")?.textContent)).toEqual([
+      "0.0000000000000007 STRK", "0.0000000000000001 STRK",
+    ]);
+    expect(dialog.getByText("Cancellation adds no extra delay")).toBeDefined();
+    expect(dialog.getByText(/Your usual transfer rules still apply, including any delay/)).toBeDefined();
+    fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+    expect(signRequests).toHaveLength(0);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(cancelAll);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign and cancel all" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("0x01", delayedHash));
+    expect(signRequests).toHaveLength(1);
+    expect(signRequests[0]).toMatchObject({ request: { action: {
+      kind: "changePolicy", tripletIndex: 0, proposedPolicy: {
+        keys: [{ slots: [{ schemeType: 2, publicKey: sender }] }],
+        changePolicyTriplets: [{ ownerThreshold: 1, guardianRequired: false, delayLevel: 0 }],
+      },
+    } } });
+    expect(cancelAll).toHaveProperty("disabled", true);
+    expect(screen.getByText("Cancellation pending")).toBeTruthy();
+    expect(screen.getByText("Canceling transfers")).toBeTruthy();
+  });
+
   it("links a pending transfer to the explorer without duplicating the review warning", async () => {
     const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${prefix}:choice`, JSON.stringify({ kind: "funded", index: 503 }));
@@ -861,6 +910,7 @@ describe("WalletApp", () => {
     render(<WalletApp />);
 
     await screen.findByText("Transfer pending");
+    expect(screen.queryByRole("button", { name: "Cancel all" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sent" }));
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(screen.queryByText(/Submitting again may replace/)).toBeNull();

@@ -21,6 +21,11 @@ browser's storage, and must never touch anything of value.
   transaction has no known inclusion yet. For a delayed transfer, the countdown
   starts once the node reports its earliest release. The progress bar measures
   time from the inclusion block when the wallet has that exact block available.
+  **Cancel all** beside **Delayed transfers** resubmits the current policy. Review the
+  fee and the outgoing transfer delay before signing. If several policy-change rules
+  are available, choose one first. Cancellation covers every transfer still waiting
+  for release when the change is included, even those sent from another browser.
+  Use **Policy** → **Cancel transfers** when Activity shows no delayed transfers.
 - **Block explorer.** Choose **Block** and scroll **Recent blocks** to load earlier
   heights. **List** shows transaction counts and ages. Genesis is not mined and
   its timestamp is a setting, so its age is omitted. Bars scale to the busiest block in the loaded range.

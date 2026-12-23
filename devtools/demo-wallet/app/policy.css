@@ -1319,3 +1319,54 @@
 .key-schemes .field {
   min-width: 0;
 }
+
+.sheet:has(.cancellation-review) {
+  width: min(490px, 100%);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cancellation-review .policy-mark,
+.cancellation-review .review-transfers svg {
+  flex: none;
+}
+.cancellation-review .policy-warning strong {
+  font-size: 14px;
+  line-height: 20px;
+}
+.cancellation-review .policy-warning p + p {
+  margin-top: 6px;
+}
+.cancellation-review .review-transfers {
+  margin: 4px 0 0;
+}
+.cancellation-review .review-transfers li {
+  padding: 9px 0;
+}
+.cancellation-review .review-transfers svg {
+  color: var(--wait);
+}
+.cancellation-review .policy-item,
+.cancellation-review + .facts,
+.cancellation-review ~ .policy-cost summary {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 40px;
+  padding: 7px 0;
+  margin: 0;
+  border-bottom: 1px solid var(--row-line);
+}
+.cancellation-review + .facts dd {
+  margin: 0;
+  font-weight: 550;
+}
+.cancellation-review ~ .signing-actions {
+  margin-top: 14px;
+}
+@media (max-width: 480px) {
+  .cancellation-review ~ .signing-actions .btn {
+    flex: 1 0 auto;
+  }
+}

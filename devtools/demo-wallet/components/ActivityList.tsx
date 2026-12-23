@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode, useState } from "react";
 
-import type { ActivityItem } from "@/lib/activity";
+import { type ActivityItem, waitingTransfer } from "@/lib/activity";
 import { formatAmount, formatDelta } from "@/lib/amounts";
 import type { BalanceChange } from "@/lib/balanceHistory";
 import { BLOCKS_PER_LOOKUP, type IncomingLookup, type IncomingTransfer } from "@/lib/chain";
@@ -38,6 +38,7 @@ const PILL_CLASS: Record<SentPill, string> = {
 
 interface ActivityListProps {
   items: ActivityItem[];
+  onCancelAll?: (() => void) | undefined;
   labelOf: (address: string) => string;
   held: ReadonlyMap<number, Pick<BlockInfo, "timestamp" | "hash">>;
   /** Last height where no shared balance was available after a chain change. */
@@ -58,19 +59,27 @@ interface ActivityListProps {
 export function ActivityList(props: ActivityListProps) {
   const [filter, setFilter] = useState<Filter>("all");
   const [expanded, setExpanded] = useState<string>();
+  const delayed: ActivityRow[] = [];
   const ongoing: ActivityRow[] = [];
   const history: ActivityRow[] = [];
   for (const item of props.items) {
     if (!matches(item, filter)) continue;
     const view = rowView({ ...props, item });
-    const groupRows = view.inFlight ? ongoing : history;
+    const groupRows = waitingTransfer(item) ? delayed : view.inFlight ? ongoing : history;
     groupRows.push({ ...view, key: activityKey(item) });
   }
   function group(title: string, rows: ActivityRow[]) {
     if (rows.length === 0) return null;
     return (
       <>
-        <h3>{title}</h3>
+        {rows === delayed ? (
+          <div className="delayed-heading">
+            <h3>{title}</h3>
+            <button className="btn link" aria-haspopup="dialog" disabled={!props.onCancelAll} onClick={props.onCancelAll}>
+              <Icon name="undo" size={16} /> Cancel all
+            </button>
+          </div>
+        ) : <h3>{title}</h3>}
         <ul className="rows">
           {rows.map((view) => (
             <li key={view.key}>
@@ -99,13 +108,14 @@ export function ActivityList(props: ActivityListProps) {
           Activity is incomplete through block <BlockLink height={props.incompleteThrough} />. No shared balance was available after the chain changed.
         </p>
       )}
-      {!ongoing.length && !history.length && props.incompleteThrough === undefined && (
+      {!delayed.length && !ongoing.length && !history.length && props.incompleteThrough === undefined && (
         <p className="empty">
           {props.items.length === 0
             ? "No activity yet."
             : "No matching activity."}
         </p>
       )}
+      {group("Delayed transfers", delayed)}
       {group("In progress", ongoing)}
       {group(history.every((row) => row.pill === "Included" || row.pill === "Released") ? "Completed" : "History", history)}
     </section>
@@ -376,26 +386,18 @@ function actionView(
   props: ActivityListProps,
 ): RowView {
   const alert = entry.kind === "alert";
+  const [subject, inProgress, included] = alert
+    ? ["Alert", "Raising an alert", "Raised an alert"]
+    : entry.cancellation
+      ? ["Cancellation", "Canceling transfers", "Cancellation included"]
+      : ["Policy change", "Changing the policy", "Changed the policy"];
   const what = alert ? (entry.alertLevel === 0 ? "Clear alert" : `Set alert to level ${entry.alertLevel ?? "?"}`) : (entry.change ?? []).join(". ");
   return {
     icon: state.pill === "Refused" ? "x" : void_ ? "undo" : state.inFlight ? "clock" : "out",
     tone: state.pill === "Refused" ? "refused" : void_ ? "replaced" : state.inFlight ? "pending" : "out",
-    title:
-      state.pill === "Refused"
-        ? alert
-          ? "Alert refused"
-          : "Policy change refused"
-        : void_
-          ? alert
-            ? "Alert not included"
-            : "Policy change not included"
-          : state.inFlight
-            ? alert
-              ? "Raising an alert"
-              : "Changing the policy"
-            : alert
-              ? "Raised an alert"
-              : "Changed the policy",
+    title: state.pill === "Refused" ? subject + " refused"
+      : void_ ? subject + " not included"
+      : state.inFlight ? inProgress : included,
     party: undefined,
     more: 0,
     hash: entry.hash,

@@ -874,6 +874,76 @@ describe("PolicySheet", () => {
     expect(screen.getByLabelText("Delay")).toHaveProperty("value", "2");
   });
 
+  it("uses the selected policy-change delay and stops offering cancellation when Activity empties", async () => {
+    const signer = signerMock();
+    const account = accountJson(null, 1);
+    account.policy_state.in_force.change_policy_triplets.push({ owner_threshold: 1, guardian_required: false, delay_level: 3 });
+    const props = sheetProps(signer, alone, account);
+    const { rerender } = render(<PolicySheet {...props} cancelTransfers={[{ to: TOWER, amount: "10" }]} />);
+    select("Authorize this change", "1");
+    click("Review cancellation");
+    await screen.findByText("Outgoing transfers will be blocked for 2 hours");
+    expect(signer.previewAction.mock.calls[0]?.[1].action).toMatchObject({
+      tripletIndex: 1, proposedPolicy: props.myAccount.policyState.inForce,
+    });
+    rerender(<PolicySheet {...props} cancelTransfers={[]} />);
+    expect(screen.getByRole("button", { name: "Sign and cancel all" })).toHaveProperty("disabled", true);
+    expect(signer.signAction).not.toHaveBeenCalled();
+  });
+
+  it("includes watchtower delays in cancellation and asks for another review if the alert changes", async () => {
+    const signer = signerMock();
+    const account = { ...accountJson(null, 1), watcher_delay_level: 4, watcher_alert_levels: [4] };
+    account.policy_state.in_force.watchers = [TOWER];
+    const props = sheetProps(signer, alone, account);
+    render(<PolicySheet {...props} cancelTransfers={[{ to: TOWER, amount: "10" }]} />);
+    await screen.findByText("Outgoing transfers will be blocked for 6 hours");
+    expect(screen.getByText(/A watchtower alert sets this delay/)).toBeTruthy();
+    account.watcher_alert_levels = [0];
+    account.watcher_delay_level = 0;
+    click("Sign and cancel all");
+    await screen.findByText(/The account or watchtower delay changed/);
+    expect(signer.signAction).not.toHaveBeenCalled();
+    click("Review cancellation");
+    await screen.findByText("Outgoing transfers will be blocked for 10 minutes");
+    click("Sign and cancel all");
+    await waitFor(() => expect(props.onSent).toHaveBeenCalledTimes(1));
+    expect(signer.signAction.mock.calls[0]?.[1].action).toEqual({
+      kind: "changePolicy", tripletIndex: 0, proposedPolicy: props.myAccount.policyState.inForce,
+    });
+  });
+
+  it.each(["nonce", "active policy"])("refuses to sign when only the %s changes after reviewing Cancel all", async field => {
+    const signer = signerMock();
+    const account = accountJson(null, 1);
+    const props = sheetProps(signer, alone, account);
+    render(<PolicySheet {...props} cancelTransfers={[{ to: TOWER, amount: "10" }]} />);
+    await screen.findByText("Outgoing transfers will be blocked for 10 minutes");
+    if (field === "nonce") account.nonce = "5";
+    else account.policy_state.in_force = policyJson(null, 2);
+    click("Sign and cancel all");
+    await screen.findByText(/The account or watchtower delay changed/);
+    expect(signer.signAction).not.toHaveBeenCalled();
+    expect(props.onSent).not.toHaveBeenCalled();
+  });
+
+  it("warns about replacement and refuses to sign if a pending same-policy cancellation activates", async () => {
+    const signer = signerMock();
+    // At review time (1050), the five-minute wait to replace it has passed but activation is still ahead.
+    const account = accountJson(null, 1, {
+      ...pending, requested_at: "600", own_due_at: "1200", expected_activation_at: "1200",
+    });
+    const props = sheetProps(signer, alone, account);
+    render(<PolicySheet {...props} cancelTransfers={[{ to: TOWER, amount: "10" }]} />);
+    await screen.findByText("This also replaces your pending policy change.");
+    // Activation clears the pending change without changing the policy or the nonce.
+    account.policy_state.pending_change = null;
+    click("Sign and cancel all");
+    await screen.findByText(/The account or watchtower delay changed/);
+    expect(signer.signAction).not.toHaveBeenCalled();
+    expect(props.onSent).not.toHaveBeenCalled();
+  });
+
   it("uses an unchanged proposal to cancel and co-signs when the row requires it", async () => {
     const signer = signerMock();
     const onSent = renderSheet(signer, guarded, accountJson(GUARDIAN, 1));

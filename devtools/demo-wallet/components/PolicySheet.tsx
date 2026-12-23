@@ -1,5 +1,6 @@
 "use client";
 
+import { CancellationReview } from "./CancellationReview";
 import { Countdown } from "./Countdown";
 import { ExplorerLink } from "./ExplorerLink";
 import { CopyFull } from "./Copy";
@@ -49,7 +50,7 @@ import {
   type NodeApi,
   withOwnerKey,
 } from "@/lib/nodeApi";
-import { type SentTransaction, describeSent, utcTime } from "@/lib/sentLog";
+import { type SentTransaction, type SentTransfer, describeSent, utcTime } from "@/lib/sentLog";
 import type { ActionPreview, ReviewPreview, ActionRequest, PolicyView, Triplet } from "@/lib/signer/protocol";
 import type { SignerClient } from "@/lib/signer/signerClient";
 
@@ -61,6 +62,8 @@ import { FaultPicker } from "./FaultPicker";
 import { NodeAnswer } from "./NodeAnswer";
 
 interface PolicySheetProps {
+  /** Present when Activity opened the sheet, updated as transfers leave the queue. */
+  cancelTransfers?: SentTransfer[] | undefined;
   guardians?: GuardianWallet | undefined;
   api: NodeApi;
   signer: SignerClient;
@@ -104,10 +107,11 @@ interface Review {
   plan: SigningPlan;
   draft: ChangeDraft;
   before: PolicyView;
-  cancelOnly: boolean;
+  mode: "change" | "cancel" | "cancelAll";
   lines: string[];
   /** How long it waits, in seconds, under the policy in force. */
   delaySeconds: number;
+  watcherDelayLevel: number | undefined;
   /** The head's timestamp when it was reviewed: the earliest its block can be stamped. */
   now: number;
   /** Whether it replaces a change that waits. */
@@ -155,7 +159,7 @@ export function PolicySheet(props: PolicySheetProps) {
 function PolicyEditor(props: PolicySheetProps) {
   const policyState = props.myAccount.policyState;
   const inForce = withOwnerKey(policyState.inForce, props.me.keySlot);
-  const [section, setSection] = useState<Section>("Rules");
+  const [section, setSection] = useState<Section>(props.cancelTransfers ? "Cancel transfers" : "Rules");
   const [kind, setKind] = useState<RuleKind>("transferTriplets");
   const [editing, setEditing] = useState<RuleEdit>();
   const [info, setInfo] = useState(false);
@@ -182,7 +186,8 @@ function PolicyEditor(props: PolicySheetProps) {
   const [numAddedKeys, setNumAddedKeys] = useState(0);
   const [choice, setChoice] = useState({ primary: props.scheme, backup: "" });
   const [index, setIndex] = useState(defaultIndex);
-  const [step, setStep] = useState<Step>({ kind: "form", error: undefined, busy: false });
+  const directReview = props.cancelTransfers !== undefined && inForce.changePolicyTriplets.length === 1;
+  const [step, setStep] = useState<Step>({ kind: "form", error: undefined, busy: directReview });
   const [pickedFault, setFault] = useState<ChangeFaultId>("none");
   const fault = props.checksOff ? pickedFault : "none";
   const faultLabel = CHANGE_FAULTS.find(item => item.id === fault)?.label;
@@ -262,13 +267,22 @@ function PolicyEditor(props: PolicySheetProps) {
     setStep({ kind: "form", error: undefined, busy: false });
   }
 
+  // Open the single-rule review once. Polls and Strict Mode must not start another quote.
+  const startReview = useRef(directReview);
+  useEffect(() => {
+    if (!startReview.current) return;
+    startReview.current = false;
+    void review();
+  }, []);
+
   async function review() {
     const fail = (error: string) => setStep({ kind: "form", error, busy: false });
     setStep({ kind: "form", error: undefined, busy: true });
     const warnings: string[] = [];
     try {
       const { timestamp: now, hash } = await props.api.head();
-      const mine = await props.api.account(props.me.address, hash);
+      const cancelAll = mode === "cancel" && props.cancelTransfers !== undefined && fault === "none";
+      const mine = await props.api.account(props.me.address, hash, cancelAll && policy.watchers.length > 0);
       const current = mine.policyState;
       if (JSON.stringify(withOwnerKey(current.inForce, props.me.keySlot)) !== JSON.stringify(policy)) {
         return fail("The policy changed. Reopen Policy to review the current rules.");
@@ -326,12 +340,13 @@ function PolicyEditor(props: PolicySheetProps) {
         review: {
           draft,
           before: policy,
-          cancelOnly: mode === "cancel",
+          mode: cancelAll ? "cancelAll" : mode,
           lines: [
             ...describeChange(draft.proposedPolicy, labelOf),
             ...(newKeys.length === 0 ? [] : [newKeysLine(choice.primary, numNewKeys, rotate, choice.backup)]),
           ],
           delaySeconds: DELAY_SECONDS[policy.changePolicyTriplets[draft.tripletIndex]?.delayLevel ?? 0]!,
+          watcherDelayLevel: mine.watcherDelayLevel,
           now,
           replaces: pending !== undefined,
           preview,
@@ -367,6 +382,14 @@ function PolicyEditor(props: PolicySheetProps) {
     if (review.preview.signersPending) return;
     setStep({ kind: "signing", review });
     try {
+      if (review.mode === "cancelAll") {
+        const latest = await props.api.account(props.me.address, undefined, review.before.watchers.length > 0);
+        if (latest.nonce !== review.draft.nonce || latest.watcherDelayLevel !== review.watcherDelayLevel ||
+            (latest.policyState.pendingChange !== undefined) !== review.replaces ||
+            JSON.stringify(withOwnerKey(latest.policyState.inForce, props.me.keySlot)) !== JSON.stringify(review.before)) {
+          throw new Error("The account or watchtower delay changed. Review the cancellation again.");
+        }
+      }
       const signed = await review.plan.sign(approval);
       const sentAt = Date.now();
       const submit = () => props.api.submitSigned(tamperRaw(review.fault, signed.raw), signed.hash);
@@ -394,6 +417,7 @@ function PolicyEditor(props: PolicySheetProps) {
         answer,
         status: undefined,
         change: review.lines,
+        ...(review.mode === "cancelAll" ? { cancellation: true } : {}),
         fault: review.fault === "none" ? undefined : CHANGE_FAULTS.find((each) => each.id === review.fault)?.label,
         ...(review.draft.signingMode === "both" ? { coSignedBy: review.plan.guardian?.label } : {}),
       };
@@ -408,6 +432,13 @@ function PolicyEditor(props: PolicySheetProps) {
     } catch (error) {
       setStep({ kind: "form", error: errorText(error), busy: false });
     }
+  }
+
+  if (directReview && mode === "cancel" && step.kind === "form" && step.busy) {
+    return <Frame editing={false}>
+      <h2 id="policy-title">Checking cancellation…</h2>
+      <div className="sheet-actions"><button className="btn" onClick={props.onClose}>Back</button></div>
+    </Frame>;
   }
 
   return (
@@ -710,7 +741,10 @@ function PolicyEditor(props: PolicySheetProps) {
                   {changes || "No"} {changes === 1 ? "change" : "changes"}
                 </span>
               )}
-              <button className="btn" onClick={() => (mode === "cancel" ? navigate("Rules") : props.onClose())}>
+              <button
+                className="btn"
+                onClick={() => mode === "cancel" && !props.cancelTransfers ? navigate("Rules") : props.onClose()}
+              >
                 {mode === "cancel" ? "Back" : "Cancel"}
               </button>
               <button
@@ -775,11 +809,13 @@ function PolicyEditor(props: PolicySheetProps) {
       {(step.kind === "review" || step.kind === "signing") && (
         <ReviewStep
           review={step.review}
+          cancelTransfers={step.review.mode === "cancelAll" ? props.cancelTransfers : undefined}
           account={props.me.label}
           labelOf={labelOf}
           signing={step.kind === "signing"}
           scheme={step.review.signingScheme}
-          onBack={() => setStep({ kind: "form", error: undefined, busy: false })}
+          onBack={directReview && step.review.mode === "cancelAll" ? props.onClose
+            : () => setStep({ kind: "form", error: undefined, busy: false })}
           onPreview={(preview) => setStep({ kind: "review", review: { ...step.review, preview } })}
           onConfirm={(approval) => confirm(step.review, approval)}
         />
@@ -897,6 +933,7 @@ export function PendingNote(props: {
 }
 
 function ReviewStep(props: {
+  cancelTransfers?: SentTransfer[] | undefined;
   account: string;
   labelOf: (address: string) => string;
   review: Review;
@@ -914,26 +951,39 @@ function ReviewStep(props: {
   const authorizer = review.before.changePolicyTriplets[review.draft.tripletIndex];
   return (
     <>
-      <PolicyComparison
-        account={props.account}
-        cancelOnly={review.cancelOnly}
-        before={review.before}
-        after={review.draft.proposedPolicy}
-        labelOf={props.labelOf}
-      />
-      <div className="note warn policy-warning">
-        <Icon name="alert" size={17} />
-        <div>
-          <strong>This cancels all waiting transfers.</strong>
-          <p>
-            {authorizer && <>Current rule · {describeRule(authorizer)}. </>}
-            {review.delaySeconds === 0
-              ? "It can take effect in the inclusion block. A watchtower alert can delay activation."
-              : `It waits ${formatDuration(review.delaySeconds)} from the block that includes it: due at ${utcTime(earliestDue)} at the earliest. Until then the node refuses this account's transfers.`}
-            {review.replaces && " It replaces the change that waits."}
-          </p>
-        </div>
-      </div>
+      {props.cancelTransfers && authorizer ? (
+        <CancellationReview
+          account={review.plan.owner}
+          transfers={props.cancelTransfers}
+          labelOf={props.labelOf}
+          rule={authorizer}
+          watcherDelayLevel={review.watcherDelayLevel}
+          replaces={review.replaces}
+        />
+      ) : (
+        <>
+          <PolicyComparison
+            account={props.account}
+            cancelOnly={review.mode !== "change"}
+            before={review.before}
+            after={review.draft.proposedPolicy}
+            labelOf={props.labelOf}
+          />
+          <div className="note warn policy-warning">
+            <Icon name="alert" size={17} />
+            <div>
+              <strong>This cancels all waiting transfers.</strong>
+              <p>
+                {authorizer && <>Current rule · {describeRule(authorizer)}. </>}
+                {review.delaySeconds === 0
+                  ? "It can take effect in the inclusion block. A watchtower alert can delay activation."
+                  : `It waits ${formatDuration(review.delaySeconds)} from the block that includes it: due at ${utcTime(earliestDue)} at the earliest. Until then the node refuses this account's transfers.`}
+                {review.replaces && " It replaces the change that waits."}
+              </p>
+            </div>
+          </div>
+        </>
+      )}
       <dl className="facts">
         <FeeEstimate preview={preview} />
       </dl>
@@ -982,7 +1032,8 @@ function ReviewStep(props: {
       )}
       <SigningActions
         plan={review.plan} onPreview={props.onPreview} signing={props.signing} unchecked={unchecked}
-        disabled={!preview.signersPending && !covered && !unchecked}
+        cancelAll={review.mode === "cancelAll"}
+        disabled={props.cancelTransfers?.length === 0 || (!preview.signersPending && !covered && !unchecked)}
         scheme={props.scheme} onBack={props.onBack} onConfirm={props.onConfirm}
       />
     </>

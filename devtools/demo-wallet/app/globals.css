@@ -523,6 +523,25 @@ input:focus-visible {
   font-weight: 620;
   color: var(--fg2);
 }
+.delayed-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 0 1px;
+}
+.activity .delayed-heading h3 {
+  padding: 0;
+}
+.delayed-heading .btn.link {
+  min-height: 40px;
+  gap: 6px;
+  font-size: 13px;
+}
+.delayed-heading .btn.link:hover:not(:disabled) {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
 .rows + h3 {
   border-top: 1px solid var(--line);
 }

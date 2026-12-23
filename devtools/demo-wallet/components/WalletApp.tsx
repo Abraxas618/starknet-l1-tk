@@ -20,7 +20,7 @@ import {
   randomSeedHex,
   withWatched,
 } from "@/lib/accounts";
-import { activityOf, ownRowHashes } from "@/lib/activity";
+import { activityOf, ownRowHashes, waitingTransfer } from "@/lib/activity";
 import { formatAmount, formatStrkValue, formatDelta } from "@/lib/amounts";
 import { type BalanceChange, type BalanceSnapshot, type TrackedBalance, recoverBalance, rewindBalance, withSnapshot } from "@/lib/balanceHistory";
 import {
@@ -157,7 +157,7 @@ export function WalletApp() {
     [replacedPoliciesText],
   );
   const [sent, setSent] = useState<SentTransaction[]>([]);
-  const [sheet, setSheet] = useState<"send" | "receive" | "mint" | "policy" | "alert" | "recover" | "approve">();
+  const [sheet, setSheet] = useState<"send" | "receive" | "mint" | "policy" | "cancel" | "alert" | "recover" | "approve">();
   // Resolve legacy labels for pending changes, even with the sheet closed.
   const [fundedLabels, setFundedLabels] = useState<ReadonlyMap<string, number>>(new Map());
 
@@ -1175,7 +1175,10 @@ export function WalletApp() {
                   <div className="pending-line" role="status">
                     <Icon name="clock" size={18} />
                     <span>
-                      <strong>{submitted.kind === "transfer" ? "Transfer" : submitted.kind === "alert" ? "Alert" : "Policy change"} pending</strong>
+                      <strong>
+                        {submitted.kind === "transfer" ? "Transfer" : submitted.kind === "alert" ? "Alert"
+                          : submitted.cancellation ? "Cancellation" : "Policy change"} pending
+                      </strong>
                       <span>{submitted.change?.find((line) => line.startsWith("Guardian · "))?.concat(" · ")}
                         {submitted.answer.kind === "unconfirmed" ? "Submission unconfirmed" : "Waiting for inclusion"}</span>
                     </span>
@@ -1230,6 +1233,7 @@ export function WalletApp() {
           {active !== undefined && (
             <ActivityList
               items={activity}
+              onCancelAll={ready && !waiting && myAccount ? () => setSheet("cancel") : undefined}
               incompleteThrough={myTracked?.incompleteThrough}
               sender={myAccount}
               headHeight={head?.height}
@@ -1374,13 +1378,16 @@ export function WalletApp() {
         />
       )}
 
-      {sheet === "policy" &&
+      {(sheet === "policy" || sheet === "cancel") &&
         current !== undefined &&
         myAccount !== undefined &&
         head !== undefined &&
         signer !== undefined &&
         network !== undefined && (
           <PolicySheet
+            cancelTransfers={sheet === "cancel"
+              ? activity.flatMap((item) => waitingTransfer(item)?.transfers ?? [])
+              : undefined}
             guardians={guardians}
             guardianChoices={ownAccounts.map((account) => account.address)}
             watcherChoices={ownAccounts.filter((account) => account.address !== current.address).map((account) => account.address)}

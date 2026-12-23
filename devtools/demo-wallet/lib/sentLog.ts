@@ -54,6 +54,8 @@ export interface SentTransaction {
   waits?: boolean;
   /** What a policy change sets, one line per field, as the wallet described it when it was sent. */
   change?: string[];
+  /** The user resubmitted the policy from Activity to cancel waiting transfers. */
+  cancellation?: boolean;
   /** The level an alert raises the watchtower's alert to. */
   alertLevel?: number;
   /** The guardian that co-signed it, as the wallet names it; absent for one the owner signed alone. */
@@ -100,6 +102,7 @@ export function mergeSends(older: SentTransaction, newer: SentTransaction): Sent
     // the entry neither loses its height nor holds the account's nonce until the next poll.
     status: winner.status ?? (older.status?.kind === "included" ? older.status : undefined),
     fault: winner.fault,
+    cancellation: winner.cancellation,
     sentAt: Math.min(older.sentAt, newer.sentAt),
   };
 }

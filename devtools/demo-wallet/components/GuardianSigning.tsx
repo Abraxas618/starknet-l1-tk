@@ -70,6 +70,7 @@ export function SigningActions(props: {
   signing: boolean;
   disabled: boolean;
   unchecked: boolean;
+  cancelAll?: boolean;
   scheme?: string;
   onBack: () => void;
   onConfirm: (approval?: string) => void;
@@ -102,7 +103,7 @@ export function SigningActions(props: {
     if (props.unchecked) return "Send unchecked";
     if (approval) return alone ? "Submit approval" : "Sign & send";
     if (alone) return "Sign as the guardian";
-    if (numKeys === 1) return "Confirm";
+    if (numKeys === 1) return props.cancelAll ? "Sign and cancel all" : "Confirm";
     return numKeys === 2 && guardian ? "Sign with both keys" : `Sign with ${numKeys} keys`;
   }
   return (

@@ -153,6 +153,15 @@ describe("withSent", () => {
     expect(isOpen(retried as SentTransaction)).toBe(true);
   });
 
+  it("keeps the cancellation label with the winning attempt at the same policy change", () => {
+    const manual = sent("0x1", { kind: "change", transfers: [], amount: "0" });
+    const cancelAll = { ...manual, cancellation: true };
+    expect(withSent([manual], cancelAll)[0]?.cancellation).toBe(true);
+    expect(withSent([cancelAll], manual)[0]).toEqual(manual);
+    const refused = { kind: "refused", reason: "Pool full", code: "POOL_FULL" } as const;
+    expect(withSent([cancelAll], { ...manual, answer: refused })[0]?.cancellation).toBe(true);
+  });
+
   it("keeps the fault with the answer it brought, since a broken copy shares the body's hash", () => {
     const broken = sent("0x1", {
       sentAt: 10,
