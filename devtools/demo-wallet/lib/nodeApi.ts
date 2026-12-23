@@ -914,6 +914,7 @@ export function parseNetwork(value: unknown): NetworkInfo {
   if (schemes === undefined) {
     throw new NodeApiError(-32603, "expected supported signature scheme names in increasing wire order", record.schemes);
   }
+  const fundedAccounts = field(record, "fundedAccounts");
   const apiVersion = field(record, "apiVersion");
   if (typeof apiVersion !== "string") {
     throw new NodeApiError(-32603, "the node's API version is not a string", apiVersion);
@@ -926,7 +927,7 @@ export function parseNetwork(value: unknown): NetworkInfo {
     txVersions,
     blockIntervalSeconds: asDecimalNumber(field(record, "blockIntervalSeconds"), "block interval"),
     maxFutureTimestampSeconds: asDecimalNumber(field(record, "maxFutureTimestampSeconds"), "future timestamp bound"),
-    fundedAccounts: optionalDecimalNumber(field(record, "fundedAccounts")),
+    fundedAccounts: fundedAccounts === null ? undefined : asDecimalNumber(fundedAccounts, "number of funded accounts"),
     nodeCommit: optionalString(field(record, "nodeCommit")),
     feeParams: parseFeeParams(field(record, "feeParams")),
   };

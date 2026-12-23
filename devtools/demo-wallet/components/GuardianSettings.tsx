@@ -17,7 +17,8 @@ interface SettingsProps {
   form: PolicyForm;
   checksOff: boolean;
   choices: string[];
-
+  /** Whether the network has demo accounts, which a number names in place of an address. */
+  hasDemoAccounts: boolean;
   resolveIndex: (index: number) => Promise<string>;
   labelOf: (address: string) => string;
   onChange: (patch: Partial<PolicyForm>) => void;
@@ -37,7 +38,7 @@ export function GuardianSettings(props: SettingsProps) {
   const [error, setError] = useState("");
   const [resolved, setResolved] = useState<Guardian>();
   // Keep the preset only for restored legacy selections until their owner switches away.
-  const preset = me.setup;
+  const preset = props.hasDemoAccounts ? me.setup : undefined;
   const transfers = form.transferTriplets.filter((r) => r.guardianRequired).length;
   const changes = form.changePolicyTriplets.filter((r) => r.guardianRequired).length;
   const rules = () => {
@@ -75,7 +76,7 @@ export function GuardianSettings(props: SettingsProps) {
   async function choose(input: string, applyPreset = false) {
     setBusy(true);
     try {
-      const parsed = parseRecipient(input);
+      const parsed = parseRecipient(input, props.hasDemoAccounts);
       if (parsed.kind === "invalid") throw new Error(parsed.reason);
       const next = parsed.kind === "index" ? await props.resolveIndex(parsed.index) : parsed.address;
       if (me.address === next && !props.checksOff) throw new Error(me.label + " cannot be its own guardian.");

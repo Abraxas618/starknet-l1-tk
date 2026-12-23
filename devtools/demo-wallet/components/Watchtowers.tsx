@@ -39,6 +39,8 @@ interface WatchtowerProps {
   suggestions: string[];
 
   labelOf: (address: string) => string;
+  /** Whether the network has demo accounts, which a number names in place of an address. */
+  hasDemoAccounts: boolean;
   resolveIndex: (index: number) => Promise<string>;
   query: string;
   setQuery: (text: string) => void;
@@ -51,6 +53,7 @@ export function Watchtowers({
   suggestions,
 
   labelOf,
+  hasDemoAccounts,
   resolveIndex,
   query,
   setQuery,
@@ -67,7 +70,7 @@ export function Watchtowers({
   const input = useRef<HTMLInputElement>(null);
   const full = watchers.length >= MAX_WATCHERS + Number(checksOff);
   const trimmed = query.trim();
-  const parsed = parseRecipient(trimmed.replace(/^account\s+/i, ""));
+  const parsed = parseRecipient(trimmed.replace(/^account\s+/i, ""), hasDemoAccounts);
   const choices = suggestions.filter(
     (address) =>
       parsed.kind !== "address" && !watchers.includes(address) &&

@@ -39,7 +39,7 @@ import {
   headHealth,
   withBlocks,
 } from "@/lib/chain";
-import { DEMO_ACCOUNTS } from "@/lib/faucet";
+import { DEMO_ACCOUNTS, hasDemoAccounts } from "@/lib/faucet";
 import { configuredFaucet } from "@/lib/faucetApi";
 import {
   type AccountState,
@@ -196,7 +196,9 @@ export function WalletApp() {
   const [pickedScheme, setPickedScheme] = useState<string>();
   const newKeyScheme = pickedScheme !== undefined && network?.schemes.includes(pickedScheme) ? pickedScheme : scheme;
 
-  const people = network === undefined ? undefined : DEMO_ACCOUNTS;
+  const people = network !== undefined && hasDemoAccounts(network) ? DEMO_ACCOUNTS : undefined;
+  // Without a faucet service, account 0 pays a mint. Until the network is read, it may have one.
+  const canMint = network === undefined || people !== undefined || faucet !== undefined;
   useEffect(() => {
     if (signer === undefined || network === undefined || people === undefined) return;
     let live = true;
@@ -333,7 +335,7 @@ export function WalletApp() {
         } else {
           // Keep a previously selected shared account active until the user switches away.
           // Drop invalid choices, including the faucet, so the next load cannot reopen them.
-          if (people !== undefined && !people.pickable.includes(choice.index)) {
+          if (!people?.pickable.includes(choice.index)) {
             const choiceKey = storeKey("choice");
             if (choiceKey !== undefined) removeStored(choiceKey);
             if (!cancelled) setChoice(undefined);
@@ -990,7 +992,8 @@ export function WalletApp() {
   }
 
   async function resolveAccount(input: string): Promise<WatchedEntry> {
-    const parsed = parseRecipient(input);
+    // Until the network is read, a number may name an account: below, the person is told to try again.
+    const parsed = parseRecipient(input, network === undefined || people !== undefined);
     if (parsed.kind === "invalid") throw new Error(parsed.reason);
     if (parsed.kind === "address") return { address: parsed.address, index: undefined };
     if (signer === undefined || network === undefined) throw new Error("The signer is not ready yet.");
@@ -1073,7 +1076,7 @@ export function WalletApp() {
           <div className="checks-band" role="status">
             <Icon name="alert" size={14} />
             <span>
-              Checks off. Faults can be signed and submitted. Mint stays checked. Reload to reset.
+              Checks off. Faults can be signed and submitted, except in Mint. Reload to reset.
             </span>
             <button className="btn link" onClick={() => setChecksOff(false)}>
               Turn on
@@ -1140,6 +1143,7 @@ export function WalletApp() {
               choice={choice}
               active={current}
               canCreate={loaded && signer !== undefined && network !== undefined}
+              canMint={canMint}
               creatingAccount={creatingAccount}
               schemes={network?.schemes ?? []}
               newKeyScheme={newKeyScheme}
@@ -1163,7 +1167,7 @@ export function WalletApp() {
                   {myAccount === undefined ? (
                     <span className="label">Reading the account…</span>
                   ) : !myAccount.exists ? (
-                    <span className="label">No on-chain record yet. Use Mint to add tokens.</span>
+                    <span className="label">No on-chain record yet.{canMint && " Use Mint to add tokens."}</span>
                   ) : lastChange && (
                     <span className="label">
                       <span className="num">{formatDelta(BigInt(lastChange.delta))}</span>
@@ -1178,9 +1182,9 @@ export function WalletApp() {
                   <AlertNote alert={myAccount.alert} />
                 )}
                 {myAccount !== undefined && <FollowedAlertsNote account={myAccount} labelOf={labelOf} />}
-                {myAccount?.exists && myAccount.balance === "0" && (
+                {canMint && myAccount?.exists && myAccount.balance === "0" && (
                   <p className="note" style={{ marginTop: 16, marginBottom: 0 }}>
-                    Use Mint to add tokens from the devnet&apos;s faucet.
+                    Use Mint to add tokens from the faucet.
                   </p>
                 )}
                 {submitted && (
@@ -1208,14 +1212,16 @@ export function WalletApp() {
                     <Icon name="in" />
                     Receive
                   </button>
-                  <button
-                    className={myAccount?.balance === "0" ? "btn primary" : "btn"}
-                    onClick={() => setSheet("mint")}
-                    disabled={!ready || myAccount === undefined}
-                  >
-                    <Icon name="plus" />
-                    Mint
-                  </button>
+                  {canMint && (
+                    <button
+                      className={myAccount?.balance === "0" ? "btn primary" : "btn"}
+                      onClick={() => setSheet("mint")}
+                      disabled={!ready || myAccount === undefined}
+                    >
+                      <Icon name="plus" />
+                      Mint
+                    </button>
+                  )}
                   <button
                     className="btn"
                     onClick={() => setSheet("policy")}
@@ -1370,6 +1376,7 @@ export function WalletApp() {
           me={current}
           myAccount={myAccount}
           submission={submitted}
+          hasDemoAccounts={people !== undefined}
           checksOff={checksOff}
           onClose={() => setSheet(undefined)}
           onSent={(entry) => setSent((previous) => withSent(previous, entry))}
@@ -1426,6 +1433,7 @@ export function WalletApp() {
             me={current}
             myAccount={myAccount}
             submission={submitted}
+            hasDemoAccounts={people !== undefined}
             checksOff={checksOff}
             labelOf={labelOf}
             onClose={() => setSheet(undefined)}
@@ -1542,6 +1550,11 @@ function AccountChooser(props: {
   choice: AccountChoice | undefined;
   active: ActiveAccount | undefined;
   canCreate: boolean;
+  /**
+   * Whether to offer Mint: a faucet service or the demo account 0 can pay it, or the network, which
+   * says whether it has demo accounts, is not read yet.
+   */
+  canMint: boolean;
   creatingAccount: boolean;
   /** The schemes the network accepts; empty until the node says. */
   schemes: string[];
@@ -1592,7 +1605,7 @@ function AccountChooser(props: {
           <AccountTile badge="M1" />
           <h2>Start with an account</h2>
         </div>
-        <p>Your key stays in this browser. Use Mint to add tokens.</p>
+        <p>Your key stays in this browser.{props.canMint && " Use Mint to add tokens."}</p>
         {props.schemes.length > 1 && (
           <SchemeSelect id="new-scheme" label="Signature scheme" schemes={props.schemes}
             value={props.newKeyScheme} onChange={props.onNewKeyScheme} />

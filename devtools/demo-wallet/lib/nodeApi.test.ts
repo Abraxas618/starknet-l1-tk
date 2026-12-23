@@ -167,7 +167,12 @@ describe("response formats in docs/API.md", () => {
     for (const block_interval_seconds of [60, "060", "9007199254740993"]) {
       expect(() => parseNetwork({ ...network, block_interval_seconds })).toThrow(/the node's block interval is/);
     }
-    // The funded accounts alone may be absent: `null` off a devnet.
+    // Only null says that the network has no demo accounts.
+    for (const funded_accounts of [undefined, 2, "02", "many"]) {
+      expect(() => parseNetwork({ ...network, funded_accounts })).toThrow(
+        "the node's number of funded accounts is not a whole number in decimal",
+      );
+    }
     expect(parseNetwork({ ...network, funded_accounts: null }).fundedAccounts).toBeUndefined();
   });
 

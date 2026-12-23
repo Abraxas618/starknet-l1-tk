@@ -89,6 +89,8 @@ interface PolicySheetProps {
   myAccount: AccountState;
   /** A submission from this wallet still awaiting inclusion for this account. */
   submission?: Pick<SentTransaction, "nonce" | "status"> | undefined;
+  /** Whether the network has demo accounts, which a number names in place of an address. */
+  hasDemoAccounts: boolean;
   /** Whether the wallet's checks are off: it then sends what it would stop, with a fault if one is picked. */
   checksOff: boolean;
   /** How the wallet names an address: "Account 504", or its short form. */
@@ -585,7 +587,7 @@ function PolicyEditor(props: PolicySheetProps) {
                   setQuery={setQuery}
                   suggestions={props.watcherChoices}
                   labelOf={labelOf}
-
+                  hasDemoAccounts={props.hasDemoAccounts}
                   resolveIndex={resolveIndex}
                 />
               )}
@@ -594,7 +596,7 @@ function PolicyEditor(props: PolicySheetProps) {
                   <GuardianSettings
                     wallet={props.guardians} me={props.me} form={form} checksOff={props.checksOff}
                     choices={props.guardianChoices ?? props.watcherChoices}
-                    resolveIndex={resolveIndex} labelOf={labelOf}
+                    hasDemoAccounts={props.hasDemoAccounts} resolveIndex={resolveIndex} labelOf={labelOf}
                     onChange={(patch) => setForm((previous) => ({ ...previous, ...patch }))}
                     onRules={(kind) => { setKind(kind); navigate("Rules"); }}
                     query={guardianQuery} setQuery={setGuardianQuery} picking={picking} setPicking={setPicking}

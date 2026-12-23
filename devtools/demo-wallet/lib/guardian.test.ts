@@ -4,6 +4,7 @@ import { guardianWallet, prepareSigning, reviewRequest } from "./guardian";
 import { type AccountState, type NetworkInfo, type NodeApi, initialPolicy, withOwnerKey } from "./nodeApi";
 import { type ActionRequest, paymentAction, type TransactionView } from "./signer/protocol";
 import type { SignerClient } from "./signer/signerClient";
+import { networkKey } from "./storage";
 
 const hex = (byte: string) => "0x" + byte.repeat(32);
 const scheme = "SLH-BLAKE2s-128s";
@@ -396,5 +397,35 @@ describe("several keys per role", () => {
     await expect(reviewRequest(oneKeyGuardianWallet, file(), { ...me, address })).rejects.toThrow(
       "This wallet does not hold the 2 active keys the selected guardian signs with.",
     );
+  });
+});
+
+describe("guardianWallet", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["loads the key on a devnet", 2, [{ kind: "funded", network: 1, schemes: [scheme], index: 0 }]],
+    ["loads no key on a network without demo accounts", undefined, []],
+  ])("%s for a labelled, given or remembered account number", async (_where, fundedAccounts, tried) => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (name: string) => stored.get(name) ?? null, setItem: (name: string, text: string) => stored.set(name, text) },
+    });
+    const { api, signer } = fixture();
+    const here = { ...network, fundedAccounts };
+    const loadKey = vi.spyOn(signer, "loadKey");
+    const labelled = guardianWallet(api, signer, here, new Map([[address, 0]]), [], []);
+    const unlabelled = guardianWallet(api, signer, here, new Map(), [], []);
+    const loaded = () => [...new Set(loadKey.mock.calls.splice(0).map(([ref]) => JSON.stringify(ref)))].map((ref) => JSON.parse(ref));
+
+    await labelled.resolve(address);
+    expect(loaded()).toEqual(tried);
+    await unlabelled.resolve(address, 0);
+    expect(loaded()).toEqual(tried);
+    stored.set(networkKey(1, network.genesisHash, "guardian-" + address), "0");
+    await unlabelled.resolve(address);
+    expect(loaded()).toEqual(tried);
   });
 });

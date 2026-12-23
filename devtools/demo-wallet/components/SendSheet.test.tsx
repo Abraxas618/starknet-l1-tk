@@ -104,6 +104,7 @@ function renderSheet(
   myAccount: AccountState = polled,
   account: ActiveAccount = me,
   submission?: Pick<SentTransaction, "nonce" | "status">,
+  hasDemoAccounts = true,
 ) {
   render(
     <SendSheet
@@ -117,6 +118,7 @@ function renderSheet(
       myAccount={myAccount}
       feeParams={{ minPrice: "1", maxPrice: "10" }}
       submission={submission}
+      hasDemoAccounts={hasDemoAccounts}
       checksOff={checksOff}
       onClose={() => {}}
       onSent={onSent}
@@ -293,6 +295,22 @@ describe("SendSheet", () => {
       "This wallet already used this nonce. Submitting again may replace the earlier transaction.",
     );
     expect(signer.previewAction).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account number on a network without demo accounts, pasted or typed, and loads no key", async () => {
+    const loadKey = vi.fn<SignerClient["loadKey"]>();
+    renderSheet({ loadKey }, node(), vi.fn(), false, polled, me, undefined, false);
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Amount (STRK)"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByText("Enter an address.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste a list" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Transfers, one per line" }), { target: { value: `${recipient} 1\n#0 1` } });
+    fireEvent.click(screen.getByRole("button", { name: "Use these" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await screen.findByText("Transfer 2: Enter an address.");
+    expect(loadKey).not.toHaveBeenCalled();
   });
 
   it("combines repeated recipients and sorts before pricing, signing and recording", async () => {
@@ -871,6 +889,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
         me={me}
         myAccount={polled}
         feeParams={{ minPrice: "1", maxPrice: "10" }}
+        hasDemoAccounts
         checksOff={false}
         onClose={() => {}}
         onSent={() => {}}

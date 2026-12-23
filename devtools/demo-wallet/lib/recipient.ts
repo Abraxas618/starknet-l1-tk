@@ -5,14 +5,18 @@ export type RecipientInput =
   | { kind: "address"; address: string }
   | { kind: "invalid"; reason: string };
 
-/** Parses a full address or a legacy numeric index with an optional # prefix. */
-export function parseRecipient(text: string): RecipientInput {
+/**
+ * Parses a full address or, on a network that has demo accounts (`hasDemoAccounts`), a legacy
+ * numeric index with an optional # prefix.
+ */
+export function parseRecipient(text: string, hasDemoAccounts: boolean): RecipientInput {
   const trimmed = text.trim();
   if (trimmed === "") {
     return { kind: "invalid", reason: "Enter a full account address." };
   }
   const indexMatch = /^#?(\d{1,7})$/.exec(trimmed);
   if (indexMatch !== null) {
+    if (!hasDemoAccounts) return { kind: "invalid", reason: "Enter an address." };
     const index = Number(indexMatch[1]);
     if (index > DEMO_ACCOUNTS.last) {
       return { kind: "invalid", reason: "Enter a full account address." };

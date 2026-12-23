@@ -67,6 +67,8 @@ interface SendSheetProps {
   /** A submission from this wallet still awaiting inclusion for this account. */
   submission?: Pick<SentTransaction, "nonce" | "status"> | undefined;
   feeParams: FeeParams;
+  /** Whether the network has demo accounts, which a number names in place of an address. */
+  hasDemoAccounts: boolean;
   /**
    * Whether the wallet's checks are off: it then sends what it would stop, with a fault put in on
    * purpose if one is picked, and shows the node's answer against the one its rules give.
@@ -174,7 +176,7 @@ export function SendSheet(props: SendSheetProps) {
       const prefix = rows.length > 1 ? `Transfer ${index + 1}: ` : "";
       const amount = parseAmountInput(row.amount, props.checksOff);
       if ("error" in amount) return fail(prefix + describeAmountInputError(amount.error));
-      const input = parseRecipient(row.to);
+      const input = parseRecipient(row.to, props.hasDemoAccounts);
       if (input.kind === "invalid") return fail(prefix + input.reason);
       checked.push({ input, amount: amount.amount });
     }

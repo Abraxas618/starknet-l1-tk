@@ -1,4 +1,4 @@
-import { DEMO_ACCOUNTS } from "./faucet";
+import { DEMO_ACCOUNTS, hasDemoAccounts } from "./faucet";
 import {
   type ActiveAccount,
   type KeyRef,
@@ -102,7 +102,7 @@ export function guardianWallet(
       .reverse()
       .map(({ scheme, seed }) => ({ kind: "seed", scheme, seed }));
     if (account) keys.push({ kind: "seed", scheme: account.scheme, seed: account.seed });
-    if (Number.isSafeInteger(guess) && guess >= 0 && guess <= DEMO_ACCOUNTS.last) {
+    if (hasDemoAccounts(network) && Number.isSafeInteger(guess) && guess >= 0 && guess <= DEMO_ACCOUNTS.last) {
       const key = fundedKeyRef(network.networkId, network.schemes, guess);
       if ((await signer.loadKey(key)).address === address) {
         label = "Account " + guess;

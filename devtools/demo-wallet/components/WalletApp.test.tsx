@@ -57,6 +57,12 @@ let alerts: Record<string, { level: number; level_set_at: string }> = {};
 let failingAccounts = new Set<string>();
 /** Each signAction message `FundedKeysWorker` was sent, in order. */
 let signRequests: unknown[] = [];
+/** The index of each funded key `FundedKeysWorker` was asked for, in order. */
+let fundedIndexesLoaded: number[] = [];
+/** How many accounts the fake network funds at genesis; `null` off a devnet. */
+let fundedAccounts: string | null = "2";
+/** Whether every account has a record on the chain. */
+let accountExists = true;
 const FEE_PARAMS = {
   min_price: "1",
   max_price: "10",
@@ -216,6 +222,7 @@ class FundedKeysWorker extends SilentWorker {
       });
     }
     if (message.op === "loadKey" && message.key?.kind === "funded" && message.key.index !== undefined) {
+      fundedIndexesLoaded.push(message.key.index);
       const address = "0x" + message.key.index.toString(16).padStart(64, "0");
       const guardian = message.key.index % 2 === 1 ? "0x" + "0".repeat(64) : null;
       const setup = guardian && {
@@ -311,7 +318,7 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
         tx_versions: txVersions,
         block_interval_seconds: "60",
         max_future_timestamp_seconds: "60",
-        funded_accounts: "2",
+        funded_accounts: fundedAccounts,
         node_commit: null,
         fee_params: FEE_PARAMS,
       };
@@ -322,7 +329,7 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
       return {
         head: { hash: headHash, height: String(chainHead) },
         address: params?.address,
-        exists: true,
+        exists: accountExists,
         balance: accountBalance,
         nonce: "0", waiting_fees: "0",
         alert: alerts[String(params?.address)] ?? null,
@@ -383,6 +390,7 @@ describe("WalletApp", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.stubGlobal("Worker", SilentWorker);
+    vi.stubEnv("NEXT_PUBLIC_SPQ_FAUCET_URL", "");
     window.localStorage.clear();
     txVersions = [1];
     networkSchemes = ["slh_blake2s_128s"];
@@ -412,11 +420,15 @@ describe("WalletApp", () => {
     alerts = {};
     failingAccounts = new Set();
     signRequests = [];
+    fundedIndexesLoaded = [];
+    fundedAccounts = "2";
+    accountExists = true;
   });
   afterEach(() => {
     cleanup();
     history.replaceState(null, "", location.pathname);
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -1927,6 +1939,116 @@ describe("WalletApp", () => {
     await screen.findByText("0.00000000000025 STRK", {}, { timeout: 1_000 });
     expect(node.blockReadsInFlight).toBe(1);
   });
+
+  function renderWallet(networkGate?: Promise<void>) {
+    const { node, fetchImpl } = fakeNode(networkGate);
+    node.accountsDown = false;
+    vi.stubGlobal("fetch", fetchImpl);
+    render(<WalletApp />);
+  }
+
+  /** Renders the wallet acting as an account made in this browser, until its actions are ready. */
+  async function renderWithOwnAccount() {
+    const [account] = storeBrowserAccounts();
+    window.localStorage.setItem(
+      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      JSON.stringify({ kind: "own", address: account }),
+    );
+    renderWallet();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Policy" })).toHaveProperty("disabled", false));
+  }
+
+  describe.each([
+    ["an account on the chain", true, ["Use Mint to add tokens from the faucet."], []],
+    [
+      "an account not on the chain yet",
+      false,
+      ["No on-chain record yet. Use Mint to add tokens."],
+      ["No on-chain record yet."],
+    ],
+  ])("Mint for %s with no balance", (_account, exists, notesWithMint, notesWithoutMint) => {
+    beforeEach(() => {
+      accountExists = exists;
+      accountBalance = "0";
+    });
+
+    it.each([
+      ["is offered on a devnet without a faucet service", "2", undefined, 1],
+      ["is hidden without demo accounts or a faucet service", null, undefined, 0],
+      ["is offered without demo accounts by a faucet service", null, "https://faucet.test/v0", 1],
+    ])("%s", async (_name, funded, faucetUrl, numMintButtons) => {
+      fundedAccounts = funded;
+      if (faucetUrl !== undefined) vi.stubEnv("NEXT_PUBLIC_SPQ_FAUCET_URL", faucetUrl);
+      await renderWithOwnAccount();
+      expect(screen.queryAllByRole("button", { name: "Mint" })).toHaveLength(numMintButtons);
+      const notes = screen.queryAllByText(/No on-chain record|Use Mint/).map((note) => note.textContent);
+      expect(notes).toEqual(numMintButtons === 0 ? notesWithoutMint : notesWithMint);
+    });
+  });
+
+  describe("on a network without demo accounts", () => {
+    beforeEach(() => {
+      fundedAccounts = null;
+      vi.stubGlobal("Worker", FundedKeysWorker);
+    });
+
+    function findInExplorer(value: string) {
+      fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
+      const explorer = within(screen.getByRole("region", { name: "Chain" }));
+      fireEvent.click(explorer.getByRole("button", { name: "Account" }));
+      fireEvent.change(explorer.getByRole("textbox"), { target: { value } });
+      fireEvent.click(explorer.getByRole("button", { name: "Find account" }));
+      return explorer;
+    }
+
+    it("refuses account numbers in the watch list and the Explorer, and loads no demo key", async () => {
+      renderWallet();
+      await screen.findByRole("button", { name: /Block 10/ });
+      const watching = within(screen.getByRole("region", { name: "Watching" }));
+      fireEvent.change(watching.getByLabelText("Account to watch"), { target: { value: "0" } });
+      fireEvent.click(watching.getByRole("button", { name: "Watch" }));
+      await watching.findByText("Enter an address.");
+      await findInExplorer("#0").findByText("Enter an address.");
+      expect(fundedIndexesLoaded).toEqual([]);
+    });
+
+    it("drops a stored choice of a demo account without loading its key", async () => {
+      const choiceKey = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`;
+      window.localStorage.setItem(choiceKey, JSON.stringify({ kind: "funded", index: 503 }));
+      renderWallet();
+      await screen.findByRole("button", { name: /Block 10/ });
+      await waitFor(() => expect(window.localStorage.getItem(choiceKey)).toBeNull());
+      await screen.findByText("Start with an account");
+      expect(screen.queryByText(/Use Mint/)).toBeNull();
+      expect(fundedIndexesLoaded).toEqual([]);
+    });
+
+    it("refuses account numbers in Send and loads no demo key", async () => {
+      await renderWithOwnAccount();
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      fireEvent.change(screen.getByLabelText("To"), { target: { value: "0" } });
+      fireEvent.change(screen.getByLabelText("Amount (STRK)"), { target: { value: "0.000000000000000001" } });
+      fireEvent.click(screen.getByRole("button", { name: "Review" }));
+      await screen.findByText("Enter an address.");
+      expect(fundedIndexesLoaded).toEqual([]);
+    });
+
+    it("refuses account numbers in Policy and loads no demo key", async () => {
+      await renderWithOwnAccount();
+      fireEvent.click(screen.getByRole("button", { name: "Policy" }));
+      fireEvent.click(screen.getByRole("button", { name: "Security" }));
+      fireEvent.change(screen.getByLabelText("Guardian address"), { target: { value: "0" } });
+      fireEvent.click(screen.getByRole("button", { name: "Use" }));
+      await screen.findByText("Enter an address.");
+      expect(fundedIndexesLoaded).toEqual([]);
+    });
+
+    it("loads no key and does not refuse the number before the network is read", async () => {
+      renderWallet(new Promise(() => {}));
+      await findInExplorer("0").findByText("The signer is not ready yet.");
+      expect(fundedIndexesLoaded).toEqual([]);
+    });
+  });
 });
 
 describe("WalletApp with a faucet service", () => {
@@ -1964,6 +2086,9 @@ describe("WalletApp with a faucet service", () => {
     chainHead = 10;
     headHash = "0x" + "22".repeat(32);
     accountBalance = "250000";
+    accountExists = true;
+    fundedAccounts = "2";
+    fundedIndexesLoaded = [];
     signRequests = [];
     faucetAnswer = queued;
     payoutAnswerMs = 0;

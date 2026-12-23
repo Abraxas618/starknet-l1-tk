@@ -77,6 +77,10 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   the faucet and the simulator source. Other accounts start empty with one key,
   no guardian and no delay. A payment with one SLH-BLAKE2s-128s key to an existing
   recipient costs 52,660 gas without metadata and 53,172 with it.
+- **Demo account numbers.** On a devnet, a number from `0` to `511` names a demo account wherever
+  the wallet takes an address. Anyone can derive those accounts' keys. On a network whose
+  `spq_getNetwork.funded_accounts` is null, the wallet refuses every number, loads none of those
+  keys and does not offer the **Use Account 0 preset** of a guardian.
 - **Accounts made in the browser.** The wallet draws the seed with `crypto.getRandomValues`
   and stores it in this browser, with the address the seed gives. When the network accepts
   several signature schemes, pick one beside **Create an account** for the first account.
@@ -176,8 +180,9 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   [faucet service](../../docs/DEVNET.md#a-faucet) for a payout, once a day for each account. The
   service signs and pays, and the wallet asks it once per block interval how far the payout is until
   a block has it. The payout can move to another transaction, and Activity shows the current one.
-  Without the variable, Mint signs with the key of account 0, which anyone can derive, and
-  account 0 pays the fee. Mint sends 10 STRK by default and up to 1,000 STRK.
+  Without the variable, a network without demo accounts has no Mint. On a devnet, Mint then signs
+  with the key of account 0, which anyone can derive, and account 0 pays the fee. Mint sends
+  10 STRK by default and up to 1,000 STRK.
   Only one mint can use the next nonce. A busy faucet retries in the next block, up to
   five attempts. The faucet and account 1 (the simulator source) each start with
   10 billion STRK at genesis.
@@ -272,7 +277,7 @@ fund your new account.
 | Variable | What | Default |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SPQ_RPC_URL` | The node API's URL, which the browser calls | `http://127.0.0.1:9545/v0` |
-| `NEXT_PUBLIC_SPQ_FAUCET_URL` | The RPC URL of a faucet service (`…/v0`), which the browser calls for Mint | none: Mint signs with the devnet's faucet key |
+| `NEXT_PUBLIC_SPQ_FAUCET_URL` | The RPC URL of a faucet service (`…/v0`), which the browser calls for Mint | none: Mint signs with the devnet's faucet key, and is hidden on a network without demo accounts |
 | `NEXT_PUBLIC_NETWORK_LABEL` | The devnet's name in the top bar | `devnet` |
 | `NEXT_PUBLIC_SCHEME` | The scheme a new account's key is of until another is picked, when the network accepts it; otherwise its first. A rotation or recovery starts from the account's own scheme | `SLH-BLAKE2s-128s` |
 

@@ -9,7 +9,7 @@
  */
 
 import { STRK_DECIMALS } from "./amounts";
-import type { SubmitOutcome } from "./nodeApi";
+import type { NetworkInfo, SubmitOutcome } from "./nodeApi";
 
 const first = 500;
 const last = 511;
@@ -20,6 +20,14 @@ export const DEMO_ACCOUNTS = {
   faucet: 0,
   pickable: Array.from({ length: last - first + 1 }, (_, offset) => first + offset),
 };
+
+/**
+ * Whether `network` has the demo accounts, so that a number names one of them. Elsewhere the wallet
+ * takes no account number and derives none of these keys, since anyone can.
+ */
+export function hasDemoAccounts(network: Pick<NetworkInfo, "fundedAccounts">): boolean {
+  return network.fundedAccounts !== undefined;
+}
 
 /** Ten STRK covers hundreds of standard payments at the default minimum price. */
 export const DEFAULT_MINT_AMOUNT = 10n * 10n ** BigInt(STRK_DECIMALS);

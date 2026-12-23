@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActiveAccount, ReplacementKey } from "@/lib/accounts";
 import type { GuardianWallet } from "@/lib/guardian";
-import { type AccountState, type FeeParams, NodeApi, parseAccount } from "@/lib/nodeApi";
+import { type AccountState, type FeeParams, NodeApi, parseAccount, withOwnerKey } from "@/lib/nodeApi";
 import type { SentTransaction } from "@/lib/sentLog";
 import type { ActionPreview, SignedAction } from "@/lib/signer/protocol";
 import type { SignerClient } from "@/lib/signer/signerClient";
@@ -106,7 +106,7 @@ function sheetProps(
   signer: Partial<SignerClient>,
   account: ActiveAccount,
   nodeAccount: ReturnType<typeof accountJson>,
-  options: { checksOff?: boolean; error?: { code: number; message: string; data?: unknown } } = {},
+  options: { checksOff?: boolean; hasDemoAccounts?: boolean; error?: { code: number; message: string; data?: unknown } } = {},
 ) {
   const onSent = vi.fn<(sent: SentTransaction) => void>();
   const myAccount: AccountState = parseAccount(ME, nodeAccount);
@@ -124,6 +124,7 @@ function sheetProps(
     me: account,
     myAccount,
     checksOff: options.checksOff ?? false,
+    hasDemoAccounts: options.hasDemoAccounts ?? true,
     labelOf: (address: string) => (address === TOWER ? "Account 252" : address === GUARDIAN ? "Account 0" : address),
     onClose: () => {},
     onSent,
@@ -803,6 +804,26 @@ describe("PolicySheet", () => {
     expect(signer.previewAction.mock.calls[0]?.[1].action).toMatchObject({
       proposedPolicy: { watchers: ["0x" + "ab".repeat(32), "0x" + "ee".repeat(32)] },
     });
+  });
+
+  it("refuses account numbers and hides the preset on a network without demo accounts, and loads no key", async () => {
+    const signer = rotatingSignerMock();
+    const setup = withOwnerKey(parseAccount(ME, accountJson(GUARDIAN, 1)).policyState.inForce, alone.keySlot);
+    renderSheet(signer, { ...alone, setup }, accountJson(null, 0), { hasDemoAccounts: false });
+    click("Watchtowers");
+    const watchtower = screen.getByRole("combobox");
+    fireEvent.change(watchtower, { target: { value: "#0" } });
+    fireEvent.keyDown(watchtower, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe("Enter an address.");
+    fireEvent.change(watchtower, { target: { value: "" } });
+
+    click("Security");
+    expect(screen.queryByRole("button", { name: /Use Account 0 preset/ })).toBeNull();
+    const guardian = screen.getByLabelText("Guardian address");
+    fireEvent.change(guardian, { target: { value: "0" } });
+    fireEvent.keyDown(guardian, { key: "Enter" });
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter an address.");
+    expect(signer.loadKey).not.toHaveBeenCalled();
   });
 
   it("edits both sets of rules, rejects duplicates and authorizes under a current rule", async () => {
