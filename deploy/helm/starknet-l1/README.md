@@ -10,26 +10,30 @@ installed once in each, with a values file per cluster. In one cluster it deploy
 | The API | Served by the producer, behind a GKE Ingress (`api.ingress.enabled`) on the reserved global address `api.globalStaticIPName`, over plain HTTP unless `api.tls` is on. Its BackendConfig checks `GET /health` and attaches the Cloud Armor policy `api.cloudArmorPolicy` when set. |
 | The transaction simulator (`simulator.enabled`) | A StatefulSet that funds and signs payments between its own workers. |
 | The prover, its workers and a syncer (`prover.enabled`, off by default) | As `deploy/k8s/prover`; `prover.workers.spot` puts the workers on spot machines. |
+| A faucet (`faucet.enabled`, off by default) | A Deployment of one pod, in a namespace of its own, that pays test STRK through this cluster's API, behind a GKE Ingress of its own over HTTPS only and a Cloud Armor policy. See "The faucet". |
 | A PodMonitoring (`metrics.podMonitoring`) | Google Managed Prometheus scrapes every pod that serves metrics. |
 | The network's ConfigMap | From `network` and `ports`. |
 
-The pods start from the same entrypoint as `deploy/k8s` (`deploy/k8s/entrypoint.sh`). The chart
-gives the producer its number in `PRODUCER_NUMBER` and its peers in `PEERS`: the producers of
-the other clusters, `peers`. The other nodes get this cluster's producer and those same
-`peers`. The miner mines on the producer of its pod, at the default address of the mining calls.
+The pods, but for the faucet's, start from the same entrypoint as `deploy/k8s`
+(`deploy/k8s/entrypoint.sh`). The chart gives the producer its number in `PRODUCER_NUMBER` and
+its peers in `PEERS`: the producers of the other clusters, `peers`. The other nodes get this
+cluster's producer and those same `peers`. The miner mines on the producer of its pod, at the
+default address of the mining calls.
 
 ## Values
 
 Required, with no default. The render fails without them:
 
 - `images.<role>.repository` and `images.<role>.tag` for `producer`, and for `miner`,
-  `simulator` and `prover` when each is enabled. The syncer runs the `producer` image.
+  `simulator`, `prover` and `faucet` when each is enabled. The syncer runs the `producer` image.
 - `producer.number`: 1 to `network.producers`, a different one in every cluster.
 - `producer.p2pIP`: the reserved regional address of this cluster's producer.
 - `api.globalStaticIPName`, while `api.ingress.enabled` is on, and `api.tls.secretName` with
   `api.tls.enabled`. With `api.tls.clusterIssuer`, a cert-manager ClusterIssuer fills that Secret
   for `api.tls.hosts`, which it then requires.
-- `externalSecrets.store`, with `simulator.sourceKeySecret`.
+- `externalSecrets.store`, with `simulator.sourceKeySecret` or `faucet.enabled`.
+- `faucet.namespace`, `faucet.keySecret` and, under `faucet.ingress`, `globalStaticIPName`,
+  `cloudArmorPolicy`, `host` and `tlsSecretName`, with `faucet.enabled`.
 
 Usually set: `peers`, the `IPv4:port` P2P addresses of the other clusters' producers.
 
@@ -75,7 +79,8 @@ the simulator's accounts are no safer with it
 ([more](../../../docs/DEVNET.md#configure-a-simulator)).
 
 Leave `prover.enabled: false` in all clusters but one so only one prover handles
-each range.
+each range, and `faucet.enabled: false` in all but one: two faucets on one key take each other's
+nonces.
 
 The values files, with their addresses and names of cloud resources, belong in a private
 repository, not this one. `values.example.yaml` shows one with placeholders.
@@ -100,9 +105,9 @@ helm install <release> deploy/helm/starknet-l1 -n <namespace> -f <cluster values
 
 `helm upgrade` with the same arguments applies a change, but not one to a `storage` value:
 Kubernetes does not change a StatefulSet's volume claims, so that takes a new release, or the
-StatefulSet deleted with `--cascade=orphan` and the claims resized by hand. A change to the network ConfigMap
-restarts every pod. The resources are named after the release, so install one release per
-namespace.
+StatefulSet deleted with `--cascade=orphan` and the claims resized by hand. A change to the
+network ConfigMap restarts every pod but the faucet's, which does not read it. The resources are
+named after the release, so install one release per namespace.
 
 A release installed before the miner ran in the producer's pod keeps its API node's volume
 claim and the mining Secret it was given: delete them by hand after the upgrade. Its
@@ -112,6 +117,61 @@ what keeps it from an address outside the cluster.
 `ports.p2p` is gone too: the P2P port is 9000, and a values file that still sets it changes
 nothing. A release that sets a network rule (`id`, `scheme` and the like) needs
 `network.devnet: true` beside it: the values still apply, and keep it on its chain.
+
+## The faucet
+
+`faucet.enabled` deploys [`spq-faucet`](../../../docs/DEVNET.md#a-faucet), which pays 10 STRK to
+each address that asks, once a day. Anyone its firewall lets in can ask. Have these first:
+
+- The namespace `faucet.namespace`. One of its own keeps the Secret with the key apart from the
+  network's pods; the release's works too.
+- A reserved global address, `faucet.ingress.globalStaticIPName`, another than the API's, and a
+  DNS record that points `faucet.ingress.host` at it.
+- The certificate, in the Secret `faucet.ingress.tlsSecretName` of that namespace. With
+  `faucet.ingress.clusterIssuer`, a cert-manager ClusterIssuer makes it instead.
+- A Cloud Armor policy, `faucet.ingress.cloudArmorPolicy`, with two rules. The first throttles
+  each client IP and answers 429 above the rate; it matches the countries or addresses you choose,
+  or every address once the faucet is for everyone. An office can share one IP and an open page
+  polls, so leave room, such as 600 requests a minute. The second, the default rule, denies
+  everyone else with 403.
+- The key of an account that pays, and is used for nothing else, in the secret store under the name
+  `faucet.keySecret` ([making one](../../../docs/DEVNET.md#making-an-account-key)). The cluster must
+  run the External Secrets Operator, and the ClusterSecretStore `externalSecrets.store` must admit
+  the faucet's namespace.
+- Funds on that account. The faucet logs a warning when it holds less than 10,000 STRK.
+
+Then set `images.faucet`, a devnet tools image that has `spq-faucet`, and the `faucet` values, as
+`values.example.yaml` shows, and upgrade the release. The log line `faucet started` must show the
+account's address.
+
+A policy that is attached to nothing protects nothing. Once the Ingress has its address, read which
+backend service it made, and check that the policy is that backend's:
+
+```
+kubectl get ingress <release>-faucet -n <faucet namespace> \
+  -o jsonpath='{.metadata.annotations.ingress\.kubernetes\.io/backends}'
+gcloud compute backend-services describe <backend service> --global --project <project> \
+  --format='value(securityPolicy)'
+```
+
+Then ask from an address the policy does not let in: `https://<host>/health` must answer 403.
+
+**Restart the faucet whenever the chain starts over**, with
+`kubectl rollout restart deployment/<release>-faucet -n <faucet namespace>`. A chain started over
+with the same parameters has the same genesis block, so the faucet does not notice and still counts
+the payouts of the old chain. Every restart forgets the queue and the daily limits: a payout that
+was not included must be asked for again, and an address can ask again within the day. The faucet
+reads its key only when it starts: naming another secret restarts it, a new version of the same
+secret does not.
+
+To move the faucet to another `faucet.namespace` or another cluster, set `faucet.enabled: false`
+and upgrade the release, wait until its pod is gone, and only then enable it at the new place.
+Otherwise two faucets run on one key for a while.
+
+The faucet takes a client's address from the load balancer's `X-Forwarded-For`, which another
+client could forge, so a NetworkPolicy lets only Google's load balancer and health checks reach its
+pod. It holds only in a cluster that enforces network policies (GKE Dataplane V2 or Calico): in
+another, any pod can pass the firewall and the limit per client.
 
 ## The dashboard
 

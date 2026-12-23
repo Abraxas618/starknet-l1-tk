@@ -2,14 +2,15 @@
 # and registry here is a placeholder (203.0.113.0/24 is reserved for documentation); the real
 # values files live outside this repository. The other clusters' files differ only in
 # producer.number, producer.p2pIP, peers, api.globalStaticIPName, the simulator's accounts and
-# which one enables the prover. network and ports must be the same in all of them.
+# which one enables the prover and the faucet. network and ports must be the same in all of them.
 images:
   producer: {repository: REGISTRY/spq-devnet, tag: TAG}
   miner: {repository: REGISTRY/spq-devnet-tools, tag: TAG}
   simulator: {repository: REGISTRY/spq-devnet-tools, tag: TAG}
   prover: {repository: REGISTRY/spq-prover, tag: TAG}
+  # faucet: {repository: REGISTRY/spq-devnet-tools, tag: TAG}
 
-# With a key of the simulator's own (below), the store that holds it.
+# With a key of the simulator's own or the faucet (below), the store that holds their keys.
 # externalSecrets:
 #   store: example-secret-store
 
@@ -45,3 +46,14 @@ prover:
     spot: true
     # Three simulators share 120 payments a minute.
     replicas: 4
+
+# In one cluster only, once what it needs exists (README.md, "The faucet").
+# faucet:
+#   enabled: true
+#   namespace: example-faucet
+#   keySecret: example-faucet-key
+#   ingress:
+#     globalStaticIPName: example-faucet-address
+#     cloudArmorPolicy: example-faucet-policy
+#     host: faucet.example.com
+#     tlsSecretName: example-faucet-tls

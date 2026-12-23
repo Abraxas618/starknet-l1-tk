@@ -73,9 +73,7 @@ metadata:
     # The issuer fills api.tls.secretName through cert-manager. An HTTP-01 challenge is answered
     # through this Ingress, which holds the address the host names point at, and the load
     # balancer serves a temporary certificate until the first one is issued.
-    cert-manager.io/cluster-issuer: {{ . | quote }}
-    acme.cert-manager.io/http01-edit-in-place: "true"
-    cert-manager.io/issue-temporary-certificate: "true"
+    {{- include "spq.issuerAnnotations" . | nindent 4 }}
     {{- end }}
     {{- end }}
 spec:

@@ -79,6 +79,55 @@ securityContext:
   fsGroup: 10001
 {{- end -}}
 
+{{/* A private key from the secret store, for one pod. The three helpers below take one dict:
+"root", the chart's context; "name", the Secret's name without the release and the hash; "file",
+the name of the file the pod reads; "key", the key's name in the store; "neededBy", the value
+that makes the store required; "namespace", if it is not the release's.
+
+The Secret has a name of its own per store and key: the process reads the key only at startup, so
+naming another one restarts the pod, which then waits for that key and never mounts the old
+one. */}}
+{{- define "spq.keySecretName" -}}
+{{- printf "%s-%s-%s" (include "spq.name" .root) .name (toJson (list .root.Values.externalSecrets.store .key) | sha256sum | trunc 8) -}}
+{{- end -}}
+
+{{- define "spq.keyExternalSecret" -}}
+# The operator makes a Secret of the same name, with the key's line, from the secret store.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ include "spq.keySecretName" . }}
+  {{- with .namespace }}
+  namespace: {{ . | quote }}
+  {{- end }}
+  labels:
+    {{- include "spq.labels" .root | nindent 4 }}
+spec:
+  secretStoreRef:
+    name: {{ required (printf "externalSecrets.store is required with %s" .neededBy) .root.Values.externalSecrets.store | quote }}
+    kind: ClusterSecretStore
+  data:
+    - secretKey: {{ .file }}
+      remoteRef:
+        key: {{ .key | quote }}
+{{- end -}}
+
+{{- define "spq.keyVolume" -}}
+# Readable by root and the pod's group (fsGroup) alone.
+- name: {{ .file }}
+  secret:
+    secretName: {{ include "spq.keySecretName" . }}
+    defaultMode: 0440
+{{- end -}}
+
+{{/* The annotations with which the cert-manager ClusterIssuer of the given name fills the Secret of
+an Ingress's certificate. */}}
+{{- define "spq.issuerAnnotations" -}}
+cert-manager.io/cluster-issuer: {{ . | quote }}
+acme.cert-manager.io/http01-edit-in-place: "true"
+cert-manager.io/issue-temporary-certificate: "true"
+{{- end -}}
+
 {{/* Keeps a pod off the machine families in .families: N4 cannot attach the pd-balanced
 Persistent Disks of the default storage class, and some N1 lack the AVX2 the prover is built
 for. */}}

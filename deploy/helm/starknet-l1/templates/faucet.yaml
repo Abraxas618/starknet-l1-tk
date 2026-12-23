@@ -1,0 +1,169 @@
+{{- if .Values.faucet.enabled }}
+{{- $name := include "spq.name" . -}}
+{{- $faucet := .Values.faucet -}}
+{{- $namespace := required "faucet.namespace is required with faucet.enabled" $faucet.namespace -}}
+{{- $key := dict "root" . "name" "faucet-key" "file" "faucet-key" "key" (required "faucet.keySecret is required with faucet.enabled" $faucet.keySecret) "neededBy" "faucet.enabled" "namespace" $namespace -}}
+# The faucet (docs/DEVNET.md, "A faucet"), all of it in faucet.namespace: an Ingress reaches only
+# the Services of its own namespace, so the faucet has an address and a certificate of its own.
+{{ include "spq.keyExternalSecret" $key }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-faucet
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "spq.labels" . | nindent 4 }}
+spec:
+  # Two faucets on one key take each other's nonces: one pod, which a rollout stops before it
+  # starts the next.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "spq.selector" (dict "root" . "app" "spq-faucet") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "spq.selector" (dict "root" . "app" "spq-faucet") | nindent 8 }}
+    spec:
+      {{- include "spq.podSecurityContext" . | nindent 6 }}
+      containers:
+        - name: faucet
+          image: {{ include "spq.image" (dict "image" .Values.images.faucet "name" "faucet") | quote }}
+          command: ["/usr/local/bin/spq-faucet"]
+          args:
+            - --key-file
+            - /keys/faucet-key
+            # The API of this release's producer.
+            - --node-url
+            - http://{{ $name }}-api.{{ .Release.Namespace }}:{{ .Values.ports.api }}/v0
+            - --listen
+            - 0.0.0.0:9600
+            - --behind-load-balancer
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - name: faucet
+              containerPort: 9600
+          resources:
+            {{- toYaml $faucet.resources | nindent 12 }}
+          # Ready while its node answers. No liveness probe: a restart forgets the queue and the
+          # daily limits and repairs no node, and the process exits by itself when it cannot go on.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: faucet
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: faucet-key
+              mountPath: /keys
+              readOnly: true
+      volumes:
+        {{- include "spq.keyVolume" $key | nindent 8 }}
+---
+# With --behind-load-balancer the faucet believes the client address a request names, so only
+# Google's load balancer and its health checks, which come from these ranges, may reach the port. The
+# pod's own node, whose kubelet probes it, is always let in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-faucet
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "spq.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "spq.selector" (dict "root" . "app" "spq-faucet") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 130.211.0.0/22
+        - ipBlock:
+            cidr: 35.191.0.0/16
+      ports:
+        - port: 9600
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: {{ $name }}-faucet
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "spq.labels" . | nindent 4 }}
+spec:
+  healthCheck:
+    type: HTTP
+    requestPath: /health
+    port: 9600
+    checkIntervalSec: 10
+    timeoutSec: 5
+  securityPolicy:
+    name: {{ required "faucet.ingress.cloudArmorPolicy is required with faucet.enabled: the faucet is never public without its firewall" $faucet.ingress.cloudArmorPolicy | quote }}
+---
+# Port 80 answers every request with a redirect to HTTPS.
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: {{ $name }}-faucet
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "spq.labels" . | nindent 4 }}
+spec:
+  redirectToHttps:
+    enabled: true
+    responseCodeName: PERMANENT_REDIRECT
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-faucet
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "spq.labels" . | nindent 4 }}
+  annotations:
+    # Container-native load balancing: the load balancer sends to the pod directly.
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: {{ printf "{\"default\": \"%s-faucet\"}" $name | squote }}
+spec:
+  selector:
+    {{- include "spq.selector" (dict "root" . "app" "spq-faucet") | nindent 4 }}
+  ports:
+    - name: faucet
+      port: 9600
+      targetPort: faucet
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}-faucet
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "spq.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/ingress.class: gce
+    # A reserved global address, by its name in the project. One Ingress at a time holds it.
+    kubernetes.io/ingress.global-static-ip-name: {{ required "faucet.ingress.globalStaticIPName is required with faucet.enabled: the name of a reserved global address" $faucet.ingress.globalStaticIPName | quote }}
+    # Port 80 stays open for the redirect, through which an HTTP-01 challenge is answered too.
+    kubernetes.io/ingress.allow-http: "true"
+    networking.gke.io/v1beta1.FrontendConfig: {{ $name }}-faucet
+    {{- with $faucet.ingress.clusterIssuer }}
+    # The issuer fills faucet.ingress.tlsSecretName through cert-manager (api-ingress.yaml).
+    {{- include "spq.issuerAnnotations" . | nindent 4 }}
+    {{- end }}
+spec:
+  tls:
+    - secretName: {{ required "faucet.ingress.tlsSecretName is required with faucet.enabled" $faucet.ingress.tlsSecretName | quote }}
+      hosts:
+        - {{ required "faucet.ingress.host is required with faucet.enabled" $faucet.ingress.host | quote }}
+  # Every request goes to the one backend, which has the Cloud Armor policy, but for an HTTP-01
+  # challenge: cert-manager then adds a path to this Ingress that leads to a solver of its own.
+  defaultBackend:
+    service:
+      name: {{ $name }}-faucet
+      port:
+        name: faucet
+{{- end }}

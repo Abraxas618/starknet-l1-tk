@@ -3,9 +3,10 @@
 # Values marked "required" fail the render when left empty.
 
 # The image of each role, {repository, tag}, all required. The producer, which serves the API
-# too, runs the node image (`spq-devnet`, the root Dockerfile's target `node`), the miner and the
-# simulator the devnet tools image (`spq-miner` and `spq-tx-simulator`, its target
-# `devnet-tools`), and the prover and its workers the prover image (prover/Dockerfile).
+# too, runs the node image (`spq-devnet`, the root Dockerfile's target `node`), the miner, the
+# simulator and the faucet the devnet tools image (`spq-miner`, `spq-tx-simulator` and
+# `spq-faucet`, its target `devnet-tools`), and the prover and its workers the prover image
+# (prover/Dockerfile).
 images:
   # Also the image of the syncer (prover.syncer), a node like the producer.
   producer: {repository: "", tag: ""}
@@ -13,13 +14,15 @@ images:
   simulator: {repository: "", tag: ""}
   # Required only with prover.enabled.
   prover: {repository: "", tag: ""}
+  # Required only with faucet.enabled.
+  faucet: {repository: "", tag: ""}
   pullPolicy: IfNotPresent
 
 # Private keys come from a secret store through the External Secrets Operator, which the cluster
 # must then run; the chart itself never holds one.
 externalSecrets:
   # The name of the ClusterSecretStore to read them from. Required with
-  # simulator.sourceKeySecret.
+  # simulator.sourceKeySecret and with faucet.enabled.
   store: ""
 
 # The network's parameters, in the ConfigMap every pod reads. They MUST be identical in the
@@ -180,6 +183,40 @@ prover:
     resources:
       requests: {cpu: "1", memory: 512Mi}
       limits: {memory: 2Gi}
+
+# The faucet, which pays test STRK to each address that asks, through this cluster's API
+# (docs/DEVNET.md, "A faucet"), behind a GKE Ingress of its own. One faucet per key: enable it in
+# one cluster only. README.md, "The faucet", lists what must exist first.
+faucet:
+  enabled: false
+  # The namespace of everything of the faucet's, which you create.
+  # Required with faucet.enabled.
+  namespace: ""
+  # The name, in externalSecrets.store, of the secret that holds the private key of the account
+  # that pays, one line as spq-keygen writes it. The faucet reads it only when it starts.
+  # Required with faucet.enabled.
+  keySecret: ""
+  # HTTPS only: plain HTTP is answered with a redirect.
+  ingress:
+    # The name of a reserved GLOBAL static IP address of the project, another than the API's.
+    # Required with faucet.enabled.
+    globalStaticIPName: ""
+    # The name of the Cloud Armor policy of the project that decides who reaches the faucet and
+    # how often. Required with faucet.enabled.
+    cloudArmorPolicy: ""
+    # The host name the certificate is for. Required with faucet.enabled.
+    host: ""
+    # The Secret of the faucet's namespace that holds the certificate. Required with
+    # faucet.enabled.
+    tlsSecretName: ""
+    # The name of a cert-manager ClusterIssuer, which then makes and renews that certificate.
+    # Empty: the Secret is yours to make.
+    clusterIssuer: ""
+  # It signs at most one transaction per block: about 185 ms of one CPU with SLH-BLAKE2s-128s, in
+  # a release build on a development machine.
+  resources:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {memory: 256Mi}
 
 metrics:
   # A PodMonitoring for Google Managed Prometheus, which scrapes every pod that serves metrics.

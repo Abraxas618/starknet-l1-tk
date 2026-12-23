@@ -281,8 +281,9 @@ jobs:
 
   # The Helm chart of a devnet's cluster (deploy/helm/starknet-l1) lints, renders with the
   # example values, and renders to manifests the Kubernetes API accepts, with a source key for
-  # the simulator and without. GKE's kinds (BackendConfig, FrontendConfig, PodMonitoring) and the
-  # External Secrets Operator's ExternalSecret have no schema here and are skipped.
+  # the simulator and without, and with a faucet. GKE's kinds (BackendConfig, FrontendConfig,
+  # PodMonitoring) and the External Secrets Operator's ExternalSecret have no schema here and are
+  # skipped.
   helm:
     runs-on: ubuntu-latest
     env:
@@ -321,10 +322,30 @@ jobs:
           helm template spq "$CHART" -f "$CHART/values.example.yaml"
           --set externalSecrets.store=example-store --set simulator.sourceKeySecret=example-key
           > "$RUNNER_TEMP/source-key.yaml"
+      - name: Render with a faucet
+        run: |
+          set -euo pipefail
+          cat >"$RUNNER_TEMP/faucet-values.yaml" <<'VALUES'
+          images:
+            faucet: {repository: REGISTRY/spq-devnet-tools, tag: TAG}
+          externalSecrets:
+            store: example-store
+          faucet:
+            enabled: true
+            namespace: example-faucet
+            keySecret: example-faucet-key
+            ingress:
+              globalStaticIPName: example-faucet-address
+              cloudArmorPolicy: example-faucet-policy
+              host: faucet.example.com
+              tlsSecretName: example-faucet-tls
+          VALUES
+          helm template spq "$CHART" -f "$CHART/values.example.yaml" \
+            -f "$RUNNER_TEMP/faucet-values.yaml" >"$RUNNER_TEMP/with-faucet.yaml"
       - run: >-
           kubeconform -strict -summary
           -skip BackendConfig,FrontendConfig,PodMonitoring,ExternalSecret
-          "$RUNNER_TEMP/rendered.yaml" "$RUNNER_TEMP/source-key.yaml"
+          "$RUNNER_TEMP/rendered.yaml" "$RUNNER_TEMP/source-key.yaml" "$RUNNER_TEMP/with-faucet.yaml"
       # The example values join the testnet, so the ConfigMap names no NETWORK; one that is
       # set for a devnet is passed as it is, 0 included, and one set without network.devnet
       # fails the render.
@@ -401,6 +422,133 @@ jobs:
             exit 1
           fi
           grep -F 'externalSecrets.store is required' "$RUNNER_TEMP/no-store.txt"
+      # The faucet holds a private key and is public, behind its firewall alone.
+      - name: The faucet has its firewall, its key and one pod, and no value is missing
+        run: |
+          set -euo pipefail
+          if grep -F 'faucet' "$RUNNER_TEMP/rendered.yaml"; then
+            echo "the example values enable no faucet, but the chart renders one" >&2
+            exit 1
+          fi
+          render() {
+            helm template spq "$CHART" -f "$CHART/values.example.yaml" \
+              -f "$RUNNER_TEMP/faucet-values.yaml" --show-only templates/faucet.yaml "$@"
+          }
+          faucet="$RUNNER_TEMP/faucet.yaml"
+          render >"$faucet"
+          # Every object but the pod and its key, whole: they name each other, and together they let
+          # in Google's load balancer alone, over HTTPS and behind the Cloud Armor policy.
+          network=$(awk 'BEGIN { RS = "---\n" } !/\nkind: (Deployment|ExternalSecret)\n/' "$faucet" |
+            sed -E -e '/^ *#/d' -e '/^$/d' -e '/^  labels:$/,/^    helm\.sh/d')
+          if ! diff - <(echo "$network") <<'OBJECTS'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: spq-faucet
+            namespace: "example-faucet"
+          spec:
+            podSelector:
+              matchLabels:
+                app: spq-faucet
+                app.kubernetes.io/instance: spq
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - ipBlock:
+                      cidr: 130.211.0.0/22
+                  - ipBlock:
+                      cidr: 35.191.0.0/16
+                ports:
+                  - port: 9600
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: spq-faucet
+            namespace: "example-faucet"
+            annotations:
+              cloud.google.com/neg: '{"ingress": true}'
+              cloud.google.com/backend-config: '{"default": "spq-faucet"}'
+          spec:
+            selector:
+              app: spq-faucet
+              app.kubernetes.io/instance: spq
+            ports:
+              - name: faucet
+                port: 9600
+                targetPort: faucet
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: spq-faucet
+            namespace: "example-faucet"
+            annotations:
+              kubernetes.io/ingress.class: gce
+              kubernetes.io/ingress.global-static-ip-name: "example-faucet-address"
+              kubernetes.io/ingress.allow-http: "true"
+              networking.gke.io/v1beta1.FrontendConfig: spq-faucet
+          spec:
+            tls:
+              - secretName: "example-faucet-tls"
+                hosts:
+                  - "faucet.example.com"
+            defaultBackend:
+              service:
+                name: spq-faucet
+                port:
+                  name: faucet
+          apiVersion: cloud.google.com/v1
+          kind: BackendConfig
+          metadata:
+            name: spq-faucet
+            namespace: "example-faucet"
+          spec:
+            healthCheck:
+              type: HTTP
+              requestPath: /health
+              port: 9600
+              checkIntervalSec: 10
+              timeoutSec: 5
+            securityPolicy:
+              name: "example-faucet-policy"
+          apiVersion: networking.gke.io/v1beta1
+          kind: FrontendConfig
+          metadata:
+            name: spq-faucet
+            namespace: "example-faucet"
+          spec:
+            redirectToHttps:
+              enabled: true
+              responseCodeName: PERMANENT_REDIRECT
+          OBJECTS
+          then
+            echo "the way from the internet to the faucet differs from the expected one, above" >&2
+            exit 1
+          fi
+          grep -xF '  replicas: 1' "$faucet"
+          grep -xF -A1 '  strategy:' "$faucet" | grep -xF '    type: Recreate'
+          grep -xF '            - --behind-load-balancer' "$faucet"
+          grep -xF '            - http://spq-api.default:9545/v0' "$faucet"
+          # The ExternalSecret and the volume name one Secret, whose data key is the file's name.
+          grep -xF '        key: "example-faucet-key"' "$faucet"
+          grep -xF '    - secretKey: faucet-key' "$faucet"
+          grep -xF '              mountPath: /keys' "$faucet"
+          grep -xF -A1 '            - --key-file' "$faucet" | grep -xF '            - /keys/faucet-key'
+          grep -xF '            defaultMode: 0440' "$faucet"
+          secret=$(grep -oE -m1 'spq-faucet-key-[0-9a-f]{8}$' "$faucet")
+          [ "$(grep -cE "^ +(name|secretName): $secret\$" "$faucet")" = 2 ]
+          # Every object names the faucet's namespace.
+          [ "$(grep -c '^kind: ' "$faucet")" = "$(grep -cxF '  namespace: "example-faucet"' "$faucet")" ]
+          render --set faucet.ingress.clusterIssuer=example-issuer |
+            grep -xF '    cert-manager.io/cluster-issuer: "example-issuer"'
+          for value in images.faucet.repository images.faucet.tag externalSecrets.store \
+            faucet.namespace faucet.keySecret faucet.ingress.globalStaticIPName \
+            faucet.ingress.cloudArmorPolicy faucet.ingress.host faucet.ingress.tlsSecretName; do
+            if refusal=$(render --set "$value=" 2>&1 >/dev/null); then
+              echo "the chart renders a faucet without $value" >&2
+              exit 1
+            fi
+            grep -F "$value is required" <<<"$refusal"
+          done
       # A running simulator refuses other probabilities, so setting them changes its pod.
       - name: Scheme probabilities reach the simulator's settings only when set
         run: |

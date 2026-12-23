@@ -8,9 +8,7 @@
 {{- end -}}
 {{- $load := dict "active_accounts" .Values.simulator.accounts "target_tps" .Values.simulator.targetTps "simulator_count" (int $count) "signing_workers" .Values.simulator.signingWorkers -}}
 {{- with .Values.simulator.schemeProbabilities }}{{ $_ := set $load "scheme_probabilities" . }}{{ end -}}
-{{- /* Of a name of its own per store and key: the simulator reads the key only at startup, so
-naming another one restarts the pod, which then waits for that key and never mounts the old one. */ -}}
-{{- $sourceKeySecret := printf "%s-simulator-source-key-%s" $name (toJson (list .Values.externalSecrets.store .Values.simulator.sourceKeySecret) | sha256sum | trunc 8) -}}
+{{- $sourceKey := dict "root" . "name" "simulator-source-key" "file" "source-key" "key" .Values.simulator.sourceKeySecret "neededBy" "simulator.sourceKeySecret" -}}
 # The simulator reloads this projection without restarting the pod, but for
 # scheme_probabilities: the pod's checksum annotation restarts it when they change.
 apiVersion: v1
@@ -19,23 +17,9 @@ metadata:
   name: {{ $name }}-simulator-load
 data:
   load.json: {{ $load | toJson | quote }}
-{{- with .Values.simulator.sourceKeySecret }}
+{{- if .Values.simulator.sourceKeySecret }}
 ---
-# The operator makes a Secret of the same name, with the key's line, from the secret store.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: {{ $sourceKeySecret }}
-  labels:
-    {{- include "spq.labels" $ | nindent 4 }}
-spec:
-  secretStoreRef:
-    name: {{ required "externalSecrets.store is required with simulator.sourceKeySecret" $.Values.externalSecrets.store | quote }}
-    kind: ClusterSecretStore
-  data:
-    - secretKey: source-key
-      remoteRef:
-        key: {{ . | quote }}
+{{ include "spq.keyExternalSecret" $sourceKey }}
 {{- end }}
 ---
 apiVersion: v1
@@ -130,11 +114,7 @@ spec:
           configMap:
             name: {{ $name }}-simulator-load
         {{- if .Values.simulator.sourceKeySecret }}
-        # Readable by root and the pod's group (fsGroup) alone.
-        - name: source-key
-          secret:
-            secretName: {{ $sourceKeySecret }}
-            defaultMode: 0440
+        {{- include "spq.keyVolume" $sourceKey | nindent 8 }}
         {{- end }}
   {{- include "spq.dataVolumeClaim" (dict "storage" .Values.simulator.storage) | nindent 2 }}
 {{- end }}
