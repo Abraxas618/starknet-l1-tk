@@ -29,7 +29,7 @@ curl -s http://127.0.0.1:9545/v0 -H 'Content-Type: application/json' \
 
 For `spq_getNetwork` and `spq_getHead`, omit `params` or send `{}` or `[]`. Boolean flags default
 to `false`. Error 34 names the correct path. Error 35 rejects even a one-item submission batch.
-The default size limits are 1 MiB per request and 4 MiB per response, including the entire batch.
+The default size limits are 1 MiB per request and 32 MiB per response, including the entire batch.
 An oversized request returns HTTP 413. Split a batch on `-32011` or request fewer fields on `-32008`.
 
 | Value | JSON encoding |

@@ -40,7 +40,7 @@ impl Default for ApiLimits {
         Self {
             max_connections: 256,
             max_request_bytes: 1024 * 1024,
-            max_response_bytes: 4 * 1024 * 1024,
+            max_response_bytes: 32 * 1024 * 1024,
             max_batch_calls: 50,
             max_signature_checks: 2,
         }

@@ -1,12 +1,14 @@
 use std::collections::BTreeSet;
 
+use jsonrpsee::core::server::{MethodResponse, ResponsePayload};
+use jsonrpsee::types::Id;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use starknet_pq_ledger_core::domain_tags::{BLOCK_HASH_TAG, TX_HASH_TAG};
 use starknet_pq_ledger_core::{
     AccountPolicy, BoundedVec, Delay, DelayParams, FeeParams, GasAmount, GasPrice, LogicalKey,
-    METADATA_BYTES, Metadata, NetworkId, PublicKey, RoleLists, SignatureScheme, TransactionVersion,
-    Triplet, TripletIndex,
+    MAX_TXS_PER_BLOCK, METADATA_BYTES, Metadata, NetworkId, PublicKey, RoleLists, SignatureScheme,
+    TransactionVersion, Triplet, TripletIndex,
 };
 use starknet_pq_ledger_core::{Decode, decode_exact};
 use starknet_pq_ledger_core::{LedgerHash, LedgerHasher};
@@ -25,6 +27,7 @@ use starknet_pq_pow::work::Work;
 
 use super::*;
 use crate::api_error::Role;
+use crate::api_server::ApiLimits;
 use crate::hex_param::from_hex;
 use crate::network_info::{API_VERSION, NetworkInfo};
 use crate::policy_state_result::PendingChangeResult;
@@ -666,6 +669,46 @@ fn the_raw_form_is_the_header_and_every_body_encoded_beside_the_decoded_fields()
     assert!(fields.remove("raw_bodies").is_some());
     assert!(fields.remove("raw_aux_pow").is_some());
     assert_eq!(with_raw, serde_json::to_value(decoded).unwrap());
+}
+
+#[test]
+fn test_full_block_with_all_fields_fits_the_default_response_limit() {
+    // The default 450M release budget at 10,000 gas per empty transfer.
+    const MAX_EMPTY_RELEASES: usize = 45_000;
+
+    // Repeat a transfer with full-width amounts to stress serialization alone.
+    let recipients = (0..Transfers::MAX_LEN)
+        .map(|index| Transfer {
+            recipient: Address(Digest([u8::try_from(index).unwrap(); 32])),
+            amount: Amount(u128::MAX),
+        })
+        .collect();
+    let mut payment = body_with(Action::Transfer {
+        triplet_index: TripletIndex::new(0).unwrap(),
+        transfers: Transfers::new(recipients).unwrap(),
+    });
+    payment.metadata = Some(Metadata([0xff; METADATA_BYTES]));
+    let mut block = block_of(header(), vec![payment; MAX_TXS_PER_BLOCK]);
+    let release = ReleaseListEntry {
+        tx_hash: TxHash(Digest([0xd1; 32])),
+        effect: ReleaseEffect::Released,
+    };
+    block.releases = Some(vec![release; MAX_EMPTY_RELEASES]);
+    let parts = BlockParts {
+        bodies: true,
+        raw: true,
+        releases: true,
+    };
+    let result = BlockResult::new(&block, parts)
+        .with_raw(&block, Some(&aux_pow_of(&block)))
+        .unwrap();
+    let limit = usize::try_from(ApiLimits::default().max_response_bytes).unwrap();
+    let response = MethodResponse::response(
+        Id::Number(u64::MAX),
+        ResponsePayload::success(result),
+        limit,
+    );
+    assert_eq!(response.as_error_code(), None);
 }
 
 #[test]

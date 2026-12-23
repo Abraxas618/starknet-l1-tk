@@ -350,8 +350,12 @@ through them (`Executor::apply_block`, item 34):
       network reports no preference or safety flags. Funded accounts cycle
       through the list, using their index within a scheme for key derivation.
     - **API.** `spq_getNetwork.tx_versions` lists accepted versions, currently
-      `[1]`. `spq_getBlock` returns ordered transaction entries. An unknown
-      block returns `null`. A known block missing its transaction list returns
+      `[1]`. `spq_getBlock` returns ordered transaction entries. With the default
+      network parameters, a full block with decoded bodies, raw encodings and
+      final releases fits the default 32 MiB response limit. More transaction
+      slots or a larger release budget may require a higher limit. A batch
+      shares the limit. An unknown block returns `null`. A known block
+      missing its transaction list returns
       `-32603` (internal error). Decoded bodies
       carry their version and action, with a triplet index for a transfer or
       change and a level for an alert. A change carries the complete proposal.
