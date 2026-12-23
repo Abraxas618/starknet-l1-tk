@@ -11,8 +11,11 @@ dashboard, `deploy/helm/starknet-l1/dashboard.json`, is that file with these cha
   - the processes table has a column of the location, the region, before the pod;
   - the title, the thresholds of "Processes reporting" and "Payments waiting", which count
     every cluster's processes and payments, and the guide's sentences about the deployment.
-A step that does not find what it changes fails, so a change to the source that this script
-does not know of stops CI rather than leaving the chart's copy stale.
+A step that does not find what it changes fails, and so does what it would leave stale: a query
+not in PromQL or with a comment, a grouping that names `pod` without `location`, a namespace it
+does not replace, a source threshold other than the one the chart's is derived from, and a name
+of the devnet in any text of the result. A change to the source that this script does not know
+of stops CI rather than leaving the chart's copy stale.
 
 Usage: helm_dashboard.py [--check] [repository root, default the current directory]. Writes
 the chart's file, or with `--check` exits 1 when it differs from what this script writes.
@@ -37,12 +40,15 @@ CLUSTERS = 3
 CLUSTERS_IN_WORDS = "three"
 # Each cluster has a producer, its miner and a transaction simulator.
 PROCESSES_EXPECTED = 3 * CLUSTERS
+# The devnet's processes: three producers, their miners and the transaction simulator.
+SOURCE_PROCESSES_EXPECTED = 7
 # Three blocks of 20 seconds at the shared rate of 2 payments per second.
 SIMULATOR_PAYMENTS_WAITING = 120
-# Each number's title, the direction its threshold looks in, and the whole number it turns at.
+# Each number's title, the direction its threshold looks in, and the whole numbers it turns at in
+# the source and in the chart, which is derived from the source's.
 THRESHOLDS = [
-    ("Processes reporting", "BELOW", PROCESSES_EXPECTED),
-    ("Payments waiting", "ABOVE", SIMULATOR_PAYMENTS_WAITING),
+    ("Processes reporting", "BELOW", SOURCE_PROCESSES_EXPECTED, PROCESSES_EXPECTED),
+    ("Payments waiting", "ABOVE", SIMULATOR_PAYMENTS_WAITING, SIMULATOR_PAYMENTS_WAITING),
 ]
 # A table that names the pod in a column names the location first: every cluster has a pod of
 # each name.
@@ -50,8 +56,8 @@ LOCATION_COLUMN = {"column": "location", "displayName": "Region", "visible": Tru
 
 # Each annotation filter of the source starts with this, which names the devnet's one cluster.
 CLUSTER_CLAUSE = re.compile(r'^resource\.labels\.cluster_name="[^"]*" AND ')
-# PromQL allows any space, or none, between `by` or `on` and its labels.
-GROUPING = re.compile(r"\b(by|on)\s*\(([^)]*)\)")
+# PromQL allows any case for `by` and `on`, and any space, or none, before its labels.
+GROUPING = re.compile(r"\b(by|on)\s*\(([^)]*)\)", re.IGNORECASE)
 POD_LEGEND = "${labels.pod}"
 # Sentences of the guide (the text tile, in Markdown) about the deployment: each is in the source
 # exactly once and is replaced by the chart's. A name in angle brackets is in a code span, which
@@ -109,24 +115,30 @@ def helm_dashboard(source):
     widgets = [tile["widget"] for tile in dashboard["mosaicLayout"]["tiles"]]
     counts = {"grouping": 0, "legend": 0, "namespace": 0}
     for data_set in each_data_set(widgets):
-        query = data_set.get("timeSeriesQuery", {})
-        if "prometheusQuery" in query:
-            query["prometheusQuery"] = rewrite_query(query["prometheusQuery"], counts)
-        if POD_LEGEND in data_set.get("legendTemplate", ""):
-            data_set["legendTemplate"] = data_set["legendTemplate"].replace(
-                POD_LEGEND, "${labels.location} " + POD_LEGEND
-            )
-            counts["legend"] += 1
+        query = data_set["timeSeriesQuery"]
+        if "prometheusQuery" not in query:
+            raise DashboardError(f"a query is not in PromQL: {query}")
+        query["prometheusQuery"] = rewrite_query(query["prometheusQuery"], counts)
+        # The legend is `legendTemplate` in a chart and named otherwise in other kinds of widget.
+        for field, value in list(data_set.items()):
+            if isinstance(value, str) and POD_LEGEND in value:
+                data_set[field] = value.replace(POD_LEGEND, "${labels.location} " + POD_LEGEND)
+                counts["legend"] += 1
     for kind, count in counts.items():
         if count == 0:
             raise DashboardError(f"no query or legend has a {kind} to change")
     add_location_columns(widgets)
     set_thresholds(widgets)
     rewrite_guide(widgets)
-    text = render(dashboard)
-    for name in SOURCE_ONLY_NAMES:
-        if left := name.search(text):
-            raise DashboardError(f"{left.group(0)!r} is left in the chart's dashboard")
+    # Each string, key or value, as it reads, not as JSON writes it, where a newline before a
+    # name is `\n`.
+    values = list(each_value(dashboard))
+    texts = [value for value in values if isinstance(value, str)]
+    texts += [key for value in values if isinstance(value, dict) for key in value]
+    for text in texts:
+        for name in SOURCE_ONLY_NAMES:
+            if left := name.search(text):
+                raise DashboardError(f"{left.group(0)!r} is left in the chart's dashboard")
     return dashboard
 
 
@@ -138,10 +150,14 @@ def rewrite_annotations(dashboard):
         cluster_free, found = CLUSTER_CLAUSE.subn("", annotation["filter"])
         if found != 1:
             raise DashboardError(f"annotation {annotation['displayName']!r} names no cluster")
-        annotation["filter"] = replace_namespace(cluster_free)
+        annotation["filter"], _ = replace_namespace(cluster_free)
 
 
 def rewrite_query(query, counts):
+    # A comment can hide a grouping from GROUPING, or a label from its list.
+    if "#" in query:
+        raise DashboardError(f"{query!r} has a comment")
+
     def with_location(match):
         labels = [label.strip() for label in match.group(2).split(",")]
         if "pod" not in labels or "location" in labels:
@@ -151,18 +167,29 @@ def rewrite_query(query, counts):
         return f"{match.group(1)} ({', '.join(labels)})"
 
     rewritten = GROUPING.sub(with_location, query)
-    if SOURCE_NAMESPACE in rewritten:
-        counts["namespace"] += 1
-        rewritten = replace_namespace(rewritten)
+    for match in GROUPING.finditer(rewritten):
+        # Any word, so a quoted label counts too.
+        labels = re.findall(r"\w+", match.group(2))
+        if "pod" in labels and "location" not in labels:
+            raise DashboardError(f"{match.group(0)!r} names pod without location")
+    rewritten, replaced = replace_namespace(rewritten)
+    counts["namespace"] += replaced
     return rewritten
 
 
 def replace_namespace(text):
     """Returns `text` with the source's namespace, quoted or as a path segment, replaced by the
-    chart's."""
+    chart's, and the number of names replaced. Fails when `text` names it in another form, such
+    as the start of a longer name."""
+    found = text.count(SOURCE_NAMESPACE)
+    replaced = 0
     for template in ('"{}"', "/namespaces/{}/"):
-        text = text.replace(template.format(SOURCE_NAMESPACE), template.format(NAMESPACE))
-    return text
+        old = template.format(SOURCE_NAMESPACE)
+        replaced += text.count(old)
+        text = text.replace(old, template.format(NAMESPACE))
+    if replaced != found:
+        raise DashboardError(f"{found - replaced} of the namespaces in {text!r} are not replaced")
+    return text, replaced
 
 
 def add_location_columns(widgets):
@@ -178,7 +205,7 @@ def add_location_columns(widgets):
 
 
 def set_thresholds(widgets):
-    for title, direction, whole_number in THRESHOLDS:
+    for title, direction, source_whole_number, whole_number in THRESHOLDS:
         scorecard = only(
             [widget["scorecard"] for widget in widgets if widget.get("title") == title],
             f"number titled {title!r}",
@@ -186,7 +213,9 @@ def set_thresholds(widgets):
         threshold = only(scorecard.get("thresholds", []), f"threshold of {title!r}")
         if threshold["direction"] != direction:
             raise DashboardError(f"{title!r} no longer looks {direction.lower()} its threshold")
-        # Half a step before the whole number, as the source's thresholds are.
+        # Half a step before the whole number, in the source and in the chart.
+        if (value := threshold.get("value")) != source_whole_number - 0.5:
+            raise DashboardError(f"{title!r} turns at {value}, not {source_whole_number - 0.5}")
         threshold["value"] = whole_number - 0.5
 
 
@@ -209,11 +238,23 @@ def only(items, what):
 
 
 def each_data_set(widgets):
-    for widget in widgets:
-        for kind in ("xyChart", "timeSeriesTable"):
-            yield from widget.get(kind, {}).get("dataSets", [])
-        if "scorecard" in widget:
-            yield widget["scorecard"]
+    """Every object in `widgets` that holds a query, in any kind of widget: a data set of a chart
+    or a table, or a scorecard."""
+    return [
+        value
+        for value in each_value(widgets)
+        if isinstance(value, dict) and "timeSeriesQuery" in value
+    ]
+
+
+def each_value(value):
+    """Yields `value`, a parsed JSON value, and every value inside it, depth first."""
+    yield value
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        for child in value:
+            yield from each_value(child)
 
 
 def render(dashboard):

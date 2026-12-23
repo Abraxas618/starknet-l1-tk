@@ -12,7 +12,32 @@ import helm_dashboard
 from helm_dashboard import DashboardError, helm_dashboard as make
 
 SCRIPT = Path(__file__).with_name("helm_dashboard.py")
-GUIDE = "Intro.\n\n" + "\n".join(old for old, _ in helm_dashboard.GUIDE_SENTENCES)
+# The source guide's sentences about the deployment, and the chart's for them, written out here
+# rather than taken from the script, so a change to the script's text fails a test.
+SOURCE_GUIDE_SENTENCES = [
+    "The nodes are producer-0, producer-1, producer-2 and tx-simulator-0; the producers also serve "
+    "the API.",
+    "how many processes Prometheus scrapes. 7 for the nodes and the miners, 8 with the prover, 9 "
+    "with the syncer too. Red below 7.",
+    "every pod of the namespace starknet-pq.",
+    "A producer sees the other two producers and the transaction simulator.",
+    "their `target_tps` added up, zero when paused",
+    "Yellow from 120, which is three blocks of 20 seconds at the default rate of 2 payments per "
+    "second.",
+]
+CHART_GUIDE_SENTENCES = [
+    "Each cluster runs a producer, `<release>-producer-0`, which also serves the API, and a "
+    "transaction simulator, `<release>-simulator-0`. Every cluster has pods of the same names, so "
+    "a row or a line is named by its location, the cluster's region, and its pod.",
+    "how many processes Prometheus scrapes. 9 for three clusters: the producers, their miners and "
+    "the transaction simulators, more with the prover and the syncer. Red below 9.",
+    "every pod of the namespace starknet-l1, in every cluster.",
+    "A producer sees the other producers and every cluster's transaction simulator.",
+    "the sum of their shares of `target_tps`, zero when paused",
+    "Yellow from 120, which is three blocks of 20 seconds at the default rate of 2 payments per "
+    "second across all clusters.",
+]
+GUIDE = "Intro.\n\n" + "\n".join(SOURCE_GUIDE_SENTENCES)
 
 
 def source(queries=("max by (pod) (spq_peers)",), legend="${labels.pod}", guide=GUIDE):
@@ -118,6 +143,7 @@ class HelmDashboardTest(unittest.TestCase):
             "sum by (message) (spq_messages) / ignoring (message) spq_total",
             "max by (location, pod) (spq_peers)",
             "max by(pod) (spq_peers) and on  (pod) spq_info",
+            "max BY (pod) (spq_peers)",
         ]
         self.assertEqual(
             chart_queries(make(source(queries=queries))),
@@ -128,6 +154,7 @@ class HelmDashboardTest(unittest.TestCase):
                 "sum by (message) (spq_messages) / ignoring (message) spq_total",
                 "max by (location, pod) (spq_peers)",
                 "max by (location, pod) (spq_peers) and on (location, pod) spq_info",
+                "max BY (location, pod) (spq_peers)",
             ],
         )
 
@@ -173,7 +200,7 @@ class HelmDashboardTest(unittest.TestCase):
         )
         self.assertEqual(
             widget(dashboard, "Guide")["text"]["content"],
-            "Intro.\n\n" + "\n".join(new for _, new in helm_dashboard.GUIDE_SENTENCES),
+            "Intro.\n\n" + "\n".join(CHART_GUIDE_SENTENCES),
         )
 
     def test_leaves_the_source_unchanged(self):
@@ -183,14 +210,12 @@ class HelmDashboardTest(unittest.TestCase):
         self.assertEqual(original, unchanged)
 
     def test_refuses_a_guide_without_a_sentence_it_replaces(self):
-        old = helm_dashboard.GUIDE_SENTENCES[1][0]
         with self.assertRaisesRegex(DashboardError, "0 copies"):
-            make(source(guide=GUIDE.replace(old, "Reworded.")))
+            make(source(guide=GUIDE.replace(SOURCE_GUIDE_SENTENCES[1], "Reworded.")))
 
     def test_refuses_a_guide_with_a_sentence_twice(self):
-        old = helm_dashboard.GUIDE_SENTENCES[0][0]
         with self.assertRaisesRegex(DashboardError, "2 copies"):
-            make(source(guide=GUIDE + "\n" + old))
+            make(source(guide=GUIDE + "\n" + SOURCE_GUIDE_SENTENCES[0]))
 
     def test_refuses_an_annotation_that_names_no_cluster(self):
         dashboard = source()
@@ -234,9 +259,86 @@ class HelmDashboardTest(unittest.TestCase):
         with self.assertRaisesRegex(DashboardError, "grouping"):
             make(dashboard)
 
+    def test_rewrites_the_queries_and_legends_of_any_kind_of_widget(self):
+        dashboard = source()
+        pie_chart = {
+            "dataSets": [
+                {
+                    "sliceNameTemplate": "${labels.pod}",
+                    "timeSeriesQuery": {"prometheusQuery": "max by (pod) (spq_peers)"},
+                }
+            ]
+        }
+        pie_tile = {"widget": {"title": "Pie", "pieChart": pie_chart}}
+        dashboard["mosaicLayout"]["tiles"].append(pie_tile)
+        self.assertEqual(
+            widget(make(dashboard), "Pie")["pieChart"]["dataSets"],
+            [
+                {
+                    "sliceNameTemplate": "${labels.location} ${labels.pod}",
+                    "timeSeriesQuery": {"prometheusQuery": "max by (location, pod) (spq_peers)"},
+                }
+            ],
+        )
+
+    def test_refuses_a_query_that_is_not_promql(self):
+        dashboard = source()
+        widget(dashboard, "Restarts")["scorecard"]["timeSeriesQuery"] = {
+            "timeSeriesQueryLanguage": "fetch k8s_container | group_by [pod]"
+        }
+        with self.assertRaisesRegex(DashboardError, "not in PromQL"):
+            make(dashboard)
+
+    def test_refuses_a_query_with_a_comment(self):
+        queries = ["max by (pod) (spq_peers)", "max by (pod # one per process\n) (spq_pool_txs)"]
+        with self.assertRaisesRegex(DashboardError, "comment"):
+            make(source(queries=queries))
+
+    def test_refuses_a_pod_grouping_it_does_not_rewrite(self):
+        queries = ["max by (pod) (spq_peers)", 'max by ("pod") (spq_pool_txs)']
+        with self.assertRaisesRegex(DashboardError, "names pod without location"):
+            make(source(queries=queries))
+
+    def test_accepts_groupings_that_keep_pod_without_naming_it(self):
+        queries = [
+            "max by (pod) (spq_peers)",
+            "sum without (instance) (spq_messages) / ignoring (message) group_left (pod) spq_info",
+        ]
+        self.assertEqual(chart_queries(make(source(queries=queries)))[1], queries[1])
+
+    def test_refuses_a_source_threshold_that_moved(self):
+        for title, moved in [("Processes reporting", 7.5), ("Payments waiting", 239.5)]:
+            with self.subTest(title=title):
+                dashboard = source()
+                [threshold] = widget(dashboard, title)["scorecard"]["thresholds"]
+                threshold["value"] = moved
+                with self.assertRaisesRegex(DashboardError, f"{title!r} turns at {moved}"):
+                    make(dashboard)
+
+    def test_refuses_a_namespace_it_does_not_replace(self):
+        staging = '"starknet-pq-staging"'
+        in_query = source(queries=[f"max by (pod) (spq_peers{{namespace={staging}}})"])
+        in_annotation = source()
+        [annotation] = in_annotation["annotations"]["eventAnnotations"]
+        annotation["filter"] += f" OR resource.labels.namespace_name={staging}"
+        for name, dashboard in [("query", in_query), ("annotation", in_annotation)]:
+            with self.subTest(name):
+                with self.assertRaisesRegex(DashboardError, "starknet-pq-staging"):
+                    make(dashboard)
+
+    def test_refuses_a_source_name_at_the_start_of_a_guide_line(self):
+        with self.assertRaisesRegex(DashboardError, "'starknet-pq' is left"):
+            make(source(guide=GUIDE + "\nstarknet-pq is the devnet's namespace."))
+
     def test_refuses_a_source_name_it_does_not_replace(self):
         dashboard = source()
         widget(dashboard, "Chart")["title"] = "Pods of starknet-pq"
+        with self.assertRaisesRegex(DashboardError, "'starknet-pq' is left"):
+            make(dashboard)
+
+    def test_refuses_a_source_name_in_a_key(self):
+        dashboard = source()
+        dashboard["labels"] = {"starknet-pq": ""}
         with self.assertRaisesRegex(DashboardError, "'starknet-pq' is left"):
             make(dashboard)
 
