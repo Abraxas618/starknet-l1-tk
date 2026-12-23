@@ -1,0 +1,1 @@
+import pow_finality.examples.non_vacuity

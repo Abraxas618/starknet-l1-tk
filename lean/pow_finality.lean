@@ -1,0 +1,177 @@
+import pow_finality.block_tree
+import pow_finality.strength
+import pow_finality.execution
+import pow_finality.windows
+import pow_finality.protocol
+import pow_finality.agreement
+import pow_finality.model_checks
+import pow_finality.examples
+
+-- # Finality for a proof-of-work chain
+--
+-- In plain proof of work nothing is ever final:
+-- a heavier chain can always replace the one a node follows.
+-- The protocol modelled here adds finality.
+-- For each block `B`, every honest node picks one child of `B` to keep for good
+-- (it *pins* the child) and marks it either *final* or *locked*.
+-- This project proves that finality is safe:
+--
+-- > **Agreement.** If one honest node marks a child `C` of `B` final,
+-- > then every honest node pins `C`, whether its own pin ends up final or locked.
+--
+-- The proof assumes nothing about the attacker's hash power.
+-- The only assumption is a bound on network delay.
+--
+-- ## The model
+--
+-- **Blocks.** The blocks that the honest nodes eventually learn form a tree rooted at genesis:
+-- the blocks of honest nodes and of the attacker,
+-- including blocks the attacker withholds for a while and then releases.
+-- A block the attacker withholds forever is left out: it never enters any honest node's view,
+-- so it affects nothing the protocol does.
+-- Each block has a parent, a height (its distance from genesis), an amount of work and a hash.
+-- No two blocks share a hash.
+-- A chain is named by its tip: the chain of `X` is `X` and all its ancestors,
+-- and its work is the sum of their work.
+-- "Lower" means closer to genesis. See `pow_finality/block_tree.lean`.
+--
+-- **Nodes, arrival times and views.** Only the honest nodes are part of the model.
+-- An execution says, for each node `i` and block `X`, the time `a_i(X)` when `i` first knows `X`.
+-- Time is a real number.
+-- The *view* of `i` at time `t` is the set of blocks it knows then.
+-- A node knows a block only together with its whole chain, never forgets a block,
+-- and by any time knows finitely many blocks.
+-- See `pow_finality/execution.lean`.
+--
+-- **The network assumption.** A block that one honest node knows at time `t`,
+-- every honest node knows by `t + d`.
+-- This is the only assumption. This assumption implies:
+--
+-- * A node keeps accepting and relaying blocks that are off its own pinned chain.
+--   Condition (c) below compares such blocks, and the proof needs them to reach the other nodes.
+--   An implementation that drops them is not covered.
+-- * The honest nodes are a fixed set, all online from genesis.
+--   A node that joins later, or is offline for a while,
+--   receives old blocks more than `d` after the others, so the theorems say nothing about it.
+--
+-- **The attacker.** The attacker is not a node of the model.
+-- It acts through the block tree and the arrival times,
+-- and every theorem holds for every tree and every execution that satisfies the network assumption.
+-- So the attacker may hold any share of the hash power, even more than all honest nodes together,
+-- may withhold blocks, and may release them at any time to any honest node,
+-- as long as each block then reaches every honest node within `d`.
+-- There is no honest-majority assumption.
+-- Mining is not modelled either: honest mining only limits which blocks exist,
+-- and the theorems already hold for every tree.
+--
+-- ## Strength
+--
+-- Nodes compare blocks by *strength*.
+-- The strength of a block `X` in a view is the pair `(w, h)`:
+-- `w` is the greatest total work of a chain in the view that contains `X`, and `h` is `X`'s hash.
+-- A block is *stronger* than another if it has more work, or the same work and a smaller hash.
+-- For example, if the best known chains through two children `C` and `Y` of `B` both have work 100,
+-- and `C` has hash 7 and `Y` hash 9, then `C` is stronger.
+-- If a chain of work 101 through `Y` then arrives, `Y` becomes stronger.
+-- Since hashes are distinct, of two different blocks one is always stronger.
+-- See `pow_finality/strength.lean`.
+--
+-- ## The protocol
+--
+-- The protocol has two parameters, `D` and `L`, the same at every node.
+-- For each block `B`, node `i` decides on the children of `B` in a *window* of time,
+-- which we call the *slot* of `B`:
+--
+-- 1. **First child** at `f_i(B)`: the first time `i` knows a child of `B`.
+--    A block with no child has no window.
+-- 2. **Window start and snapshot** at `s_i(B) = f_i(B) + D`:
+--    the *candidate* is the strongest child of `B` in `i`'s view.
+--    Its strength at that moment is recorded as `W`.
+-- 3. **Pin** at `m_i(B) = s_i(B) + L`:
+--    the *pending* child is the strongest child of `B` in `i`'s view at that time.
+--    Node `i` takes this step only if `B` is genesis or a block it has pinned itself,
+--    which may still be pending at that time.
+--    The protocol counts only chains through the blocks `i` has pinned so far;
+--    `model_checks/literal_reading.lean` shows that this excludes no chain
+--    through a child of a marked `B`.
+-- 4. **Decide** at `e_i(B) = m_i(B) + L`: the pending child becomes **final** if
+--    (a) `B` is final at `i` (genesis is final),
+--    (b) the pending child is the candidate, and
+--    (c) no other child of `B` that `i` knows is now stronger than `W`.
+--    Otherwise it becomes **locked**.
+--
+-- *Marked* means final or locked.
+-- A node marks a child of `B` only if it has marked `B` itself, and genesis counts as marked:
+-- it pins a child only of a block it has pinned,
+-- and it decides on `B` in the slot of `B`'s parent, which ends no later than `e_i(B)`.
+-- So the marked blocks of a node form one chain from genesis (`Execution.pinned_chain`),
+-- and once a node locks a block, every block it marks above it is locked too, by condition (a).
+-- Pins never change.
+--
+-- **Timing example.** Take `d = 1`, `D = 2` and `L = 3`, so `2 * d < L`.
+-- Node `i` first sees a child of `B` at time 10:
+-- its window starts with the snapshot at 12, it pins at 15 and decides at 18.
+-- That child reaches node `j` by time 11, so `j` first sees a child of `B` between 9 and 11;
+-- say at 11, so `j`'s window starts at 13, `j` pins at 16 and decides at 19.
+-- What `i` knew at its snapshot (12) reaches `j` by 13, before `j` pins.
+-- What `j` knew when it pinned (16) reaches `i` by 17, before `i` decides.
+-- The proof needs exactly these two facts,
+-- and `2 * d < L` gives them however the windows of the two nodes fall.
+--
+-- **Pinned, then locked.** At `i`'s snapshot of `B`,
+-- the best chain through the child `C` has work 100
+-- and the best through the other child `Y` has work 90,
+-- so `C` is the candidate and `W` has work 100.
+-- At the pin time `C` is still strongest, so `i` pins `C`.
+-- Before the decision the attacker releases a withheld chain through `Y` with work 105.
+-- At the decision `Y` is stronger than `W`, so condition (c) fails and `C` is locked:
+-- `i` keeps `C` but does not call it final.
+--
+-- ## The main theorem and why it holds
+--
+-- `Execution.agreement` (in `pow_finality/agreement.lean`) states:
+-- if `2 * d < L` and an honest node `i` marks `C` final as the child of `B`,
+-- then every honest node `j` pins `C` for `B`.
+-- Its corollaries say that two honest nodes never mark different children of `B` final,
+-- and that no honest node locks a child of `B` other than `C`.
+--
+-- The proof works one block at a time.
+-- Windows of two nodes for the same block start at most `d` apart,
+-- so with `2 * d < L` the timing example above holds in general.
+-- Suppose `j` preferred another child `Y` to `C` at its pin time.
+-- Everything `i` knew at its snapshot, `j` knows at its pin time,
+-- so for `j` the strength of `C` is at least `W`, and `Y` beats `W` at `j`.
+-- Everything `j` knew at its pin time, `i` knows at its decision,
+-- so `Y` beats `W` at `i` too, and condition (c) fails, which is a contradiction.
+-- So at every node `C` is the strongest child of `B` at the pin time.
+-- By condition (a), `i` has every block from genesis to `B` final,
+-- so the same argument at each of them, from genesis up,
+-- shows that `j` marks all of them, `B` included, and so pins `C`.
+--
+-- ## What agreement does not cover
+--
+-- Agreement starts from a child that some honest node marks final.
+-- When *no* node marks a child of `B` final, two honest nodes can pin different children of `B`:
+-- a block that changes which child is strongest may reach one node just before its pin time
+-- and another just after.
+-- Both pins are then locked.
+-- Pins never change, so the two nodes keep different chains from then on,
+-- and neither marks a block above `B` final.
+--
+-- ## Files
+--
+-- * `block_tree.lean`: the block tree, ancestry and chain work.
+-- * `strength.lean`: strength, its order and the strongest child of a block in a view.
+-- * `execution.lean`: executions, views and the network assumption.
+-- * `windows.lean`: the first child, the window start (snapshot), pin and decision times,
+--   and their timing facts.
+-- * `protocol.lean`: candidate, pin, marked, final and locked.
+-- * `agreement.lean`: the agreement theorem and its corollaries.
+-- * `model_checks/literal_reading.lean`: why the model's pin step is the protocol's pin step,
+--   which restricts the choice to chains through the node's pinned blocks.
+-- * `model_checks/liveness.lean`: when `0 ≤ D` and `0 ≤ L`,
+--   a marked block with a child always gets a pin.
+-- * `model_checks/determinism.lean`: each step of a node depends only on the blocks it has received
+--   by the time of the step, even if the blocks mined later differ.
+-- * `examples/non_vacuity.lean`: an example with two nodes in which one marks a child final
+--   and the other locks it, so the agreement theorem's assumption can hold.

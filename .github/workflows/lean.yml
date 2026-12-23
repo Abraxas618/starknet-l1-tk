@@ -1,0 +1,32 @@
+name: Lean
+
+# Checks the proofs under lean/: Lean elaborates every file, and a warning fails the build, so a
+# proof left as `sorry` does not pass. It runs when lean/ changes.
+on:
+  push:
+    branches: [main]
+    paths: ["lean/**", ".github/workflows/lean.yml"]
+  pull_request:
+    paths: ["lean/**", ".github/workflows/lean.yml"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'PR' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Installs the toolchain lean/lean-toolchain names, downloads Mathlib's compiled files for
+      # the revision in lean/lake-manifest.json, and runs `lake build`.
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: lean
+          build-args: --wfail
+          # The compiled Mathlib is several gigabytes, and the repository's cache is shared with
+          # the Rust builds. Downloading it again each run takes about a minute.
+          use-github-cache: "false"
