@@ -73,6 +73,7 @@ import { ActivityList } from "./ActivityList";
 import { ChainPanel, type ExplorerMode, StatusStrip } from "./ChainPanel";
 import { CopyChip, CopyFull } from "./Copy";
 import { Icon } from "./Icons";
+import { ImportButton } from "./ImportButton";
 import { AlertNote, AlertSheet } from "./AlertSheet";
 import { BlockLink, ExplorerLink, InWalletSheet, explorerTarget } from "./ExplorerLink";
 import { PolicySheet, PendingNote } from "./PolicySheet";
@@ -1249,7 +1250,8 @@ export function WalletApp() {
             <section className="watching" aria-labelledby="watching-title">
               <h2 className="visually-hidden" id="watching-title">Watching</h2>
               <details>
-                <summary>
+                <summary className="side-row">
+                  <Icon name="eye" size={17} />
                   Watching
                   <span className="watch-count">{watched.length}</span>
                   <Icon name="down" size={16} />
@@ -1265,35 +1267,29 @@ export function WalletApp() {
             </section>
 
             {current && guardians && (
-              <button className="btn link" onClick={() => setSheet("approve")}>Approve as guardian</button>
-            )}
-            <p className="footnote">
-              Devnet only. Signing happens in this browser. Clearing site data deletes local keys.
-              Never use this wallet for anything of value.
-            </p>
-            <div className="footnote">
-              {/* Until storage is read, the lists are empty and so would the file be. */}
-              <button className="btn link" onClick={exportCast} disabled={!loaded}>
-                Export accounts
+              <button className="side-row" aria-haspopup="dialog" onClick={() => setSheet("approve")}>
+                <Icon name="shield" size={17} /> Approve as guardian <Icon name="right" />
               </button>
-              {" · "}
-              <label className="btn link">
-                Import accounts
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  hidden
-                  disabled={!loaded}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file !== undefined) void importCast(file);
-                  }}
-                />
-              </label>
-              {" · "}Exports contain local account seeds.
-              {castNote !== undefined && <p>{castNote}</p>}
-            </div>
+            )}
+            <details className="backup">
+              <summary className="side-row">
+                <Icon name="key" size={17} /> Account backup <Icon name="down" />
+              </summary>
+              <div className="footnote">
+                <p>Signing happens in this browser. Clearing site data deletes your local keys.</p>
+                <p>Exports contain your account seeds. Keep the file private.</p>
+                <div className="backup-actions">
+                  {/* Until storage is read, the lists are empty and so would the file be. */}
+                  <button className="btn" onClick={exportCast} disabled={!loaded}>Export accounts</button>
+                  <ImportButton label="Import accounts" busy={!loaded} onFile={importCast} />
+                </div>
+              </div>
+            </details>
+            <div role="status" className="footnote">{castNote && <p>{castNote}</p>}</div>
+            <p className="footnote dev-only">
+              <Icon name="alert" size={15} />
+              <span><strong>Devnet only.</strong> Never use this wallet for anything of value.</span>
+            </p>
           </aside>
         </div>
       </main>

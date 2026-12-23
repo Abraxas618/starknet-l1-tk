@@ -76,7 +76,7 @@ select {
   color: inherit;
 }
 
-.watching summary:focus-visible,
+.side-row:focus-visible,
 .node summary:focus-visible,
 a:focus-visible,
 button:focus-visible,
@@ -470,9 +470,6 @@ input:focus-visible {
   container-type: inline-size;
 }
 .side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
   padding-top: 0;
 }
 .card-head {
@@ -482,7 +479,6 @@ input:focus-visible {
   gap: 9px;
 }
 .account-panel h2,
-.watching summary,
 .card-head h2 {
   margin: 0;
   font-size: 16px;
@@ -562,7 +558,6 @@ input:focus-visible {
 }
 .footnote {
   margin: 0;
-  padding: 0 4px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--fg3);
@@ -1261,30 +1256,81 @@ select:not(:disabled) {
   color: var(--now);
 }
 
-/* Watching and the node */
-.watching summary,
+/* Wallet sidebar and node footer */
+.side-row,
 .node summary {
   cursor: pointer;
   list-style: none;
   display: flex;
   align-items: center;
-  gap: 9px;
 }
-.watching summary::-webkit-details-marker,
+.side-row::-webkit-details-marker,
 .node summary::-webkit-details-marker {
   display: none;
 }
-.watching summary svg,
+.side-row svg:last-child,
 .node summary svg:last-child {
   margin-left: auto;
 }
-.watching details[open] summary svg,
+details[open] > .side-row svg:last-child,
 .node[open] summary svg:last-child {
   transform: rotate(180deg);
 }
-.watching summary {
-  border-top: 1px solid var(--line);
+.side-row {
+  width: 100%;
   min-height: 48px;
+  gap: 10px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-align: left;
+}
+.side-row:hover {
+  color: var(--accent);
+}
+.side-row svg {
+  flex: none;
+  color: var(--fg2);
+}
+.side-row svg:last-child {
+  color: var(--fg3);
+}
+.side details[open] {
+  padding-bottom: 16px;
+}
+.backup p {
+  margin: 0 0 10px;
+}
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.backup-actions .btn {
+  flex: 1 1 auto;
+  min-height: 36px;
+  height: auto;
+  padding-inline: 8px;
+  color: var(--fg);
+}
+.dev-only {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.dev-only svg {
+  flex: none;
+  margin: 2px 1px 0;
+}
+.dev-only strong {
+  font-weight: 600;
+  color: var(--fg2);
 }
 .watch-count {
   color: var(--accent);
@@ -1333,6 +1379,7 @@ select:not(:disabled) {
   font-size: 12px;
 }
 .node summary {
+  gap: 9px;
   min-height: 40px;
   font-weight: 580;
 }

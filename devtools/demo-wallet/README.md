@@ -81,7 +81,8 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   several signature schemes, pick one beside **Create an account** for the first account.
   Choose **+ New account** beside the current account to create another and switch to it.
   To change the scheme first, expand **Node**. The switcher lists accounts created or
-  imported in this browser. **Export accounts**
+  imported in this browser.
+- **Account backup.** Expand **Account backup** below **Watching**. **Export accounts**
   writes these accounts, the watch list and the keys this browser made for recoveries, key
   rotations and added keys to a JSON file, seeds included; **Import accounts** adds a file's
   accounts to those the browser holds, and refuses the file if an account's seed gives another

@@ -1517,6 +1517,26 @@ describe("WalletApp", () => {
     expect(within(chain).getByText("This block contains only its reward. No transactions.")).toBeDefined();
   });
 
+  it("opens guardian approval directly while backup stays closed and the devnet warning stays visible", async () => {
+    const [address] = storeBrowserAccounts();
+    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    window.localStorage.setItem(`${network}:choice`, JSON.stringify({ kind: "own", address }));
+    const { node, fetchImpl } = fakeNode();
+    node.accountsDown = false;
+    vi.stubGlobal("fetch", fetchImpl);
+    render(<WalletApp />);
+    const approve = await screen.findByRole("button", { name: "Approve as guardian" });
+    expect(approve.closest("details")).toBeNull();
+    const backup = screen.getByText("Account backup").closest("details");
+    expect(backup).toHaveProperty("open", false);
+    expect(screen.getByText("Devnet only.").closest("details")).toBeNull();
+    fireEvent.click(approve);
+    const dialog = await screen.findByRole("dialog", { name: "Approve as guardian" });
+    expect(within(dialog).getByRole("button", { name: "Open request" })).toHaveProperty("disabled", false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(backup).toHaveProperty("open", false);
+  });
+
   it("exports the accounts this browser holds, and imports a file of them into another", async () => {
     vi.stubGlobal("Worker", BytesKeysWorker);
     const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
@@ -1540,7 +1560,13 @@ describe("WalletApp", () => {
     // And keeps a replacement key: the file has it too.
     const theirKey = { ...key, seed: "0x" + "0c".repeat(48), createdAt: key.createdAt + 1 };
     window.localStorage.setItem(`${network}:replacement-keys`, JSON.stringify([key, theirKey]));
-    fireEvent.click(screen.getByRole("button", { name: "Export accounts" }));
+    const backup = screen.getByText("Account backup");
+    fireEvent.click(backup);
+    expect(backup.closest("details")).toHaveProperty("open", true);
+    const controls = within(backup.closest("details")!);
+    expect(controls.getByText(/Clearing site data deletes your local keys/)).toBeDefined();
+    expect(controls.getByText(/Exports contain your account seeds/)).toBeDefined();
+    fireEvent.click(controls.getByRole("button", { name: "Export accounts" }));
     const [blob] = blobs;
     const exported = JSON.parse(await blob!.text());
     expect(exported).toEqual({
@@ -1555,18 +1581,33 @@ describe("WalletApp", () => {
     vi.stubGlobal("fetch", fakeNode(new Promise<void>((resolve) => (releaseNetwork = resolve))).fetchImpl);
     render(<WalletApp />);
     await screen.findByRole("region", { name: "Watching" });
-    const input = screen.getByLabelText("Import accounts") as HTMLInputElement;
+    fireEvent.click(screen.getByText("Account backup"));
+    const input = screen.getByLabelText("Import accounts file") as HTMLInputElement;
+    const importButton = screen.getByRole("button", { name: "Import accounts" });
+    const sidebar = within(importButton.closest("aside")!);
+    const importStatus = sidebar.getByRole("status");
+    expect(importStatus.textContent).toBe("");
+    expect(importButton).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Export accounts" })).toHaveProperty("disabled", true);
     // Import is off until the wallet has read its storage, which waits for the network: what it
     // added would be replaced by that read.
     expect(input.disabled).toBe(true);
     fireEvent.change(input, { target: { files: [new File([JSON.stringify(file)], "accounts.json")] } });
-    await screen.findByText("The wallet is not ready yet.");
+    await waitFor(() => expect(importStatus.textContent).toBe("The wallet is not ready yet."));
     releaseNetwork();
     await waitFor(() => expect(input.disabled).toBe(false));
+    const openFile = vi.spyOn(input, "click");
+    fireEvent.click(importButton);
+    expect(openFile).toHaveBeenCalledTimes(1);
     // A file whose account's seed gives another address is refused whole.
     const forged = { ...file, ownAccounts: [{ ...mine, address: "0x" + "0f".repeat(32) }] };
     fireEvent.change(input, { target: { files: [new File([JSON.stringify(forged)], "accounts.json")] } });
+    // Closing the backup controls while the file is checked must not hide the result.
+    fireEvent.click(sidebar.getByText("Account backup"));
     await screen.findByText("Not imported: the seed of My account 1 gives another address than its own.");
+    expect(importStatus.closest("details")).toBeNull();
+    expect(importStatus.textContent).toMatch(/^Not imported:/);
+    fireEvent.click(sidebar.getByText("Account backup"));
     expect(window.localStorage.getItem(`${network}:own-accounts`)).toBe("[]");
 
     // So is one whose replacement key's seed does not load.

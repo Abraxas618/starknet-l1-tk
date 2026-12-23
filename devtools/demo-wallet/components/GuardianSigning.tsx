@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { type ActiveAccount, signsWithDevnetKey } from "@/lib/accounts";
 import { formatAmount } from "@/lib/amounts";
 import { errorText } from "@/lib/errorText";
@@ -8,31 +8,9 @@ import type { ActionPreview, ReviewPreview } from "@/lib/signer/protocol";
 import { CopyChip, CopyFull } from "./Copy";
 import { ExplorerLink } from "./ExplorerLink";
 import { Icon } from "./Icons";
+import { ImportButton } from "./ImportButton";
 import { PolicyComparison } from "./PolicyComparison";
 import { Portrait } from "./Watchtowers";
-
-function ImportButton({ label, busy, onFile }: { label: string; busy: boolean; onFile: (file: File) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <button className="btn" disabled={busy} onClick={() => input.current?.click()}>
-        {label}
-      </button>
-      <input
-        type="file"
-        hidden
-        ref={input}
-        aria-label={label + " file"}
-        accept="application/json,.json"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) onFile(file);
-        }}
-      />
-    </>
-  );
-}
 
 function SignerLine({
   account,
