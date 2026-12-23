@@ -24,8 +24,12 @@ use starknet_pq_pow::aux_pow::ChainId;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::test_config::{BAN_DURATION_SECS, NETWORK, default_node_config};
+use crate::test_config::{NETWORK, default_node_config};
 
+/// The points of an invalid signature, which refuse an address for minutes.
+const BANNING_SCORE: u8 = 16;
+/// Left of a ban that ended: below the score an address is refused at.
+const ENDED_BAN_SCORE: u8 = 2;
 const LOCALHOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 /// How often the service looks for addresses to dial.
 const TICK_INTERVAL: Duration = Duration::from_millis(20);
@@ -37,21 +41,21 @@ fn now_secs() -> u64 {
         .as_secs()
 }
 
-/// Starts a node on a storage in which localhost was banned at `banned_at`, as a node that
-/// banned it and was then restarted.
-async fn start_with_localhost_banned_at(banned_at: u64) -> NodeHandle {
-    start_listening_with_localhost_banned_at(banned_at, None).await
+/// Starts a node on a storage in which localhost has `score`, as a node that scored it and was
+/// then restarted.
+async fn start_with_localhost_scored(score: u8) -> NodeHandle {
+    start_listening_with_localhost_scored(score, None).await
 }
 
-/// [`start_with_localhost_banned_at`], accepting peers on `listen`.
-async fn start_listening_with_localhost_banned_at(
-    banned_at: u64,
+/// [`start_with_localhost_scored`], accepting peers on `listen`.
+async fn start_listening_with_localhost_scored(
+    score: u8,
     listen: Option<SocketAddr>,
 ) -> NodeHandle {
     let mut storage = MemoryStorage::new();
-    storage.write(vec![WriteOp::PutBan {
+    storage.write(vec![WriteOp::PutScore {
         ip: LOCALHOST,
-        banned_at,
+        score,
     }]);
     let rules = FixedTargetRules {
         chain_id: ChainId(0x5350),
@@ -67,7 +71,7 @@ async fn start_listening_with_localhost_banned_at(
 
 #[tokio::test]
 async fn a_node_started_with_a_stored_ban_does_not_dial_the_banned_address() {
-    let handle = start_with_localhost_banned_at(now_secs()).await;
+    let handle = start_with_localhost_scored(BANNING_SCORE).await;
     let banned_peer = TcpListener::bind((LOCALHOST, 0)).await.unwrap();
     handle
         .add_static_peer(banned_peer.local_addr().unwrap())
@@ -81,8 +85,7 @@ async fn a_node_started_with_a_stored_ban_does_not_dial_the_banned_address() {
 
 #[tokio::test]
 async fn a_node_started_with_a_ban_that_has_ended_dials_the_address() {
-    let ended_ban = now_secs() - BAN_DURATION_SECS - 1;
-    let handle = start_with_localhost_banned_at(ended_ban).await;
+    let handle = start_with_localhost_scored(ENDED_BAN_SCORE).await;
     let peer = TcpListener::bind((LOCALHOST, 0)).await.unwrap();
     handle
         .add_static_peer(peer.local_addr().unwrap())
@@ -111,7 +114,7 @@ async fn closed_by_the_node(stream: &mut TcpStream, within: Duration) -> bool {
 #[tokio::test]
 async fn a_connection_from_a_banned_address_is_closed_at_accept() {
     let listen = SocketAddr::from((LOCALHOST, 0));
-    let handle = start_listening_with_localhost_banned_at(now_secs(), Some(listen)).await;
+    let handle = start_listening_with_localhost_scored(BANNING_SCORE, Some(listen)).await;
     let mut stream = TcpStream::connect(handle.local_addr().unwrap())
         .await
         .unwrap();
@@ -120,9 +123,8 @@ async fn a_connection_from_a_banned_address_is_closed_at_accept() {
 
 #[tokio::test]
 async fn a_connection_from_an_address_whose_ban_ended_is_kept_open_while_it_is_silent() {
-    let ended_ban = now_secs() - BAN_DURATION_SECS - 1;
     let listen = SocketAddr::from((LOCALHOST, 0));
-    let handle = start_listening_with_localhost_banned_at(ended_ban, Some(listen)).await;
+    let handle = start_listening_with_localhost_scored(ENDED_BAN_SCORE, Some(listen)).await;
     let mut stream = TcpStream::connect(handle.local_addr().unwrap())
         .await
         .unwrap();

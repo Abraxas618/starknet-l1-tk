@@ -1,13 +1,19 @@
-use starknet_pq_ledger_core::{GasAmount, PublicKey, RoleLists, SignatureScheme};
+use starknet_pq_ledger_core::{Amount, GasAmount, PublicKey, RoleLists, SignatureScheme};
 use starknet_pq_p2p::merkle::tx_list_root;
 use starknet_pq_p2p::message::{BlockTxHashes, BlockTxHashesReply, TxsReply};
 use starknet_pq_p2p::release_outcome::release_commitment;
+use starknet_pq_p2p::rules::FixedTargetRules;
 use starknet_pq_p2p::storage::MemoryStorage;
+use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::CompactTarget;
 use tokio::io::AsyncWriteExt;
 
 use super::*;
 use crate::framing::write_message;
+use crate::transport::NoSessionAuth;
+
+#[path = "../tests/common/test_config.rs"]
+mod test_config;
 
 const PEER: PeerId = PeerId(1);
 const WAIT: Duration = Duration::from_secs(5);
@@ -384,6 +390,41 @@ async fn the_end_of_a_connection_is_reported_at_once_when_its_send_queue_is_busy
     assert!(side.inbound.try_recv().is_err());
 }
 
+/// A frame no correct peer sends is a fault also when the request before it still waits for
+/// a busy send queue, and so is never handled.
+#[tokio::test]
+async fn a_malformed_frame_behind_a_waiting_request_is_still_a_fault() {
+    // A whole frame of one byte, which is the tag of no message, and a length past the limit.
+    for frame in [[1, 0, 0, 0, 0xff].as_slice(), &[0xff; 4]] {
+        let mut side = receive_side();
+        side.send_load.add(SEND_QUEUE_BUSY_BYTES);
+        side.peer_sends(&request()).await;
+        side.nothing_arrives().await;
+
+        side.peer_writes.write_all(frame).await.unwrap();
+        assert!(
+            matches!(
+                side.next_inbound().await,
+                Inbound::Faulted(PEER, DisconnectReason::MalformedMessage)
+            ),
+            "{frame:?}"
+        );
+    }
+}
+
+/// A marker queued behind the writer's end is still the peer's fault.
+#[tokio::test]
+async fn a_malformed_frame_queued_behind_the_writers_end_is_still_a_fault() {
+    let mut side = receive_side();
+    // Nothing is awaited between the two, so the gate sees them both.
+    assert!(side.gate.send(Backlogged::Closed).is_ok());
+    assert!(side.gate.send(Backlogged::Malformed).is_ok());
+    assert!(matches!(
+        side.next_inbound().await,
+        Inbound::Faulted(PEER, DisconnectReason::MalformedMessage)
+    ));
+}
+
 /// The largest load that is not busy lets a message through after the end; the first busy
 /// one reports the end in its place.
 #[tokio::test]
@@ -467,6 +508,46 @@ async fn a_peer_is_stalled_when_its_send_queue_is_full_not_when_its_writer_has_e
     assert_eq!(ended.send_load.num_messages.load(Ordering::Relaxed), 1);
 }
 
+/// Dropping a stalled peer scores it while the node's actions are carried out. The ban this
+/// makes is one more action, which the manager hears of before it picks whom to dial.
+#[tokio::test]
+async fn a_ban_made_while_dispatching_is_known_before_the_next_dials() {
+    let rules = FixedTargetRules {
+        chain_id: ChainId(0x5350),
+        target: CompactTarget::EASIEST,
+        reward: Amount(1),
+    };
+    let config = test_config::default_node_config();
+    let node = Node::new(config, MemoryStorage::new(), rules, now_secs()).unwrap();
+    let config = ServiceConfig::new(test_config::NETWORK, None);
+    let (mut service, _handle) = build(node, config, NoSessionAuth).await.unwrap();
+
+    // A queue of one message, full already, so the node's handshake stalls it.
+    let addr = SocketAddr::from(([127, 0, 0, 1], 1));
+    let (send_queue, _queued) = mpsc::channel(1);
+    let connected = ConnectedPeer {
+        addr,
+        send_queue,
+        send_load: Arc::new(SendLoad::default()),
+        tasks: Vec::new(),
+    };
+    assert!(connected.queue(&request()));
+    service.peers.insert(PEER, connected);
+    service
+        .node
+        .peer_connected(PEER, addr.ip(), Direction::Outbound, now_secs());
+
+    // Another address of that IP, due to be dialed now.
+    service
+        .manager
+        .add_candidate(SocketAddr::from(([127, 0, 0, 1], 2)), now_secs());
+
+    service.refill_dials();
+    assert!(service.manager.is_banned(addr.ip(), now_secs()));
+    // Not handed out to be dialed.
+    assert_eq!(service.manager.num_candidates(), 1);
+}
+
 #[tokio::test]
 async fn a_peer_far_ahead_of_what_it_reads_is_dropped() {
     let mut side = receive_side();
@@ -475,7 +556,10 @@ async fn a_peer_far_ahead_of_what_it_reads_is_dropped() {
     for _ in 0..BACKLOG_MESSAGES + 2 {
         side.peer_sends(&request()).await;
     }
-    assert!(matches!(side.next_inbound().await, Inbound::Gone(PEER)));
+    assert!(matches!(
+        side.next_inbound().await,
+        Inbound::Faulted(PEER, DisconnectReason::SendQueueStalled)
+    ));
     // Not one of them went through.
     assert!(side.inbound.try_recv().is_err());
 }

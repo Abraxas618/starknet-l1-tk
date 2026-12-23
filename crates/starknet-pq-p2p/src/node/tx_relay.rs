@@ -265,6 +265,11 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         } else {
             self.request_txs_not_held(peer, not_held_tx_hashes, now);
         }
+        for tx_hash in tx_hashes {
+            if let Some(request) = self.in_flight.get_mut(tx_hash) {
+                request.add_announcer(peer);
+            }
+        }
     }
 
     /// Holds the requests for `tx_hashes`, which the inbound `peer` announced, in one batch, and
@@ -345,18 +350,24 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // A hash named twice counts once: each `NotFound` of the asked peer declines the entry
         // asked for, and moves the request on (design §4.5 step 5).
         let mut not_found_seen: HashSet<TxHash> = HashSet::new();
+        let mut lacks_an_announced_tx = false;
         for tx_hash in reply.not_found {
             if !not_found_seen.insert(tx_hash) {
                 continue;
             }
             self.on_interval_transaction_not_found(peer, tx_hash, now);
-            if self
+            if let Some(request) = self
                 .in_flight
                 .get(&tx_hash)
-                .is_some_and(|request| request.asked == peer)
+                .filter(|request| request.asked == peer)
             {
+                lacks_an_announced_tx |= request.is_for_an_announcement();
                 self.on_asked_copy_not_found(tx_hash, now);
             }
+        }
+        // One fault for the reply, however many of its hashes are missing.
+        if lacks_an_announced_tx {
+            self.minor_fault(peer, now);
         }
     }
 

@@ -23,6 +23,7 @@ use crate::config::ProducerConfig;
 use crate::config::test_support::config;
 use crate::merkle::tx_list_root;
 use crate::message::{BlockTxHashes, BlockTxHashesReply, BodiesReply, GetHeaders, TxsReply};
+use crate::peer_score::HALVING_INTERVAL_SECS;
 use crate::pool_replacement::minimum_bump;
 use crate::producer::{BlockContent, TemplateCandidate, select_transactions};
 use crate::proven_range::ProvenRange;
@@ -817,7 +818,8 @@ fn an_invalid_authorization_bans_the_peer_and_the_next_announcer_is_asked() {
     let actions = node.drain_actions();
     assert_eq!(bans(&actions), vec![liar]);
     assert!(node.is_banned(ip(1), NOW));
-    assert!(!node.is_banned(ip(1), NOW + node.config().ban_duration_secs));
+    // 16 points fall below 3 at the third halving.
+    assert!(!node.is_banned(ip(1), NOW + 3 * HALVING_INTERVAL_SECS));
     assert_eq!(node.metrics().invalid_signatures, 1);
     // The fallback announcer is asked, and its valid authorization of the same body is accepted.
     assert_eq!(
@@ -862,94 +864,167 @@ fn an_invalid_authorization_is_counted_whoever_offers_the_transaction() {
 }
 
 #[test]
-fn a_restarted_node_reports_the_bans_that_still_last_with_the_time_each_ends_at() {
+fn a_restarted_node_still_refuses_an_address_by_its_stored_score() {
     let mut node = new_node();
-    let ban_duration_secs = node.config().ban_duration_secs;
-    // Two bans, the second one hundred seconds after the first.
-    for (id, sender, banned_at) in [(1, 1, NOW), (2, 2, NOW + 100)] {
-        let liar = pool_peer(&mut node, id);
-        let tx = transaction(sender, 0, 2, 3, 100);
-        node.handle_message(
-            liar,
-            Message::TxAnnounce(vec![tx.tx_hash(TEST_NETWORK)]),
-            banned_at,
-        );
-        let forged = forged(sender, tx.body.clone());
-        node.handle_message(liar, txs_reply(&[&forged]), banned_at);
-        assert_eq!(bans(&node.drain_actions()), vec![liar]);
-    }
-    let (first_ban_end, second_ban_end) = (NOW + ban_duration_secs, NOW + 100 + ban_duration_secs);
-    assert_eq!(
-        node.active_bans(NOW + 100),
-        vec![(ip(1), first_ban_end), (ip(2), second_ban_end)]
-    );
+    let liar = pool_peer(&mut node, 1);
+    send_forged_tx(&mut node, liar, 1);
+    assert_eq!(bans(&node.drain_actions()), vec![liar]);
 
-    // A restart at the second the first ban ends: the node made no ban since it started, so
-    // it emitted no `Action::Ban`, and the ban that still lasts is known only from here.
+    // Time spent down halves nothing.
+    let started_at = NOW + 10_000;
     let restarted = Node::new(
         node.config().clone(),
         node.into_storage(),
         rules(),
-        first_ban_end,
+        started_at,
     )
     .unwrap();
+
+    assert_eq!(restarted.score(ip(1), started_at), INVALID_DATA_POINTS);
     assert_eq!(
-        restarted.active_bans(first_ban_end),
-        vec![(ip(2), second_ban_end)]
+        restarted.active_bans(started_at),
+        vec![(ip(1), started_at + 3 * HALVING_INTERVAL_SECS)]
     );
-    assert!(!restarted.is_banned(ip(1), first_ban_end));
-    assert!(restarted.is_banned(ip(2), second_ban_end - 1));
-    assert!(!restarted.is_banned(ip(2), second_ban_end));
-    assert_eq!(
-        restarted.active_bans(second_ban_end - 1),
-        vec![(ip(2), second_ban_end)]
-    );
-    assert_eq!(restarted.active_bans(second_ban_end), vec![]);
 }
 
 #[test]
-fn a_ban_that_ended_is_deleted_from_storage_by_a_tick_and_at_a_start() {
+fn a_tick_halves_the_stored_scores_and_deletes_those_at_zero() {
     let mut node = new_node();
-    let ban_duration_secs = node.config().ban_duration_secs;
-    for (id, sender, banned_at) in [(1, 1, NOW), (2, 2, NOW + 100)] {
-        let liar = pool_peer(&mut node, id);
+    let liar = pool_peer(&mut node, 1);
+    send_forged_tx(&mut node, liar, 1);
+
+    node.tick(NOW + HALVING_INTERVAL_SECS);
+    assert_eq!(node.storage().peer_scores(), vec![(ip(1), 8)]);
+
+    node.tick(NOW + 5 * HALVING_INTERVAL_SECS);
+    assert_eq!(node.storage().peer_scores(), vec![]);
+    assert_eq!(node.num_scores(), 0);
+}
+
+#[test]
+fn a_third_late_transaction_reply_within_a_minute_refuses_the_address() {
+    let mut node = new_node();
+    let slow = pool_peer(&mut node, 1);
+    let mut now = NOW;
+    for sender in 1..=3 {
         let tx = transaction(sender, 0, 2, 3, 100);
         node.handle_message(
-            liar,
+            slow,
             Message::TxAnnounce(vec![tx.tx_hash(TEST_NETWORK)]),
-            banned_at,
+            now,
         );
-        let forged = forged(sender, tx.body.clone());
-        node.handle_message(liar, txs_reply(&[&forged]), banned_at);
+        assert_eq!(bans(&node.drain_actions()), vec![]);
+        now += node.config().request_timeout_secs;
+        node.tick(now);
+        assert_eq!(node.score(ip(1), now), sender);
     }
-    let (first_ban_end, second_ban_end) = (NOW + ban_duration_secs, NOW + 100 + ban_duration_secs);
-    let stored_bans = |node: &Node<MemoryStorage, FixedTargetRules>| {
-        let mut bans = node.storage().bans();
-        bans.sort();
-        bans
-    };
+    assert_eq!(bans(&node.drain_actions()), vec![slow]);
+}
 
-    // A second before the first ban ends, the tick leaves both.
-    node.tick(first_ban_end - 1);
-    assert_eq!(stored_bans(&node), vec![(ip(1), NOW), (ip(2), NOW + 100)]);
-    assert_eq!(node.num_bans(), 2);
-    // The tick at the second it ends deletes it, and it alone, from storage and from memory.
-    node.tick(first_ban_end);
-    assert_eq!(stored_bans(&node), vec![(ip(2), NOW + 100)]);
-    assert_eq!(node.num_bans(), 1);
-    assert!(node.is_banned(ip(2), first_ban_end));
+#[test]
+fn a_block_announcer_late_with_a_transaction_of_a_forgotten_block_is_no_fault() {
+    let mut node = new_node();
+    let peers: Vec<PeerId> = (1..=3).map(|n| pool_peer(&mut node, n)).collect();
+    let tx = transaction(1, 0, 2, 2, 100);
+    let block = block_on(node.head().hash, &[&tx], 1);
+    for peer in &peers {
+        announce(&mut node, *peer, &block);
+    }
+    node.drain_actions();
 
-    // The second ban ends while the node is down: the start deletes it.
-    let restarted = Node::new(
-        node.config().clone(),
-        node.into_storage(),
-        rules(),
-        second_ban_end,
-    )
-    .unwrap();
-    assert_eq!(stored_bans(&restarted), vec![]);
-    assert_eq!(restarted.num_bans(), 0);
-    assert_eq!(restarted.active_bans(second_ban_end), vec![]);
+    // The second announcer is asked for the listed copy, and the block is forgotten.
+    let forgotten_at =
+        NOW + node.config().pending_forget_intervals * node.config().block_interval_secs + 1;
+    node.tick(forgotten_at);
+    node.drain_actions();
+
+    // The third is then asked for any copy, which it never said it holds.
+    let asked_at = forgotten_at + node.config().request_timeout_secs;
+    node.tick(asked_at);
+    assert_eq!(
+        messages_to(&node.drain_actions(), peers[2]),
+        vec![Message::GetTxs(vec![tx.tx_hash(TEST_NETWORK)])]
+    );
+
+    let timed_out_at = asked_at + node.config().request_timeout_secs;
+    node.tick(timed_out_at);
+    assert_eq!(node.score(ip(3), timed_out_at), 0);
+}
+
+#[test]
+fn the_third_reply_nothing_asked_for_disconnects_and_refuses() {
+    let mut node = new_node();
+    let peer = pool_peer(&mut node, 1);
+    for points in 1..=2 {
+        node.handle_message(peer, txs_reply(&[]), NOW);
+        assert_eq!(node.score(ip(1), NOW), points);
+        assert_eq!(disconnects(&node.drain_actions()), vec![]);
+    }
+    node.handle_message(peer, txs_reply(&[]), NOW);
+    let actions = node.drain_actions();
+    assert_eq!(
+        disconnects(&actions),
+        vec![(peer, DisconnectReason::RepeatedMinorFaults)]
+    );
+    assert_eq!(bans(&actions), vec![peer]);
+}
+
+#[test]
+fn a_reply_that_comes_after_its_request_timed_out_is_no_second_fault() {
+    let mut node = new_node();
+    let slow = pool_peer(&mut node, 1);
+    let tx = transaction(1, 0, 2, 3, 100);
+    node.handle_message(
+        slow,
+        Message::TxAnnounce(vec![tx.tx_hash(TEST_NETWORK)]),
+        NOW,
+    );
+    let later = NOW + node.config().request_timeout_secs;
+    node.tick(later);
+    node.handle_message(slow, txs_reply(&[&tx]), later);
+    assert_eq!(node.score(ip(1), later), 1);
+}
+
+#[test]
+fn a_fault_disconnects_its_connection_and_leaves_others_at_the_address() {
+    let mut node = new_node();
+    let liar = pool_peer(&mut node, 1);
+    let honest = PeerId(2);
+    node.peer_connected(honest, ip(1), Direction::Inbound, NOW);
+    node.handle_message(honest, handshake(&node, true, Work::from(2)), NOW);
+    node.drain_actions();
+
+    send_forged_tx(&mut node, liar, 1);
+    let actions = node.drain_actions();
+    assert_eq!(
+        disconnects(&actions),
+        vec![(liar, DisconnectReason::InvalidAuthorization)]
+    );
+    assert_eq!(bans(&actions), vec![liar]);
+
+    // The address is refused, and a point of the other connection's own does not drop it.
+    node.handle_message(honest, txs_reply(&[]), NOW);
+    assert_eq!(disconnects(&node.drain_actions()), vec![]);
+    assert_eq!(node.peer_counts().num_inbound, 1);
+    // Once gone, it cannot come back until the refusal ends.
+    node.peer_disconnected(honest, NOW);
+    node.peer_connected(PeerId(3), ip(1), Direction::Inbound, NOW);
+    assert_eq!(
+        disconnects(&node.drain_actions()),
+        vec![(PeerId(3), DisconnectReason::Banned)]
+    );
+}
+
+/// `peer` announces a transaction of `sender` and replies with a forged authorization.
+fn send_forged_tx(node: &mut Node<MemoryStorage, FixedTargetRules>, peer: PeerId, sender: u8) {
+    let tx = transaction(sender, 0, 2, 3, 100);
+    node.handle_message(
+        peer,
+        Message::TxAnnounce(vec![tx.tx_hash(TEST_NETWORK)]),
+        NOW,
+    );
+    let forged = forged(sender, tx.body.clone());
+    node.handle_message(peer, txs_reply(&[&forged]), NOW);
 }
 
 #[test]
@@ -2793,8 +2868,8 @@ impl Storage for CountingStorage {
     fn transfer_status(&self, tx_hash: TxHash) -> Vec<(BlockHash, TransferStatusEntry)> {
         self.inner.transfer_status(tx_hash)
     }
-    fn bans(&self) -> Vec<(IpAddr, u64)> {
-        self.inner.bans()
+    fn peer_scores(&self) -> Vec<(IpAddr, u8)> {
+        self.inner.peer_scores()
     }
     fn proven_range(&self, after: BlockHash) -> Option<ProvenRange> {
         self.inner.proven_range(after)
@@ -6285,9 +6360,9 @@ fn a_restart_rejects_a_missing_height_before_writing_anything() {
     let mut inner = node.into_storage();
     inner.write(vec![
         WriteOp::ConnectHead { head },
-        WriteOp::PutBan {
+        WriteOp::PutScore {
             ip: ip(1),
-            banned_at: 0,
+            score: 2,
         },
     ]);
     let storage = CountingStorage {

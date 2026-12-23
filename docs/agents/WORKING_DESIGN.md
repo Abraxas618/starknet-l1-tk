@@ -505,7 +505,7 @@ Contents:
 |---|---|
 | Connection manager (small) | Keep ~8 outbound connections to the addresses given + an inbound cap; backoff and bans after reth's design |
 | Session authentication | After the TLS handshake: hybrid signature (SLH-DSA + a classical signature) over the TLS session exporter. Open: what a peer's keys are checked against, since a node publishes no record |
-| Bans | The node's policy, not a protocol rule (4.8): only for an invalid signature on a transaction, for a **configurable duration** (`ban_duration`); never for relaying a block that turns out invalid |
+| Bans | The node's policy, not a protocol rule (4.8): a bad-point score per IP, halved every minute; never for relaying a block that turns out invalid |
 
 There is no DNS seeder of our own, no address book of our own, and no `RequestAddresses`/`Addresses` messages.
 
@@ -605,7 +605,7 @@ IP that is banned, at most `max_inbound` (32) connections in all, at most `max_i
 limit per IP for a loopback address, so a development network on one machine is not held to it. An accepted connection
 holds its place from then until it closes, whether or not it completes its preamble, so the tasks that wait on strangers
 are at most the cap. A connection that fails its preamble or its session authentication frees the place at once; it is
-not a ban, which stays for an invalid authorization (4.8).
+not scored, since there is no peer yet (4.8).
 
 The manager refuses an inbound connection if the same remote IP and port already have a live
 connection or a dial in progress. An accepted inbound connection removes a queued dial only
@@ -754,7 +754,7 @@ Per `tx_hash`:
    balance covers the most it can cost, and only then its authorization. All three pass → it is **valid on our
    head's state** and enters the pool → `TxAnnounce` to **all pool peers except those that announced it to us**.
    Not to non-pool peers.
-5. Invalid authorization → *policy:* **ban** the announcer for `ban_duration` → `GetTxs` to the next fallback
+5. Invalid authorization → *policy:* 16 points, which **ban** the announcer (4.8) → `GetTxs` to the next fallback
    announcer.
 6. Not valid on our state → don't forward. **No penalty**: the peer may be on another head.
    - Its nonce is already used on our chain, its nonce is ahead of the account's, or the account does not have
@@ -1011,7 +1011,7 @@ state. The PoW on C' and D' is the cost of this to whoever made them.
 
 ```
 X  ── Txs(t, invalid signature) ──▶ P1
-P1 [verify fails] → ban X for ban_duration, disconnect
+P1 [verify fails] → 16 points for X, which ban it; disconnect
 P1 ── GetTxs(t) ──▶ next announcer of t (if any)
 ```
 
@@ -1228,7 +1228,7 @@ are marked *policy*.
 | First block received per height | map `first_seen_at_height`, read together with the current chain (4.5 step 6) |
 | Invalid blocks | `status` in table `headers` (stored blocks that failed state validation), map `invalid_blocks` (the rest) |
 | Requests in flight, what each peer has | maps `in_flight`, `known_inventory` |
-| Bans | table `bans` |
+| Bans | table `peer_scores` |
 
 ### 4.1 Two levels of validation
 
@@ -1685,29 +1685,42 @@ The actions:
 
 - **Ignore:** drop the message; nothing else.
 - **Disconnect:** close the TCP connection to the peer and free its slot. Don't dial it again for a
-  `reconnect_backoff` (*policy*); it may connect in again later, within the inbound cap. No record is kept beyond that.
-- **Ban** (only for an invalid authorization; the **peer** that sent it, not the transaction's sender). It is the
-  node's policy, not a protocol rule: a peer on another fork may see a different account
-  policy. Only a failed signature check is independent of those policies. Write
-  `bans[IP] = now` (the ban time),
-  disconnect, refuse its inbound connections and don't dial it until `ban time + ban_duration` (from the config).
-  A ban that ended is deleted, from memory and from `bans`, at the next clock tick or at
-  the next start, so the table holds only the bans in force.
+  `reconnect_backoff` (*policy*); it may connect in again later, within the inbound cap, unless its score refuses it.
+- **Score** (*policy*). Each fault of a peer adds bad points to its IP. Once a minute every score is divided by 2,
+  rounding down, and an entry at 0 is deleted from memory and from `peer_scores`. All are halved together, so no
+  entry keeps a time, and time the node is down halves nothing.
+- **Ban.** An IP at 3 points or more is refused new connections: inbound ones are refused and it is not dialed until
+  halving brings the score below 3. The score is the ban list; there is no separate one. 16 points last 2 to 3
+  minutes, 3 points up to 1 minute. The connection manager keeps the addresses of a banned IP and dials them when the
+  ban ends.
+- **One connection at a time.** A fault disconnects only the connection that committed it: at once for 3 points or
+  more, and for 1-point faults once that connection's own points, halved with the scores, reach 3. Other connections
+  from the same IP stay up, and meet the ban when they next connect.
+
+| Event | Points | Source |
+|---|---|---|
+| Invalid authorization, on a transaction that passed the state checks or that a pending block lists | 16 | *policy* |
+| `Headers` ending with less work than the `Handshake` claimed | 16 | *policy* |
+| Header failing PoW or its target, carrying the wrong height or timestamp, or not linked | 16 | *policy* |
+| Transaction list not matching the commitment, repeating a hash, or over the size bound | 16 | *policy* |
+| Malformed or oversized message; a message before the `Handshake`, or a second one | 16 | *policy* |
+| `ProvenRanges` or `RangeDigests` asked for that does not hold | 16 | *policy* |
+| Transaction failing a stateless admission check (4.4 step 2) | 16 | *policy* |
+| Wrong network, no common version, or no locator entry on our chain | 3 | *policy* |
+| No `Headers` or `BlockTxHashes` reply within `request_timeout` of the request | 3 | *policy* (3.7) |
+| A send queue the peer does not read | 3 | *policy* |
+| Announced transaction not delivered within `request_timeout`, or answered `NotFound`: once per tick or reply | 1 | *policy* |
+| A reply to no request: each request message is owed one reply, also after the node gave up on it | 1 | *policy* |
+
+The events that add no points:
 
 | Event | Action | Source |
 |---|---|---|
-| Invalid authorization, on a transaction that passed the state checks or that a pending block lists | **Ban** | *policy* |
-| Header failing PoW or its target, or carrying the wrong height | Disconnect | *policy* (open: or a misbehavior counter) |
-| Transaction list not matching the commitment, repeating a hash, or over the size bound | Disconnect | *policy* |
-| Malformed or oversized message; wrong network or no common version | Disconnect | *policy* |
-| No `Headers` or `BlockTxHashes` reply within `request_timeout` of the request | Disconnect | *policy* (3.7) |
-| Transaction failing a stateless admission check (4.4 step 2) | Disconnect | *policy* |
 | Transaction not valid on our state (expired, a nonce ahead, balance not covered), not replacing, or pool full | Ignore: no penalty | the peer may be on another head |
 | Block failing the Price or Amount rule on its transactions, or a state rule (Gas included) | Ignore: no penalty | the peer may have relayed it before validating (4.5) |
 | Block with an unknown parent | Ignore, and `GetHeaders` | section 3 |
 | Timestamp more than `F` ahead of the local clock | Ignore, never penalize | 6.3 |
-| A body in `Bodies` not asked for | Ignore | 8.7 |
-| `ProvenRanges` or `RangeDigests` not asked for | Ignore | 8.5 |
+| A body not asked for, in a `Bodies` that was | Ignore | 8.7 |
 
 ### 4.9 Open questions from this section
 
@@ -1803,7 +1816,7 @@ one stored block in `tx_blocks`, even after a crash.
 | `block_signer_keys` | `block_hash` → `List[(owner bits, custody bits)]`, in block order | The keys that signed each transaction of a block of the current chain, as bits under the policies in force at the transaction's point in the block (8.2, 8.3, item 34): what a prover makes the block's records of, and what a listed record is checked against. On disk: a `u32` count, then four bytes a transaction. Written when the block is connected, deleted when it is disconnected, with the undo record; genesis, which holds no transaction, has none. | E4, E5 |
 | `block_releases` | `block_hash` → `List[(tx_hash, effect, release time if rescheduled)]` | Each row examined in order, including reschedules. The local row holds a `u32` count, then each 32-byte hash and its effect (0 released, 1 rescheduled, 2 dropped as canceled, 3 dropped for insufficient funds). A reschedule adds its new `u64` deadline. The queue holds the sender only while the transfer waits. Write on connect and delete on disconnect with the undo record for each canonical block above genesis. | E4, E5 |
 | `transfer_status` | `(tx_hash, block_hash)` → `requested(release time)` or `examined(effect, release time if rescheduled)` | The status index (`ACCOUNT_TX_DESIGN.md`, 4.4): what each block of the current chain did with the delayed transfer `tx_hash` requested. The request entry holds only the initial release time. Each examination records its effect. Reading entries by canonical height gives the latest schedule and any final outcome. A cancellation appears here only when the release phase drops the transfer. A local table, not state. On disk the key is the transaction's hash then the block's hash, so that one transfer's entries are one range. Written when the block is connected, deleted when it is disconnected, with the undo record: the revert deletes the entry of each of the block's transactions and of each transfer its `block_releases` row names, and a hash the block has none for deletes nothing. Every block of the current chain above genesis has its entries. | E4, E5 |
-| `bans` | IP → `banned_at` | Bans for invalid signatures. The ban ends at `banned_at + ban_duration`, with `ban_duration` from the config, so a change to the configuration applies to existing bans too. A row is deleted once its ban ended. | E2 (added); the clock tick and E9 (deleted) |
+| `peer_scores` | IP → score (one byte) | Bad points, which are the ban list (4.8). No row holds 0. | A fault of a peer (added to); the halving at the clock tick (halved, deleted) |
 | `proven_ranges` | `after` (block hash) → `(last, last_height, num_entries, digest)` | Fast sync (8.4): each range of the proven chain, keyed by the block before it. Ranges chain from genesis. | when the proven chain changes (8.4 to 8.6) |
 | `block_records` | `block_hash` → `List[record]`, in block order | Fast sync (8.2): which keys signed each transaction of a block of a proven range. | when the proven chain changes (8.4 to 8.6) |
 | `checkpoints` | `last_height` → `(format, last, output, proof bytes)` | Fast sync (8.4): every chain proof that is kept, by the height it ends at. They end on the current chain, so a height names one. | when the proven chain changes (8.4 to 8.6) |
@@ -1911,7 +1924,7 @@ pending block, E10): it starts at step 3, with no signature verified again.
 **E2. A transaction arrives and its signature does not verify** (4.4).
 
 1. Record a failed check for `(tx_hash, H(authorization bytes))` in `invalid_signatures`.
-2. *Policy* (4.8): DB: `bans[peer IP] = now` (`banned_at`); disconnect.
+2. *Policy* (4.8): DB: add 16 to `peer_scores[peer IP]`; disconnect.
 3. `in_flight`: ask the next fallback announcer, if any.
 4. A pending block needing this transaction stays pending until a valid signature arrives.
 
@@ -1999,9 +2012,8 @@ newest first).
    fork choice continues from there. The account cache starts empty and fills as blocks are connected or disconnected.
 3. Start with an empty pool. There is no snapshot or peer replay on startup.
    The node can learn the transactions again from submissions, announcements or blocks.
-4. Load `bans`; a ban is active while `banned_at + ban_duration > now`, and the rows of the others are deleted. The
-   connection manager is given the active
-   bans before it dials or accepts anyone, so that a banned address is not dialed after a restart either (4.8).
+4. Load `peer_scores`; the first halving is one minute after the start. The connection manager is given the bans
+   before it dials or accepts anyone, so that a banned address is not dialed after a restart either (4.8).
 5. Run fork choice (4.5 step 10) from the stored head before serving requests. Search all stored branches
    again after each failed switch. Run E6 once for the final head, even if it did not change, so the node
    publishes its head and builds its template without waiting for another block.

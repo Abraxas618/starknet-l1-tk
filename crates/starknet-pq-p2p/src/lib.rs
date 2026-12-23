@@ -34,6 +34,7 @@ pub mod merkle;
 pub mod message;
 pub mod node;
 pub mod peer;
+pub mod peer_score;
 pub mod pending;
 pub mod pool;
 pub mod pool_replacement;

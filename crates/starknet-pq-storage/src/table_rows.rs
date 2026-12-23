@@ -374,8 +374,8 @@ fn decode_row_before<T>(
     }
 }
 
-/// The key of a `bans` row: the address as text, which keeps IPv4 and IPv6 apart.
-pub fn ban_key(ip: IpAddr) -> String {
+/// The key of a `peer_scores` row: the address as text, which keeps IPv4 and IPv6 apart.
+pub fn score_key(ip: IpAddr) -> String {
     ip.to_string()
 }
 

@@ -248,10 +248,10 @@ pub enum WriteOp {
         tx_hash: TxHash,
         block_hash: BlockHash,
     },
-    /// `bans[ip] = banned_at` (seconds since the Unix epoch).
-    PutBan { ip: IpAddr, banned_at: u64 },
-    /// Deletes `bans[ip]`, if it is there: the ban ended.
-    DeleteBan { ip: IpAddr },
+    /// `peer_scores[ip] = score`: the bad points of an address.
+    PutScore { ip: IpAddr, score: u8 },
+    /// Deletes `peer_scores[ip]`, if it is there: the score reached zero.
+    DeleteScore { ip: IpAddr },
     /// `proven_ranges[range.after] = range` (design §8.4): a range of the proven chain, keyed
     /// by the block before it.
     PutProvenRange { range: ProvenRange },
@@ -458,7 +458,7 @@ pub trait Storage: StateStorage {
     /// transfer that waits, or one no block of the chain included.
     fn transfer_status(&self, tx_hash: TxHash) -> Vec<(BlockHash, TransferStatusEntry)>;
 
-    fn bans(&self) -> Vec<(IpAddr, u64)>;
+    fn peer_scores(&self) -> Vec<(IpAddr, u8)>;
 
     /// The range of the proven chain that starts after the block `after` (design §8.4).
     fn proven_range(&self, after: BlockHash) -> Option<ProvenRange>;
@@ -507,7 +507,7 @@ pub struct MemoryStorage {
     block_signer_keys: HashMap<BlockHash, Vec<SignerKeys>>,
     block_releases: HashMap<BlockHash, Vec<ReleaseListEntry>>,
     transfer_status: BTreeMap<(TxHash, BlockHash), TransferStatusEntry>,
-    bans: HashMap<IpAddr, u64>,
+    peer_scores: HashMap<IpAddr, u8>,
 }
 
 impl MemoryStorage {
@@ -727,11 +727,11 @@ impl Storage for MemoryStorage {
                 } => {
                     self.transfer_status.remove(&(tx_hash, block_hash));
                 }
-                WriteOp::PutBan { ip, banned_at } => {
-                    self.bans.insert(ip, banned_at);
+                WriteOp::PutScore { ip, score } => {
+                    self.peer_scores.insert(ip, score);
                 }
-                WriteOp::DeleteBan { ip } => {
-                    self.bans.remove(&ip);
+                WriteOp::DeleteScore { ip } => {
+                    self.peer_scores.remove(&ip);
                 }
                 WriteOp::PutProvenRange { range } => {
                     self.proven_ranges.insert(range.after, range);
@@ -849,10 +849,10 @@ impl Storage for MemoryStorage {
             .collect()
     }
 
-    fn bans(&self) -> Vec<(IpAddr, u64)> {
-        self.bans
+    fn peer_scores(&self) -> Vec<(IpAddr, u8)> {
+        self.peer_scores
             .iter()
-            .map(|(ip, banned_at)| (*ip, *banned_at))
+            .map(|(ip, score)| (*ip, *score))
             .collect()
     }
 

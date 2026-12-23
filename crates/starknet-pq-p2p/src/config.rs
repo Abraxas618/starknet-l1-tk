@@ -114,8 +114,6 @@ pub struct NodeConfig {
     pub replace_bump_percent: u64,
     /// Records the executor's account cache holds (design §5.2).
     pub account_cache_size: usize,
-    /// How long a ban for an invalid authorization lasts (design §1.2, §4.8).
-    pub ban_duration_secs: u64,
     /// After this long without a reply, a transaction request moves to the next announcer,
     /// and a peer that owes headers or transaction lists is disconnected (design §3.7).
     pub request_timeout_secs: u64,
@@ -260,12 +258,6 @@ impl NodeConfig {
     /// When a `GetHeaders` or `GetBlockTxHashes` sent at `now` is given up on.
     pub(crate) const fn sync_reply_deadline(&self, now: u64) -> u64 {
         now.saturating_add(self.request_timeout_secs)
-    }
-
-    /// The first second at which a ban made at `banned_at` no longer holds: the one rule for
-    /// when a ban ends, for the bans loaded at a start and for those made since.
-    pub(crate) const fn ban_end(&self, banned_at: u64) -> u64 {
-        banned_at.saturating_add(self.ban_duration_secs)
     }
 
     /// Whether a timestamp exceeds the local clock tolerance. A later clock

@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::net::IpAddr;
 
 use crate::hash::{BlockHash, Digest};
+use crate::message::Message;
 use crate::recent::RecentSet;
 use crate::storage::StoredHeader;
 use crate::tx_list_entry::TxListEntry;
@@ -25,6 +26,47 @@ pub enum Direction {
 pub struct PeerCounts {
     pub num_inbound: usize,
     pub num_outbound: usize,
+}
+
+/// The kinds of reply. A node sends one reply message for each request message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyKind {
+    Txs,
+    Headers,
+    BlockTxHashes,
+    Bodies,
+    ProvenRanges,
+    RangeDigests,
+}
+
+const NUM_REPLY_KINDS: usize = ReplyKind::RangeDigests as usize + 1;
+
+impl ReplyKind {
+    /// The reply `message` asks for, if it is a request.
+    pub const fn asked_by(message: &Message) -> Option<Self> {
+        match message {
+            Message::GetTxs(_) | Message::GetListedTxs(_) => Some(Self::Txs),
+            Message::GetHeaders(_) => Some(Self::Headers),
+            Message::GetBlockTxHashes(_) => Some(Self::BlockTxHashes),
+            Message::GetBodies(_) => Some(Self::Bodies),
+            Message::GetProvenRanges(_) => Some(Self::ProvenRanges),
+            Message::GetRangeDigests(_) => Some(Self::RangeDigests),
+            _ => None,
+        }
+    }
+
+    /// The kind of `message`, if it is a reply.
+    pub const fn of(message: &Message) -> Option<Self> {
+        match message {
+            Message::Txs(_) => Some(Self::Txs),
+            Message::Headers(_) => Some(Self::Headers),
+            Message::BlockTxHashes(_) => Some(Self::BlockTxHashes),
+            Message::Bodies(_) => Some(Self::Bodies),
+            Message::ProvenRanges(_) => Some(Self::ProvenRanges),
+            Message::RangeDigests(_) => Some(Self::RangeDigests),
+            _ => None,
+        }
+    }
 }
 
 /// A connected peer.
@@ -81,9 +123,30 @@ pub struct Peer {
     /// work its `Handshake` claimed, until a sync by signatures with it starts. An interval it
     /// is asked for does not clear it, since it may decline.
     pub announced_during_interval: bool,
+    /// The bad points of this connection's minor faults, halved as the scores per IP are. It
+    /// tells this connection from others at its address.
+    pub bad_points: u8,
+    /// The requests sent on this connection that no reply has come for, by [`ReplyKind`]. One
+    /// the node has given up on still counts, so that a late reply is no second fault.
+    replies_owed: [u32; NUM_REPLY_KINDS],
 }
 
 impl Peer {
+    /// Records a request whose reply is of `kind`.
+    pub fn expect_reply(&mut self, kind: ReplyKind) {
+        let owed = &mut self.replies_owed[kind as usize];
+        // A local bound: saturating can only score a reply, never stall a request.
+        *owed = owed.saturating_add(1);
+    }
+
+    /// Takes a reply of `kind` off the requests sent. Returns `false` if none asked for it.
+    pub fn take_reply(&mut self, kind: ReplyKind) -> bool {
+        let owed = &mut self.replies_owed[kind as usize];
+        let asked = *owed > 0;
+        *owed = owed.saturating_sub(1);
+        asked
+    }
+
     pub fn new(ip: IpAddr, direction: Direction, inventory_capacity: usize) -> Self {
         Self {
             ip,
@@ -107,6 +170,8 @@ impl Peer {
             sync_in_flight: BTreeSet::new(),
             excuse_unlinked_headers: false,
             announced_during_interval: false,
+            bad_points: 0,
+            replies_owed: [0; NUM_REPLY_KINDS],
         }
     }
 
@@ -165,6 +230,9 @@ pub struct InFlightRequest {
     /// The entries `asked` answered without a copy, so that it is not asked for them again.
     /// Emptied when the request moves to a fallback.
     pub declined: Vec<TxListEntry>,
+    /// The peers that announced the transaction while this request was in flight. One that
+    /// only has a block listing it has not said that it holds it.
+    pub announcers: Vec<PeerId>,
 }
 
 impl InFlightRequest {
@@ -176,6 +244,22 @@ impl InFlightRequest {
             entry,
             recovery_block: None,
             declined: Vec::new(),
+            announcers: Vec::new(),
+        }
+    }
+
+    /// Whether `asked` is asked for any copy of a transaction it announced. Failing to give
+    /// it is a fault; a copy a block lists may not have reached the peer yet.
+    pub fn is_for_an_announcement(&self) -> bool {
+        self.entry.is_none()
+            && self.recovery_block.is_none()
+            && self.announcers.contains(&self.asked)
+    }
+
+    /// Records that `peer` announced the transaction.
+    pub fn add_announcer(&mut self, peer: PeerId) {
+        if !self.announcers.contains(&peer) {
+            self.announcers.push(peer);
         }
     }
 
@@ -189,6 +273,7 @@ impl InFlightRequest {
     /// Drops a peer from the fallbacks, e.g. because it disconnected.
     pub fn forget(&mut self, peer: PeerId) {
         self.fallbacks.retain(|fallback| *fallback != peer);
+        self.announcers.retain(|announcer| *announcer != peer);
     }
 }
 

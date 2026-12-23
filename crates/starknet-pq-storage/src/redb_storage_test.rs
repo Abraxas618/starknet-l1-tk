@@ -133,7 +133,7 @@ fn account(balance: u128, nonce: u64) -> AccountRecord {
 
 /// Writes that between them use every op: a chain of two blocks with transactions and their
 /// undo records, a side block marked invalid, a reorg of one block, accounts and
-/// bans, then rows that hold a transaction's body alone.
+/// peer scores, then rows that hold a transaction's body alone.
 fn writes() -> Vec<Vec<WriteOp>> {
     let (tx_a, tx_b, tx_c) = (transaction(1, 0), transaction(2, 0), transaction(3, 0));
     let (hash_a, hash_b, hash_c) = (
@@ -202,25 +202,25 @@ fn writes() -> Vec<Vec<WriteOp>> {
                 tx_hash: tx_c.tx_hash(NetworkId(1)),
                 transaction: tx_c,
             },
-            WriteOp::PutBan {
+            WriteOp::PutScore {
                 ip: "10.0.0.1".parse().unwrap(),
-                banned_at: 13,
+                score: 13,
             },
-            WriteOp::PutBan {
+            WriteOp::PutScore {
                 ip: "2001:db8::1".parse().unwrap(),
-                banned_at: 14,
+                score: 14,
             },
-            WriteOp::PutBan {
+            WriteOp::PutScore {
                 ip: "10.0.0.2".parse().unwrap(),
-                banned_at: 15,
+                score: 15,
             },
         ],
         vec![
-            // A ban that ended is deleted, and deleting one that is not there changes nothing.
-            WriteOp::DeleteBan {
+            // A score at zero is deleted, and deleting one that is not there changes nothing.
+            WriteOp::DeleteScore {
                 ip: "10.0.0.2".parse().unwrap(),
             },
-            WriteOp::DeleteBan {
+            WriteOp::DeleteScore {
                 ip: "10.0.0.3".parse().unwrap(),
             },
             WriteOp::PutBlock {
@@ -464,7 +464,7 @@ struct Contents {
     /// The queue of delayed transfers, from its head to its end.
     queued_transfers: Vec<(DelayedTransferKey, DelayedTransfer)>,
     next_delayed_sequence_number: u64,
-    bans: Vec<(IpAddr, u64)>,
+    scores: Vec<(IpAddr, u8)>,
 }
 
 /// Every row of the queue of delayed transfers, in the order the storage reads them: each
@@ -562,8 +562,8 @@ fn contents(storage: &impl Storage) -> Contents {
         .iter()
         .map(|tx| storage.transfer_status(tx.tx_hash(NetworkId(1))))
         .collect();
-    let mut bans = storage.bans();
-    bans.sort();
+    let mut scores = storage.peer_scores();
+    scores.sort();
     let one_by_one: Vec<Option<TxBody>> =
         txs.iter().map(|tx: &TxContents| tx.body.clone()).collect();
     assert_eq!(bodies_read_together, one_by_one);
@@ -603,7 +603,7 @@ fn contents(storage: &impl Storage) -> Contents {
             .collect(),
         queued_transfers: queue_rows(storage),
         next_delayed_sequence_number: storage.next_delayed_sequence_number(),
-        bans,
+        scores,
     }
 }
 
@@ -887,7 +887,7 @@ fn every_write_reads_back_as_from_the_memory_storage() {
     assert_eq!(end.head.unwrap().height, Height(1));
     assert_eq!(end.main_chain.iter().flatten().count(), 2);
     assert_eq!(end.blocks.len(), 4);
-    assert_eq!(end.bans.len(), 2);
+    assert_eq!(end.scores.len(), 2);
     // The queue reads in key order whatever the order of the writes, and its end is the
     // greatest release time.
     assert_eq!(
@@ -1025,10 +1025,10 @@ fn a_write_is_applied_in_order() {
     let mut storage = open(&directory);
     let ip = "10.0.0.1".parse().unwrap();
     storage.write(vec![
-        WriteOp::PutBan { ip, banned_at: 1 },
-        WriteOp::PutBan { ip, banned_at: 2 },
+        WriteOp::PutScore { ip, score: 1 },
+        WriteOp::PutScore { ip, score: 2 },
     ]);
-    assert_eq!(storage.bans(), vec![(ip, 2)]);
+    assert_eq!(storage.peer_scores(), vec![(ip, 2)]);
 }
 
 #[test]

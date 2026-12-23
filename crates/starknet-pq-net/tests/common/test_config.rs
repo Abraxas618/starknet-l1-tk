@@ -7,7 +7,6 @@ use starknet_pq_p2p::units::{NetworkId, ProtocolVersion};
 use starknet_pq_pow::compact_target::CompactTarget;
 
 pub(super) const NETWORK: NetworkId = NetworkId(7);
-pub(super) const BAN_DURATION_SECS: u64 = 3_600;
 
 pub(super) fn default_node_config() -> NodeConfig {
     NodeConfig {
@@ -42,7 +41,6 @@ pub(super) fn default_node_config() -> NodeConfig {
         pool_tx_ttl_secs: 3_600,
         replace_bump_percent: 10,
         account_cache_size: 1_024,
-        ban_duration_secs: BAN_DURATION_SECS,
         request_timeout_secs: 5,
         inbound_tx_request_delay_millis: 300,
         invalid_cache_size: 64,

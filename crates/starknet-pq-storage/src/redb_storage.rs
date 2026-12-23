@@ -2,7 +2,7 @@
 //!
 //! One [`Storage::write`] call is one redb write transaction, so it is applied whole or not at
 //! all, also across a crash. A write that changes the chain or the execution state is synced to
-//! disk before the call returns. Bans and recovered signatures can wait until the next synced
+//! disk before the call returns. Peer scores and recovered signatures can wait until the next synced
 //! write. Unconfirmed pool transactions never need a disk write.
 //!
 //! redb is enough for the demo's load: one writer, tens of writes a second, few deletes. A
@@ -41,10 +41,10 @@ use starknet_pq_pow::aux_pow::AuxPow;
 use tracing::error;
 
 use crate::table_rows::{
-    ban_key, decode_account, decode_block_records, decode_block_releases, decode_block_signer_keys,
+    decode_account, decode_block_records, decode_block_releases, decode_block_signer_keys,
     decode_block_undo, decode_chain_head, decode_stored_header, decode_tx_list, encode_account,
     encode_block_records, encode_block_releases, encode_block_signer_keys, encode_block_undo,
-    encode_chain_head, encode_stored_header, encode_tx_list,
+    encode_chain_head, encode_stored_header, encode_tx_list, score_key,
 };
 
 type HashKey = &'static [u8; 32];
@@ -77,7 +77,7 @@ const DELAYED_META: TableDefinition<'_, &str, u64> = TableDefinition::new("delay
 /// The `delayed_meta` row of the sequence number that the next transfer put in the queue takes.
 const NEXT_SEQUENCE_NUMBER_KEY: &str = "next_sequence_number";
 const BLOCK_UNDO: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("block_undo");
-const BANS: TableDefinition<'_, &str, u64> = TableDefinition::new("bans");
+const PEER_SCORES: TableDefinition<'_, &str, u8> = TableDefinition::new("peer_scores");
 const CHAIN_META: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("chain_meta");
 /// `tx_hash` → the block hash a `txs` row without an authorization is marked with; no row for one
 /// authorized by its signature (design §8.7).
@@ -274,7 +274,7 @@ impl RedbStorage {
             transaction.open_table(BLOCK_SIGNER_KEYS)?;
             transaction.open_table(BLOCK_RELEASES)?;
             transaction.open_table(TRANSFER_STATUS)?;
-            transaction.open_table(BANS)?;
+            transaction.open_table(PEER_SCORES)?;
             transaction.open_table(PROVEN_RANGES)?;
             transaction.open_table(BLOCK_RECORDS)?;
             transaction.open_table(CHECKPOINTS)?;
@@ -310,7 +310,7 @@ impl RedbStorage {
             let mut block_signer_keys = transaction.open_table(BLOCK_SIGNER_KEYS)?;
             let mut block_releases = transaction.open_table(BLOCK_RELEASES)?;
             let mut transfer_status = transaction.open_table(TRANSFER_STATUS)?;
-            let mut bans = transaction.open_table(BANS)?;
+            let mut peer_scores = transaction.open_table(PEER_SCORES)?;
             let mut chain_meta = transaction.open_table(CHAIN_META)?;
             let mut proven_txs = transaction.open_table(PROVEN_TXS)?;
             let mut proven_signers = transaction.open_table(PROVEN_SIGNERS)?;
@@ -474,11 +474,11 @@ impl RedbStorage {
                     } => {
                         transfer_status.remove(&transfer_status_key(tx_hash, block_hash))?;
                     }
-                    WriteOp::PutBan { ip, banned_at } => {
-                        bans.insert(ban_key(ip).as_str(), banned_at)?;
+                    WriteOp::PutScore { ip, score } => {
+                        peer_scores.insert(score_key(ip).as_str(), score)?;
                     }
-                    WriteOp::DeleteBan { ip } => {
-                        bans.remove(ban_key(ip).as_str())?;
+                    WriteOp::DeleteScore { ip } => {
+                        peer_scores.remove(score_key(ip).as_str())?;
                     }
                     WriteOp::PutProvenRange { range } => {
                         proven_ranges.insert(range.after.as_bytes(), range.encode().as_slice())?;
@@ -724,14 +724,14 @@ impl RedbStorage {
             .map(|row| row.value().to_vec()))
     }
 
-    fn try_bans(&self) -> Result<Vec<(String, u64)>, redb::Error> {
-        let table = self.database.begin_read()?.open_table(BANS)?;
-        let mut bans = Vec::new();
+    fn try_peer_scores(&self) -> Result<Vec<(String, u8)>, redb::Error> {
+        let table = self.database.begin_read()?.open_table(PEER_SCORES)?;
+        let mut scores = Vec::new();
         for row in table.iter()? {
-            let (ip, banned_at) = row?;
-            bans.push((ip.value().to_owned(), banned_at.value()));
+            let (ip, score) = row?;
+            scores.push((ip.value().to_owned(), score.value()));
         }
-        Ok(bans)
+        Ok(scores)
     }
 }
 
@@ -955,10 +955,10 @@ impl Storage for RedbStorage {
             .collect()
     }
 
-    fn bans(&self) -> Vec<(IpAddr, u64)> {
-        or_abort("bans", self.try_bans())
+    fn peer_scores(&self) -> Vec<(IpAddr, u8)> {
+        or_abort("peer_scores", self.try_peer_scores())
             .into_iter()
-            .map(|(ip, banned_at)| (or_abort("bans", ip.parse()), banned_at))
+            .map(|(ip, score)| (or_abort("peer_scores", ip.parse()), score))
             .collect()
     }
 
@@ -1014,8 +1014,8 @@ const fn must_survive_a_crash(op: &WriteOp) -> bool {
     match op {
         WriteOp::PutTx { .. }
         | WriteOp::PutProvenBody { .. }
-        | WriteOp::PutBan { .. }
-        | WriteOp::DeleteBan { .. } => false,
+        | WriteOp::PutScore { .. }
+        | WriteOp::DeleteScore { .. } => false,
         WriteOp::PutBlock { .. }
         | WriteOp::SetBlockStatus { .. }
         | WriteOp::ConnectHead { .. }

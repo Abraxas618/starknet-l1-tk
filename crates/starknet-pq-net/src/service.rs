@@ -19,7 +19,7 @@ use starknet_pq_p2p::chain_proof::ChainProof;
 use starknet_pq_p2p::hash::{Address, BlockHash, TxHash};
 use starknet_pq_p2p::message::{Channel, Message};
 use starknet_pq_p2p::node::{
-    Action, AddressCandidate, AdmissionRules, AuxProofRefusal, CandidateRefusal,
+    Action, AddressCandidate, AdmissionRules, AuxProofRefusal, CandidateRefusal, DisconnectReason,
     ExtendProvenChainError, Node, NodeMetrics, PolicyStateAtHead, ProvenEndProof, ProvenHead,
     SubmitOutcome, TxInclusion,
 };
@@ -41,7 +41,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, ones
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::{debug, info, warn};
 
-use crate::framing::{encode_frame, read_message};
+use crate::framing::{FrameError, encode_frame, read_message};
 use crate::message_stats::{MessageKindStats, MessageStats, NUM_MESSAGE_KINDS};
 use crate::peer_manager::{PeerManager, PeerManagerConfig};
 use crate::proof_check_stats::{ProofCheckCounts, ProofCheckStats};
@@ -685,6 +685,8 @@ enum Inbound {
     /// queued what the node sends in answer.
     Message(PeerId, Box<Message>, Option<OwnedSemaphorePermit>),
     Gone(PeerId),
+    /// The connection is to be closed for a fault of the peer's.
+    Faulted(PeerId, DisconnectReason),
 }
 
 /// What a peer's reader hands its gate.
@@ -695,6 +697,9 @@ enum Backlogged {
     /// The connection ended, for its reader or for its writer. The gate reports it once it
     /// has passed on the messages before.
     Closed,
+    /// The reader got a frame that no correct peer sends. Reported as [`Backlogged::Closed`]
+    /// is, after the messages before.
+    Malformed,
 }
 
 /// What waits between a peer's reader and its gate: the count and the wire bytes of the control
@@ -859,6 +864,21 @@ where
     R: ConsensusRules + Send + 'static,
     A: SessionAuthenticator,
 {
+    let (service, handle) = build(node, config, authenticator).await?;
+    Ok((handle, tokio::spawn(service.run())))
+}
+
+/// The service and its handle, with no task running it yet.
+async fn build<S, R, A>(
+    node: Node<S, R>,
+    config: ServiceConfig,
+    authenticator: A,
+) -> io::Result<(Service<S, R, A>, NodeHandle)>
+where
+    S: Storage + Send + 'static,
+    R: ConsensusRules + Send + 'static,
+    A: SessionAuthenticator,
+{
     let listener = match config.listen {
         Some(listen) => Some(TcpListener::bind(listen).await?),
         None => None,
@@ -897,18 +917,15 @@ where
         proof_checks: JoinSet::new(),
         listing_replies: HashMap::new(),
     };
-    let task = tokio::spawn(service.run());
-    Ok((
-        NodeHandle {
-            admission_rules,
-            commands: commands_tx,
-            events: events_tx,
-            local_addr,
-            message_stats,
-            proof_check_stats,
-        },
-        task,
-    ))
+    let handle = NodeHandle {
+        admission_rules,
+        commands: commands_tx,
+        events: events_tx,
+        local_addr,
+        message_stats,
+        proof_check_stats,
+    };
+    Ok((service, handle))
 }
 
 struct Service<S, R, A> {
@@ -964,6 +981,10 @@ where
                     }
                     Inbound::Gone(peer) => {
                         self.peer_gone(peer);
+                        None
+                    }
+                    Inbound::Faulted(peer, reason) => {
+                        self.peer_faulted(peer, reason);
                         None
                     }
                 },
@@ -1212,6 +1233,9 @@ where
     }
 
     fn refill_dials(&mut self) {
+        // A ban the node has made and the manager has not heard of yet comes first, so that no
+        // address it covers is dialed.
+        self.dispatch_actions();
         let now = now_secs();
         for (addr, failures) in self.manager.next_dials(now) {
             let network = self.config.network;
@@ -1369,6 +1393,14 @@ where
         }
     }
 
+    /// Closes the connection of a peer at fault and has the node score it.
+    fn peer_faulted(&mut self, peer: PeerId, reason: DisconnectReason) {
+        if self.close_peer(peer) {
+            info!(target: "net::service", %peer, ?reason, "disconnecting");
+            self.node.peer_faulted(peer, reason, now_secs());
+        }
+    }
+
     /// Closes a peer's connections; `false` if it was already closed.
     fn close_peer(&mut self, peer: PeerId) -> bool {
         let Some(connected) = self.peers.remove(&peer) else {
@@ -1383,54 +1415,61 @@ where
 
     /// Carries out what the node asked for.
     fn dispatch_actions(&mut self) {
-        for action in self.node.drain_actions() {
-            match action {
-                Action::Send { peer, message } => {
-                    let Some(connected) = self.peers.get(&peer) else {
-                        continue;
-                    };
-                    if !connected.queue(&message) {
-                        warn!(target: "net::service", %peer, "send queue stalled, dropping peer");
-                        self.peer_gone(peer);
-                    }
-                }
-                Action::Disconnect { peer, reason } => {
-                    info!(target: "net::service", %peer, ?reason, "disconnecting");
-                    self.close_peer(peer);
-                }
-                Action::Ban { peer, ip, until } => {
-                    warn!(target: "net::service", %peer, %ip, until, "banning");
-                    self.manager.ban(ip, until);
-                    self.close_peer(peer);
-                }
-                Action::HeadChanged(head) => {
-                    let _ = self.events.send(NodeEvent::HeadChanged(head));
-                }
-                Action::DelayTxRequests {
-                    batch,
-                    delay_millis,
-                } => {
-                    let due = tokio::time::Instant::now() + Duration::from_millis(delay_millis);
-                    self.delayed_tx_requests.push(Reverse((due, batch)));
-                }
-                Action::VerifyProof {
-                    check,
-                    proof,
-                    output,
-                } => {
-                    let verifier = self
-                        .node
-                        .proof_verifier()
-                        .expect("a node asks for a proof to be verified only with a verifier");
-                    self.proof_checks.spawn_blocking(move || {
-                        let started = Instant::now();
-                        let verifies = verifier.verifies(&proof, &output);
-                        ProofChecked {
-                            check,
-                            verifies,
-                            elapsed: started.elapsed(),
+        // Carrying one out can make more: a stalled peer is dropped and scored. Each further
+        // round follows the removal of a peer, so the rounds end.
+        loop {
+            let actions = self.node.drain_actions();
+            if actions.is_empty() {
+                return;
+            }
+            for action in actions {
+                match action {
+                    Action::Send { peer, message } => {
+                        let Some(connected) = self.peers.get(&peer) else {
+                            continue;
+                        };
+                        if !connected.queue(&message) {
+                            warn!(target: "net::service", %peer, "send queue stalled, dropping peer");
+                            self.peer_faulted(peer, DisconnectReason::SendQueueStalled);
                         }
-                    });
+                    }
+                    Action::Disconnect { peer, reason } => {
+                        info!(target: "net::service", %peer, ?reason, "disconnecting");
+                        self.close_peer(peer);
+                    }
+                    Action::Ban { peer, ip, until } => {
+                        warn!(target: "net::service", %peer, %ip, until, "banning");
+                        self.manager.ban(ip, until);
+                    }
+                    Action::HeadChanged(head) => {
+                        let _ = self.events.send(NodeEvent::HeadChanged(head));
+                    }
+                    Action::DelayTxRequests {
+                        batch,
+                        delay_millis,
+                    } => {
+                        let due = tokio::time::Instant::now() + Duration::from_millis(delay_millis);
+                        self.delayed_tx_requests.push(Reverse((due, batch)));
+                    }
+                    Action::VerifyProof {
+                        check,
+                        proof,
+                        output,
+                    } => {
+                        let verifier = self
+                            .node
+                            .proof_verifier()
+                            .expect("a node asks for a proof to be verified only with a verifier");
+                        self.proof_checks.spawn_blocking(move || {
+                            let started = Instant::now();
+                            let verifies = verifier.verifies(&proof, &output);
+                            ProofChecked {
+                                check,
+                                verifies,
+                                elapsed: started.elapsed(),
+                            }
+                        });
+                    }
                 }
             }
         }
@@ -1526,7 +1565,9 @@ async fn reader_task<R: AsyncRead + Unpin>(
                     Channel::Control => {
                         if !backlog.try_add(wire_bytes) {
                             warn!(target: "net::service", %peer, "peer is too far ahead of what it reads, dropping it");
-                            let _ = inbound.send(Inbound::Gone(peer)).await;
+                            let _ = inbound
+                                .send(Inbound::Faulted(peer, DisconnectReason::SendQueueStalled))
+                                .await;
                             return;
                         }
                         if gate
@@ -1540,8 +1581,15 @@ async fn reader_task<R: AsyncRead + Unpin>(
             }
             Err(error) => {
                 debug!(target: "net::service", %peer, %error, "read ended");
+                let ended = match error {
+                    FrameError::Io(_) => Backlogged::Closed,
+                    FrameError::TooLong { .. } | FrameError::BadMagic | FrameError::Decode(_) => {
+                        Backlogged::Malformed
+                    }
+                };
+                // Queued before the end is told: a gate that stops waiting for room finds it.
+                let _ = gate.send(ended);
                 send_load.end();
-                let _ = gate.send(Backlogged::Closed);
                 return;
             }
         }
@@ -1574,7 +1622,8 @@ async fn gate_task(
                     .await
                     .expect("this task holds the semaphore and never closes it");
                 if !send_load.wait_for_room().await {
-                    let _ = inbound.send(Inbound::Gone(peer)).await;
+                    // The messages left cannot be answered.
+                    let _ = inbound.send(end_of_connection(peer, &mut backlogged)).await;
                     return;
                 }
                 backlog.remove(wire_bytes);
@@ -1587,11 +1636,31 @@ async fn gate_task(
                 }
             }
             Backlogged::Closed => {
-                let _ = inbound.send(Inbound::Gone(peer)).await;
+                let _ = inbound.send(end_of_connection(peer, &mut backlogged)).await;
+                return;
+            }
+            Backlogged::Malformed => {
+                let _ = inbound
+                    .send(Inbound::Faulted(peer, DisconnectReason::MalformedMessage))
+                    .await;
                 return;
             }
         }
     }
+}
+
+/// How a gate reports the end of a connection. A frame that no correct peer sends may wait
+/// behind what ended it, and is the peer's fault all the same.
+fn end_of_connection(
+    peer: PeerId,
+    backlogged: &mut mpsc::UnboundedReceiver<Backlogged>,
+) -> Inbound {
+    while let Ok(left) = backlogged.try_recv() {
+        if matches!(left, Backlogged::Malformed) {
+            return Inbound::Faulted(peer, DisconnectReason::MalformedMessage);
+        }
+    }
+    Inbound::Gone(peer)
 }
 
 /// Writes a peer's send queue to its connection, each message whole and in the order queued.

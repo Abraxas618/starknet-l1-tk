@@ -281,7 +281,8 @@ fn inbound_cap_and_bans() {
     assert_eq!(manager.num_candidates(), 0);
     manager.add_candidate(addr(3, 1), 50);
     manager.ban(addr(3, 1).ip(), 100);
-    assert_eq!(manager.num_candidates(), 0);
+    assert_eq!(manager.num_candidates(), 1);
+    assert_eq!(dial_addrs(&mut manager, 99), vec![]);
 }
 
 #[test]
@@ -310,18 +311,15 @@ fn a_static_peer_named_while_its_ip_is_banned_is_dialed_when_the_ban_ends() {
 }
 
 #[test]
-fn a_ban_drops_the_discovered_candidates_of_the_ip_and_keeps_its_static_peer() {
+fn the_candidates_of_a_banned_ip_are_dialed_when_the_ban_ends() {
     let mut manager = manager(8, 8);
     manager.add_static_peer(addr(1, 1));
     manager.add_candidate(addr(1, 2), 0);
     manager.add_candidate(addr(2, 1), 0);
     manager.ban(addr(1, 1).ip(), 100);
-    assert_eq!(manager.num_candidates(), 2);
-    // The other IP is dialed at once, the static peer when the ban ends, and the
-    // discovered address of the banned IP never.
+    assert_eq!(manager.num_candidates(), 3);
     assert_eq!(dial_addrs(&mut manager, 99), vec![addr(2, 1)]);
-    assert_eq!(dial_addrs(&mut manager, 100), vec![addr(1, 1)]);
-    assert_eq!(dial_addrs(&mut manager, 10_000), vec![]);
+    assert_eq!(dial_addrs(&mut manager, 100), vec![addr(1, 1), addr(1, 2)]);
 }
 
 #[test]

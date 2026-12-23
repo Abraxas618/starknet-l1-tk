@@ -296,13 +296,9 @@ impl PeerManager {
 
     /// Bans `ip` until `until`, in seconds since the Unix epoch and exclusive: the IP is
     /// banned at every time before `until` and may be dialed and accepted at `until` itself.
-    /// Drops its discovered candidates. A static peer on that IP stays a candidate, so that it is dialed again
-    /// when the ban ends: nothing else would offer it again.
+    /// Its candidates are kept and dialed when the ban ends: a ban lasts minutes.
     pub fn ban(&mut self, ip: IpAddr, until: u64) {
         self.bans.insert(ip, until);
-        let static_peers = &self.static_peers;
-        self.candidates
-            .retain(|addr, _| addr.ip() != ip || static_peers.contains(addr));
     }
 }
 

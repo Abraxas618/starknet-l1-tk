@@ -141,7 +141,7 @@ fn block_undo_records_are_kept_per_block() {
 }
 
 #[test]
-fn main_chain_head_accounts_and_bans() {
+fn main_chain_head_accounts_and_peer_scores() {
     let mut storage = MemoryStorage::new();
     assert_eq!(storage.head(), None);
     let head = |byte: u8, height: u64| ChainHead {
@@ -179,10 +179,10 @@ fn main_chain_head_accounts_and_bans() {
     assert_eq!(storage.num_accounts(), 0);
 
     let ip = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-    storage.write(vec![WriteOp::PutBan { ip, banned_at: 99 }]);
-    assert_eq!(storage.bans(), vec![(ip, 99)]);
-    storage.write(vec![WriteOp::DeleteBan { ip }]);
-    assert_eq!(storage.bans(), vec![]);
+    storage.write(vec![WriteOp::PutScore { ip, score: 16 }]);
+    assert_eq!(storage.peer_scores(), vec![(ip, 16)]);
+    storage.write(vec![WriteOp::DeleteScore { ip }]);
+    assert_eq!(storage.peer_scores(), vec![]);
 }
 
 #[test]

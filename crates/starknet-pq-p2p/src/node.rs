@@ -27,7 +27,10 @@ use crate::hash::{Address, AuthorizationDigest, BlockHash, Digest, TxHash};
 use crate::message::{
     Channel, Handshake, MAX_TX_HASHES_PER_ANNOUNCE, MAX_TX_HASHES_PER_REQUEST, Message,
 };
-use crate::peer::{Direction, InFlightRequest, Peer, PeerCounts};
+use crate::peer::{Direction, InFlightRequest, Peer, PeerCounts, ReplyKind};
+use crate::peer_score::{
+    DISCONNECT_POINTS, INVALID_DATA_POINTS, MINOR_FAULT_POINTS, PeerScores, REFUSAL_SCORE, halved,
+};
 use crate::pending::{BlockOrigin, PendingBlocks};
 use crate::pool::TxPool;
 use crate::producer::{BuiltBlock, SharedTemplate};
@@ -116,6 +119,14 @@ pub enum DisconnectReason {
     DuplicateHandshake,
     /// The peer's IP is banned.
     Banned,
+    /// A transaction whose authorization does not verify.
+    InvalidAuthorization,
+    /// The minor faults of this connection reached the refusal score.
+    RepeatedMinorFaults,
+    /// A frame that is too long or does not decode.
+    MalformedMessage,
+    /// The peer does not read what is queued to it.
+    SendQueueStalled,
     /// A header failing its target.
     InvalidProofOfWork,
     /// A header carrying a target other than the one the difficulty rule prescribes.
@@ -156,6 +167,37 @@ pub enum DisconnectReason {
     },
 }
 
+impl DisconnectReason {
+    /// The bad points the disconnect adds to the peer's address (design §4.8).
+    pub const fn points(self) -> u8 {
+        match self {
+            // Each minor fault added its own point.
+            Self::Banned | Self::RepeatedMinorFaults => 0,
+            Self::SyncRequestTimedOut
+            | Self::SendQueueStalled
+            | Self::WrongNetwork { .. }
+            | Self::NoCommonVersion { .. }
+            | Self::UnknownLocator => DISCONNECT_POINTS,
+            Self::MalformedMessage
+            | Self::InvalidAuthorization
+            | Self::MessageBeforeHandshake
+            | Self::DuplicateHandshake
+            | Self::InvalidProofOfWork
+            | Self::WrongTarget
+            | Self::WrongHeight
+            | Self::TimestampNotAfterParent
+            | Self::TimestampPastBound
+            | Self::CommitmentMismatch
+            | Self::DuplicateTxHash
+            | Self::TooManyTxs { .. }
+            | Self::NeverIncludableTx
+            | Self::InvalidProvenRanges(_)
+            | Self::HeadersNotLinked
+            | Self::WorkClaimUnmet { .. } => INVALID_DATA_POINTS,
+        }
+    }
+}
+
 /// What the transport must do (design §2: what a node sends; §4.8: penalties).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -168,7 +210,9 @@ pub enum Action {
         peer: PeerId,
         reason: DisconnectReason,
     },
-    /// Close the connection and refuse `ip` until `until` (seconds since the Unix epoch).
+    /// Refuse new connections with `ip` until `until` (seconds since the Unix epoch), after a
+    /// fault of `peer`. Connections already up stay: one at fault has its own
+    /// [`Action::Disconnect`].
     Ban {
         peer: PeerId,
         ip: IpAddr,
@@ -573,8 +617,8 @@ pub struct Node<S, R> {
     delayed_batches: HashMap<u64, Vec<TxHash>>,
     next_delayed_batch: u64,
     peers: HashMap<PeerId, Peer>,
-    /// IP → `banned_at` (design §5.1, `bans`).
-    bans: HashMap<IpAddr, u64>,
+    /// Bad points per IP (design §5.1, `peer_scores`).
+    scores: PeerScores,
     /// Transactions of blocks disconnected since the last head change (design §5.2).
     returning: Vec<TxHash>,
     /// Accounts changed by blocks applied or reverted since the last head change (design §5.2).
@@ -698,15 +742,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 chain
             }
         };
-        // A ban that ended while the node was down is deleted here, as `tick` deletes one that
-        // ends while it runs: the table holds only the bans in force.
-        let (bans, ended_bans): (HashMap<IpAddr, u64>, HashMap<IpAddr, u64>) = storage
-            .bans()
-            .into_iter()
-            .partition(|(_, banned_at)| config.ban_end(*banned_at) > now);
-        if !ended_bans.is_empty() {
-            storage.write(delete_bans(ended_bans.into_keys().collect()));
-        }
+        // Time spent down halves nothing: the table keeps no time.
+        let scores = PeerScores::new(storage.peer_scores(), now);
         let proven_head = ProvenHead::from_storage(&storage, &chain);
         let genesis = (chain.genesis_hash(), Height::GENESIS);
         let mut node = Self {
@@ -730,7 +767,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             delayed_batches: HashMap::new(),
             next_delayed_batch: 0,
             peers: HashMap::new(),
-            bans,
+            scores,
             returning: Vec::new(),
             touched: BTreeSet::new(),
             undone_since_head_change: false,
@@ -929,31 +966,27 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// Whether `ip` is banned at `now` (design §4.8).
     pub fn is_banned(&self, ip: IpAddr, now: u64) -> bool {
-        self.bans
-            .get(&ip)
-            .is_some_and(|banned_at| self.config.ban_end(*banned_at) > now)
+        self.scores.refused_until(ip, now).is_some()
     }
 
-    /// The number of bans the node holds in memory, ended or not: one that ended is dropped
-    /// at the next [`Self::tick`].
-    pub fn num_bans(&self) -> usize {
-        self.bans.len()
+    /// The number of addresses in the score table, as of the last halving applied.
+    pub fn num_scores(&self) -> usize {
+        self.scores.len()
+    }
+
+    /// The bad points of `ip` at `now`.
+    pub fn score(&self, ip: IpAddr, now: u64) -> u8 {
+        self.scores.score(ip, now)
     }
 
     /// The bans that last beyond `now`, sorted by IP, each with the time it ends at, in
     /// seconds since the Unix epoch and exclusive: the IP is banned at every time before it.
     /// After a start these are the bans loaded from storage (design §5.3 E9 step 4), which
     /// whoever dials and accepts connections for the node has to be told, since
-    /// [`Action::Ban`] is emitted only when a ban is made.
+    /// [`Action::Ban`] is emitted only at a fault: one that makes a ban, or one of an address
+    /// already refused.
     pub fn active_bans(&self, now: u64) -> Vec<(IpAddr, u64)> {
-        let mut active_bans: Vec<(IpAddr, u64)> = self
-            .bans
-            .iter()
-            .map(|(ip, banned_at)| (*ip, self.config.ban_end(*banned_at)))
-            .filter(|(_, ban_end)| *ban_end > now)
-            .collect();
-        active_bans.sort();
-        active_bans
+        self.scores.refused(now)
     }
 
     /// Whether no peer is mid-sync (design §3.7): the node produces blocks only then.
@@ -1000,6 +1033,13 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.remove_peer(peer, now);
     }
 
+    /// The transport found `peer` at fault: disconnect it for `reason`.
+    pub fn peer_faulted(&mut self, peer: PeerId, reason: DisconnectReason, now: u64) {
+        if self.peers.contains_key(&peer) {
+            self.disconnect(peer, reason, now);
+        }
+    }
+
     /// A message arrived from `peer`.
     pub fn handle_message(&mut self, peer: PeerId, message: Message, now: u64) {
         if !self.peers.contains_key(&peer) {
@@ -1012,6 +1052,15 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if !self.peers[&peer].is_handshaken() {
             self.disconnect(peer, DisconnectReason::MessageBeforeHandshake, now);
             return;
+        }
+        if let Some(kind) = ReplyKind::of(&message)
+            && let Some(state) = self.peers.get_mut(&peer)
+            && !state.take_reply(kind)
+        {
+            self.minor_fault(peer, now);
+            if !self.peers.contains_key(&peer) {
+                return;
+            }
         }
         match message {
             Message::Handshake(_) => unreachable!("handled above"),
@@ -1039,10 +1088,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.forget_past_held_cap(now);
     }
 
-    /// Runs timeouts, pool expiry, the end of bans, sync maintenance and the stop of
+    /// Runs timeouts, pool expiry, the halving of scores, sync maintenance and the stop of
     /// production nobody asks for.
     pub fn tick(&mut self, now: u64) {
-        self.forget_ended_bans(now);
+        self.halve_scores(now);
         self.stop_idle_production(now);
 
         // A peer that owes a sync reply keeps the node from producing blocks (design §3.7), so it is
@@ -1064,8 +1113,18 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .filter(|(_, request)| request.deadline <= now)
             .map(|(tx_hash, _)| *tx_hash)
             .collect();
+        // One fault for all a peer is late with at once, not one per transaction.
+        let late_peers: BTreeSet<PeerId> = timed_out
+            .iter()
+            .filter_map(|tx_hash| self.in_flight.get(tx_hash))
+            .filter(|request| request.is_for_an_announcement())
+            .map(|request| request.asked)
+            .collect();
         for tx_hash in timed_out {
             self.retry_from_fallback(tx_hash, now);
+        }
+        for peer in late_peers {
+            self.minor_fault(peer, now);
         }
 
         let cutoff = now.saturating_sub(
@@ -1183,6 +1242,12 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             }
             self.last_control_send.insert(peer, self.actions.len());
         }
+        // Counted for each message that goes out: a request joined to the one before is not one.
+        if let Some(kind) = ReplyKind::asked_by(&message)
+            && let Some(state) = self.peers.get_mut(&peer)
+        {
+            state.expect_reply(kind);
+        }
         self.actions.push(Action::Send { peer, message });
     }
 
@@ -1238,40 +1303,75 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     }
 
     fn disconnect(&mut self, peer: PeerId, reason: DisconnectReason, now: u64) {
+        let ip = self.peers.get(&peer).map(|state| state.ip);
         self.remove_peer(peer, now);
         self.actions.push(Action::Disconnect { peer, reason });
-    }
-
-    /// Forgets the bans that ended by `now`, in memory and in storage, so that neither table
-    /// grows with the bans ever made (design §4.8).
-    fn forget_ended_bans(&mut self, now: u64) {
-        let config = &self.config;
-        let ended_bans: Vec<IpAddr> = self
-            .bans
-            .extract_if(|_, banned_at| config.ban_end(*banned_at) <= now)
-            .map(|(ip, _)| ip)
-            .collect();
-        if !ended_bans.is_empty() {
-            self.storage.write(delete_bans(ended_bans));
+        let points = reason.points();
+        if let Some(ip) = ip
+            && points > 0
+            && let Some(until) = self.add_points(ip, points, now)
+        {
+            self.actions.push(Action::Ban { peer, ip, until });
         }
     }
 
-    /// Design §4.8, ban: only for an invalid authorization, and the peer that sent it. The
+    /// Applies the halvings due by `now`, in memory and in storage. An entry that reaches zero
+    /// is deleted, so neither table grows with the faults ever seen (design §4.8).
+    fn halve_scores(&mut self, now: u64) {
+        let halvings = self.scores.halvings_due(now);
+        if halvings > 0 {
+            for state in self.peers.values_mut() {
+                state.bad_points = halved(state.bad_points, halvings);
+            }
+        }
+        let changed = self.scores.halve_due(now);
+        if changed.is_empty() {
+            return;
+        }
+        let ops = changed
+            .into_iter()
+            .map(|(ip, score)| {
+                if score == 0 {
+                    WriteOp::DeleteScore { ip }
+                } else {
+                    WriteOp::PutScore { ip, score }
+                }
+            })
+            .collect();
+        self.storage.write(ops);
+    }
+
+    /// Adds bad points to `ip`. Returns when its refusal ends, if it is now refused. The
     /// node's policy, not a protocol rule.
+    fn add_points(&mut self, ip: IpAddr, points: u8, now: u64) -> Option<u64> {
+        self.halve_scores(now);
+        let score = self.scores.add(ip, points);
+        self.storage.write(vec![WriteOp::PutScore { ip, score }]);
+        self.scores.refused_until(ip, now)
+    }
+
+    /// Design §4.8: an invalid authorization, and the peer that sent it.
     fn ban(&mut self, peer: PeerId, now: u64) {
-        let Some(state) = self.peers.get(&peer) else {
+        self.disconnect(peer, DisconnectReason::InvalidAuthorization, now);
+    }
+
+    /// Adds a point to the peer and to its address. The peer is disconnected for its own
+    /// faults alone, however many others at its address have.
+    fn minor_fault(&mut self, peer: PeerId, now: u64) {
+        self.halve_scores(now);
+        let Some(state) = self.peers.get_mut(&peer) else {
             return;
         };
-        let ip = state.ip;
-        self.bans.insert(ip, now);
-        self.storage
-            .write(vec![WriteOp::PutBan { ip, banned_at: now }]);
-        self.actions.push(Action::Ban {
-            peer,
-            ip,
-            until: self.config.ban_end(now),
-        });
-        self.remove_peer(peer, now);
+        // Saturating is the safe side of a local bound: the peer is disconnected.
+        state.bad_points = state.bad_points.saturating_add(MINOR_FAULT_POINTS);
+        let (ip, bad_points) = (state.ip, state.bad_points);
+        let until = self.add_points(ip, MINOR_FAULT_POINTS, now);
+        if bad_points >= REFUSAL_SCORE {
+            self.disconnect(peer, DisconnectReason::RepeatedMinorFaults, now);
+        }
+        if let Some(until) = until {
+            self.actions.push(Action::Ban { peer, ip, until });
+        }
     }
 
     /// Forgets a peer: its in-flight requests move to their fallbacks.
@@ -1365,15 +1465,6 @@ fn check_timestamp(header: &BlockHeader, parent: &StoredHeader) -> Result<(), He
         ));
     }
     Ok(())
-}
-
-/// The writes that delete the bans of `ips`, in the order of the addresses so that the write
-/// does not depend on the order of a hash map.
-fn delete_bans(mut ips: Vec<IpAddr>) -> Vec<WriteOp> {
-    ips.sort();
-    ips.into_iter()
-        .map(|ip| WriteOp::DeleteBan { ip })
-        .collect()
 }
 
 /// The keys of the `txs` row of `tx_hash`: those of its signatures, or for a row of its body

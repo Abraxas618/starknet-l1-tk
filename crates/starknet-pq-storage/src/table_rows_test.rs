@@ -908,12 +908,12 @@ fn test_a_block_undo_entry_whose_queue_row_or_counter_is_malformed_is_refused() 
 }
 
 #[test]
-fn ban_keys_keep_the_two_address_families_apart() {
+fn score_keys_keep_the_two_address_families_apart() {
     let v4: IpAddr = "10.0.0.1".parse().unwrap();
     let mapped: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
-    assert_ne!(ban_key(v4), ban_key(mapped));
-    assert_eq!(ban_key(v4).parse::<IpAddr>(), Ok(v4));
-    assert_eq!(ban_key(mapped).parse::<IpAddr>(), Ok(mapped));
+    assert_ne!(score_key(v4), score_key(mapped));
+    assert_eq!(score_key(v4).parse::<IpAddr>(), Ok(v4));
+    assert_eq!(score_key(mapped).parse::<IpAddr>(), Ok(mapped));
 }
 
 #[test]

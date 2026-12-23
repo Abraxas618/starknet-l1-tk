@@ -2965,12 +2965,13 @@ fn digests_whose_proof_does_not_verify_or_is_of_another_format_disconnect_their_
 
 #[test]
 fn range_digests_the_node_does_not_wait_for_are_ignored() {
-    let (mut node, hashes, txs) = node_on_blocks_with_transactions();
-    let digests = four_digests(&txs);
-    let [at_1, _, _, at_6] = four_outputs(&digests);
     // With no request out, and with one out for the ranges: no proof is verified, and the
-    // request for the ranges still waits for its own reply.
+    // request for the ranges still waits for its own reply. Each case has its own node: a
+    // third unasked reply on one connection would disconnect it.
     for ask_for_ranges_first in [false, true] {
+        let (mut node, hashes, txs) = node_on_blocks_with_transactions();
+        let digests = four_digests(&txs);
+        let [_, _, _, at_6] = four_outputs(&digests);
         if ask_for_ranges_first {
             assert_eq!(asked_on_tick(&mut node, NOW), vec![(FIRST_PEER, hashes[0])]);
         }
@@ -2986,10 +2987,13 @@ fn range_digests_the_node_does_not_wait_for_are_ignored() {
             NOW,
         );
         assert_eq!(node.drain_actions(), vec![]);
+        if ask_for_ranges_first {
+            let [at_1, ..] = four_outputs(&digests);
+            let first = listing(&hashes, &[(1, &[SIGNED])], at_1);
+            replied(&mut node, FIRST_PEER, ProvenRangesReply::Ranges(first));
+            assert_eq!(node.proven_head().end, hashes[1]);
+        }
     }
-    let first = listing(&hashes, &[(1, &[SIGNED])], at_1);
-    replied(&mut node, FIRST_PEER, ProvenRangesReply::Ranges(first));
-    assert_eq!(node.proven_head().end, hashes[1]);
 }
 
 #[test]
