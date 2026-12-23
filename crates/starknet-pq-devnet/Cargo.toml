@@ -22,6 +22,7 @@ workspace = true
 starknet-pq-metrics = { path = "../starknet-pq-metrics" }
 starknet-pq-api = { path = "../starknet-pq-api" }
 starknet-pq-miner = { path = "../starknet-pq-miner" }
+starknet-pq-json-rpc-client = { path = "../starknet-pq-json-rpc-client" }
 starknet-pq-net = { path = "../starknet-pq-net" }
 starknet-pq-pow = { path = "../starknet-pq-pow" }
 starknet-pq-producer = { path = "../starknet-pq-producer" }

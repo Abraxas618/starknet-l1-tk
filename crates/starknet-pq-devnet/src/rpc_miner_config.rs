@@ -14,9 +14,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use starknet_pq_json_rpc_client::json_rpc_endpoint::{EndpointError, JsonRpcEndpoint};
 use starknet_pq_miner::aux_rpc_client::AuxRpcClient;
 use starknet_pq_miner::aux_rpc_credentials::{AuxRpcCredentials, CredentialsError};
-use starknet_pq_miner::aux_rpc_endpoint::{AuxRpcEndpoint, EndpointError};
 use starknet_pq_p2p::hash::Address;
 use zeroize::Zeroizing;
 
@@ -80,7 +80,7 @@ pub enum RpcMinerCredential {
 
 impl RpcMinerCredential {
     /// The client of the mining RPC at `endpoint` that authenticates with this credential.
-    pub fn client(self, endpoint: AuxRpcEndpoint) -> AuxRpcClient {
+    pub fn client(self, endpoint: JsonRpcEndpoint) -> AuxRpcClient {
         match self {
             Self::None => AuxRpcClient::new(endpoint, None),
             Self::UserAndPassword(credentials) => AuxRpcClient::new(endpoint, Some(credentials)),
@@ -104,7 +104,7 @@ impl fmt::Debug for RpcMinerCredential {
 #[derive(Debug)]
 pub struct RpcMinerConfig {
     /// Where the producer serves its mining RPC.
-    pub endpoint: AuxRpcEndpoint,
+    pub endpoint: JsonRpcEndpoint,
     pub credential: RpcMinerCredential,
     /// The address the blocks this miner finds pay.
     pub reward_address: Address,
@@ -299,7 +299,7 @@ fn parse_rpc_miner_config(args: &[OsString]) -> Result<RpcMinerConfig, RpcMinerC
                     .to_str()
                     .ok_or(RpcMinerCliError::MiningRpc(EndpointError::NotAUrl))?;
                 endpoint =
-                    Some(AuxRpcEndpoint::from_url(url).map_err(RpcMinerCliError::MiningRpc)?);
+                    Some(JsonRpcEndpoint::from_url(url).map_err(RpcMinerCliError::MiningRpc)?);
             }
             ValueFlag::MiningUser => user = Some(unicode(value)?),
             ValueFlag::MiningPassword => {
@@ -350,7 +350,7 @@ fn parse_rpc_miner_config(args: &[OsString]) -> Result<RpcMinerConfig, RpcMinerC
     Ok(RpcMinerConfig {
         endpoint: match endpoint {
             Some(endpoint) => endpoint,
-            None => AuxRpcEndpoint::from_url(DEFAULT_MINING_RPC)
+            None => JsonRpcEndpoint::from_url(DEFAULT_MINING_RPC)
                 .expect("the default mining RPC is an http URL"),
         },
         credential,

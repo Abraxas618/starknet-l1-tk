@@ -1,5 +1,8 @@
 use core::time::Duration;
+use std::io;
+
 use serde_json::json;
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use starknet_pq_primitives::{Digest, Height};
 use tokio::io::AsyncWriteExt as _;
@@ -88,7 +91,7 @@ fn result_response(result: &Value) -> Vec<u8> {
 
 fn client(host_and_port: &str) -> AuxRpcClient {
     AuxRpcClient::new(
-        AuxRpcEndpoint::from_url(&format!("http://{host_and_port}")).unwrap(),
+        JsonRpcEndpoint::from_url(&format!("http://{host_and_port}")).unwrap(),
         Some(AuxRpcCredentials::from_user_and_password("user", "pass").unwrap()),
     )
 }
@@ -238,7 +241,8 @@ async fn submit_aux_block_sends_the_call_and_returns_the_producers_verdict() {
 #[tokio::test]
 async fn a_client_without_credentials_sends_no_authorization_and_the_urls_path_is_used() {
     let (host_and_port, server) = stub_server(result_response(&json!(true))).await;
-    let endpoint = AuxRpcEndpoint::from_url(&format!("http://{host_and_port}/mining?x=1")).unwrap();
+    let endpoint =
+        JsonRpcEndpoint::from_url(&format!("http://{host_and_port}/mining?x=1")).unwrap();
     let accepted = within_socket_timeout(
         "the call",
         AuxRpcClient::new(endpoint, None).submit_aux_block(&block_hash(), &[]),
@@ -257,7 +261,7 @@ async fn a_client_without_credentials_sends_no_authorization_and_the_urls_path_i
 async fn a_client_reads_its_cookie_file_before_every_call() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint =
-        AuxRpcEndpoint::from_url(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        JsonRpcEndpoint::from_url(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let cookie_path = directory.path().join(".cookie");
     let client = AuxRpcClient::with_cookie_file(endpoint, cookie_path.clone());

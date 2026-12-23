@@ -3,6 +3,7 @@ use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_pow::submitted_aux_pow::read_submitted_aux_pow;
 use starknet_pq_primitives::{BlockHash, Digest};
@@ -11,7 +12,6 @@ use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
 use crate::aux_block::block_hash_to_get_hex;
-use crate::aux_rpc_endpoint::AuxRpcEndpoint;
 use crate::hashing_pool::{HashingPoolConfig, HashingStats};
 use crate::http_test_support::read_request;
 
@@ -95,7 +95,7 @@ impl StubProducer {
 
     fn client(&self) -> AuxRpcClient {
         let url = format!("http://{}", self.host_and_port);
-        AuxRpcClient::new(AuxRpcEndpoint::from_url(&url).unwrap(), None)
+        AuxRpcClient::new(JsonRpcEndpoint::from_url(&url).unwrap(), None)
     }
 
     fn calls(&self) -> Vec<ReceivedCall> {

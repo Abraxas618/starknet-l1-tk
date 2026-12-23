@@ -22,11 +22,11 @@ use starknet_pq_devnet::chain_params::{
 use starknet_pq_devnet::devnet_producer::{DevnetConfig, launch, run};
 use starknet_pq_devnet::mining_rpc_config::MiningRpcConfig;
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_ledger_core::Encode as _;
 use starknet_pq_miner::aux_block::AuxBlock;
 use starknet_pq_miner::aux_rpc_client::{AuxRpcClient, AuxRpcError};
 use starknet_pq_miner::aux_rpc_credentials::AuxRpcCredentials;
-use starknet_pq_miner::aux_rpc_endpoint::AuxRpcEndpoint;
 use starknet_pq_miner::hashing_thread::{AuxWork, ExtraNonceRun, HashingThread, StepOutcome};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
@@ -222,7 +222,7 @@ fn client(mining_addr: SocketAddr, cookie: &[u8]) -> AuxRpcClient {
         .split_once(':')
         .expect("a cookie is a user, a colon and a password");
     AuxRpcClient::new(
-        AuxRpcEndpoint::from_url(&format!("http://{mining_addr}/")).unwrap(),
+        JsonRpcEndpoint::from_url(&format!("http://{mining_addr}/")).unwrap(),
         Some(AuxRpcCredentials::from_user_and_password(user, password).unwrap()),
     )
 }

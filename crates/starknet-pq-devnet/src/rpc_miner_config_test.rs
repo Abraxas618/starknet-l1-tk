@@ -92,7 +92,7 @@ fn explicit_flags_leave_the_other_options_at_their_defaults() {
     let config = parse_with(&[]).unwrap();
     assert_eq!(
         config.endpoint,
-        AuxRpcEndpoint::from_url("http://127.0.0.1:8332").unwrap()
+        JsonRpcEndpoint::from_url("http://127.0.0.1:8332").unwrap()
     );
     assert!(matches!(config.credential, RpcMinerCredential::None));
     assert_eq!(config.reward_address, reward_address());

@@ -2,37 +2,37 @@ use super::*;
 
 #[test]
 fn an_endpoint_is_an_http_url_with_a_host() {
-    let endpoint = |host_and_port: &str, path: &str| AuxRpcEndpoint {
+    let endpoint = |host_and_port: &str, path: &str| JsonRpcEndpoint {
         host_and_port: host_and_port.to_owned(),
         path: path.to_owned(),
     };
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://127.0.0.1:8336"),
+        JsonRpcEndpoint::from_url("http://127.0.0.1:8336"),
         Ok(endpoint("127.0.0.1:8336", "/"))
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://producer.example/"),
+        JsonRpcEndpoint::from_url("http://producer.example/"),
         Ok(endpoint("producer.example:80", "/"))
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://[::1]:8336/mining"),
+        JsonRpcEndpoint::from_url("http://[::1]:8336/mining"),
         Ok(endpoint("[::1]:8336", "/mining"))
     );
     // A URL without a path, with and without a query, asks for `/`.
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://producer.example"),
+        JsonRpcEndpoint::from_url("http://producer.example"),
         Ok(endpoint("producer.example:80", "/"))
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://127.0.0.1:8336?wallet=x"),
+        JsonRpcEndpoint::from_url("http://127.0.0.1:8336?wallet=x"),
         Ok(endpoint("127.0.0.1:8336", "/?wallet=x"))
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://127.0.0.1:8336/mining?wallet=x"),
+        JsonRpcEndpoint::from_url("http://127.0.0.1:8336/mining?wallet=x"),
         Ok(endpoint("127.0.0.1:8336", "/mining?wallet=x"))
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://127.0.0.1:65535"),
+        JsonRpcEndpoint::from_url("http://127.0.0.1:65535"),
         Ok(endpoint("127.0.0.1:65535", "/"))
     );
     // A port that is none is refused, not read as the default.
@@ -46,7 +46,7 @@ fn an_endpoint_is_an_http_url_with_a_host() {
         "http://127.0.0.1:0",
     ] {
         assert_eq!(
-            AuxRpcEndpoint::from_url(url),
+            JsonRpcEndpoint::from_url(url),
             Err(EndpointError::InvalidPort),
             "{url}"
         );
@@ -57,41 +57,41 @@ fn an_endpoint_is_an_http_url_with_a_host() {
         "http://@127.0.0.1",
     ] {
         assert_eq!(
-            AuxRpcEndpoint::from_url(url),
+            JsonRpcEndpoint::from_url(url),
             Err(EndpointError::UserInUrl),
             "{url}"
         );
     }
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://127.0.0.1:1"),
+        JsonRpcEndpoint::from_url("http://127.0.0.1:1"),
         Ok(endpoint("127.0.0.1:1", "/"))
     );
     for url in ["http://:8336", "http://[]:8336", "http://[]"] {
         assert_eq!(
-            AuxRpcEndpoint::from_url(url),
+            JsonRpcEndpoint::from_url(url),
             Err(EndpointError::NoHost),
             "{url}"
         );
     }
     assert_eq!(
-        AuxRpcEndpoint::from_url("https://127.0.0.1:8336"),
+        JsonRpcEndpoint::from_url("https://127.0.0.1:8336"),
         Err(EndpointError::NotHttp)
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("127.0.0.1:8336"),
+        JsonRpcEndpoint::from_url("127.0.0.1:8336"),
         Err(EndpointError::NotHttp)
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("/mining"),
+        JsonRpcEndpoint::from_url("/mining"),
         Err(EndpointError::NotHttp)
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("http://"),
+        JsonRpcEndpoint::from_url("http://"),
         Err(EndpointError::NotAUrl)
     );
     assert_eq!(
-        AuxRpcEndpoint::from_url("not a url"),
+        JsonRpcEndpoint::from_url("not a url"),
         Err(EndpointError::NotAUrl)
     );
-    assert_eq!(AuxRpcEndpoint::from_url(""), Err(EndpointError::NotAUrl));
+    assert_eq!(JsonRpcEndpoint::from_url(""), Err(EndpointError::NotAUrl));
 }

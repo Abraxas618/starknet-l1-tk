@@ -1,11 +1,10 @@
-//! Where a producer serves its mining RPC: the two calls a miner makes are served on a port of
-//! their own, over HTTP.
+//! Where a JSON-RPC server listens: an `http` URL.
 
 use core::fmt;
 
 use http::Uri;
 
-/// Why a string is not the URL of a producer's mining RPC.
+/// Why a string is not the URL of a JSON-RPC server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndpointError {
     /// It is not a URL.
@@ -30,9 +29,9 @@ impl fmt::Display for EndpointError {
 
 impl std::error::Error for EndpointError {}
 
-/// Where a producer serves the two calls.
+/// Where a JSON-RPC server listens.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuxRpcEndpoint {
+pub struct JsonRpcEndpoint {
     /// The host, bracketed if it is an IPv6 address, and the port: what a socket connects to
     /// and what the `Host` header says.
     host_and_port: String,
@@ -40,7 +39,7 @@ pub struct AuxRpcEndpoint {
     path: String,
 }
 
-impl AuxRpcEndpoint {
+impl JsonRpcEndpoint {
     /// The endpoint at `url`, an `http` URL. Without a port it is port 80.
     ///
     /// # Errors
@@ -95,5 +94,5 @@ impl AuxRpcEndpoint {
 }
 
 #[cfg(test)]
-#[path = "aux_rpc_endpoint_test.rs"]
-mod aux_rpc_endpoint_test;
+#[path = "json_rpc_endpoint_test.rs"]
+mod json_rpc_endpoint_test;

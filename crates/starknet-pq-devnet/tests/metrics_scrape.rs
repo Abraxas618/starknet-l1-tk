@@ -31,7 +31,7 @@ use starknet_pq_devnet::mining_rpc_config::MiningRpcConfig;
 use starknet_pq_devnet::rpc_miner::RpcMiner;
 use starknet_pq_devnet::rpc_miner_config::{RpcMinerConfig, RpcMinerCredential};
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
-use starknet_pq_miner::aux_rpc_endpoint::AuxRpcEndpoint;
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::NetworkId;
@@ -476,7 +476,7 @@ async fn scrape_a_producer_on_disk(printed: Printed, storage_file: std::path::Pa
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let miner = RpcMiner::launch(RpcMinerConfig {
-        endpoint: AuxRpcEndpoint::from_url(&format!("http://{mining_addr}/")).unwrap(),
+        endpoint: JsonRpcEndpoint::from_url(&format!("http://{mining_addr}/")).unwrap(),
         credential: RpcMinerCredential::None,
         // The producer's own address, so that the blocks count as its own.
         reward_address: reward_address(1),

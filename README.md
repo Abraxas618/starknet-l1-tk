@@ -98,6 +98,7 @@ for wallet, explorer and mining calls.
 | `crates/starknet-pq-p2p` | Peer protocol logic without I/O: pool, relay, sync, validation, execution and state. |
 | `crates/starknet-pq-net` | The peer protocol over TCP. |
 | `crates/starknet-pq-producer`, `-miner`, `-wallet` | Block producer, miner and wallet, as libraries. |
+| `crates/starknet-pq-json-rpc-client` | One JSON-RPC request over HTTP and its bounded answer, as the miner calls a producer. |
 | `crates/starknet-pq-storage` | Chain and state storage on disk. |
 | `crates/starknet-pq-api` | JSON-RPC API for wallets and explorers. |
 | `crates/starknet-pq-pow` | Proof of work: the merge-mined AuxPoW and its check, targets and work, a simulated mining job. |

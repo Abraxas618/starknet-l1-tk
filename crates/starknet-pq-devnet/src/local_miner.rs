@@ -13,7 +13,7 @@ use std::time::Duration;
 use starknet_pq_api::aux_calls::TargetName;
 use starknet_pq_api::mining_credential::MiningAuth;
 use starknet_pq_api::mining_server::MiningServer;
-use starknet_pq_miner::aux_rpc_endpoint::{AuxRpcEndpoint, EndpointError};
+use starknet_pq_json_rpc_client::json_rpc_endpoint::{EndpointError, JsonRpcEndpoint};
 use starknet_pq_p2p::hash::Address;
 use tokio::net::TcpListener;
 
@@ -78,7 +78,7 @@ impl LocalMiner {
             )
             .map_err(LocalMinerError::Io)?;
         let url = format!("http://{}/", mining_server.local_addr());
-        let endpoint = match AuxRpcEndpoint::from_url(&url) {
+        let endpoint = match JsonRpcEndpoint::from_url(&url) {
             Ok(endpoint) => endpoint,
             Err(error) => {
                 mining_server.stop().await;

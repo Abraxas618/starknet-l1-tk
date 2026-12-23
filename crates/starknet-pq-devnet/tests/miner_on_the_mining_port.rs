@@ -24,7 +24,7 @@ use starknet_pq_devnet::mining_rpc_config::MiningRpcConfig;
 use starknet_pq_devnet::rpc_miner::RpcMiner;
 use starknet_pq_devnet::rpc_miner_config::{RpcMinerConfig, RpcMinerCredential};
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
-use starknet_pq_miner::aux_rpc_endpoint::AuxRpcEndpoint;
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{Height, NetworkId};
@@ -190,7 +190,7 @@ async fn a_miner_on_the_mining_port_mines_blocks_a_second_node_accepts_and_is_pa
 
     let miner_address = reward_address(MINER_ADDRESS_ID);
     let miner = RpcMiner::launch(RpcMinerConfig {
-        endpoint: AuxRpcEndpoint::from_url(&format!("http://{mining_addr}/")).unwrap(),
+        endpoint: JsonRpcEndpoint::from_url(&format!("http://{mining_addr}/")).unwrap(),
         credential: RpcMinerCredential::CookieFile(cookie_file),
         reward_address: miner_address,
         num_threads: Some(1.try_into().unwrap()),

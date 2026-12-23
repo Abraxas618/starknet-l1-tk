@@ -24,10 +24,10 @@ use starknet_pq_devnet::devnet_producer::{
     DevnetConfig, DevnetProducer, STORAGE_FILE_NAME, launch,
 };
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_ledger_core::{DecodeError, Encode as _, decode_exact};
 use starknet_pq_miner::aux_block::AuxBlock;
 use starknet_pq_miner::aux_rpc_client::AuxRpcClient;
-use starknet_pq_miner::aux_rpc_endpoint::AuxRpcEndpoint;
 use starknet_pq_miner::hashing_thread::{AuxWork, ExtraNonceRun, HashingThread, StepOutcome};
 use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::scheme_set::SchemeSet;
@@ -180,7 +180,7 @@ async fn a_second_node_stores_the_one_encoding_of_a_proof_whatever_was_handed_in
         )
         .unwrap();
     let endpoint =
-        AuxRpcEndpoint::from_url(&format!("http://{}/", mining_server.local_addr())).unwrap();
+        JsonRpcEndpoint::from_url(&format!("http://{}/", mining_server.local_addr())).unwrap();
     let client = AuxRpcClient::new(endpoint, None);
     let pool_address = reward_address(7);
 

@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use starknet_pq_miner::aux_rpc_endpoint::AuxRpcEndpoint;
+use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_p2p::hash::Address;
 use starknet_pq_pow::compact_target::CompactTarget;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -61,7 +61,7 @@ impl StubProducer {
 
     fn config(&self, credential: RpcMinerCredential) -> RpcMinerConfig {
         RpcMinerConfig {
-            endpoint: AuxRpcEndpoint::from_url(&format!("http://{}", self.host_and_port)).unwrap(),
+            endpoint: JsonRpcEndpoint::from_url(&format!("http://{}", self.host_and_port)).unwrap(),
             credential,
             reward_address: reward_address(),
             num_threads: NonZeroU16::new(1),

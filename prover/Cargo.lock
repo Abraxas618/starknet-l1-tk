@@ -3084,6 +3084,7 @@ version = "0.1.0"
 dependencies = [
  "starknet-pq-api",
  "starknet-pq-devnet-accounts",
+ "starknet-pq-json-rpc-client",
  "starknet-pq-ledger-core",
  "starknet-pq-metrics",
  "starknet-pq-miner",
@@ -3105,6 +3106,17 @@ version = "0.1.0"
 dependencies = [
  "starknet-pq-ledger-core",
  "zeroize",
+]
+
+[[package]]
+name = "starknet-pq-json-rpc-client"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "tokio",
 ]
 
 [[package]]
@@ -3139,10 +3151,8 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "http",
- "http-body-util",
- "hyper",
- "hyper-util",
  "serde_json",
+ "starknet-pq-json-rpc-client",
  "starknet-pq-pow",
  "starknet-pq-primitives",
  "tokio",
