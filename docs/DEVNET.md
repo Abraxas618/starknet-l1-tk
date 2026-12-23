@@ -330,9 +330,10 @@ The others are gauges.
 | `spq_chain_reorgs_total`, `spq_chain_blocks_dropped_total`, `spq_chain_reorg_max_depth` | observed reorgs, blocks they removed and the deepest observed reorg. After missed notifications the monitor catches up to the current head. Intermediate switches can go uncounted. |
 | `spq_proven_height` | the height of the last block of the node's proven chain (design section 8.4), 0 while it has none: a chain proof the node verified attests which keys signed the transactions of the blocks up to it, and nothing of their headers, state or execution |
 | `spq_peers` | connected peers |
-| `spq_pool_txs` | transactions in the pool |
+| `spq_pool_txs`, `spq_pool_limit_txs` | transactions in the pool, and the most it holds. A sender has at most one there, so the first is also its number of senders |
+| `spq_pool_bytes`, `spq_pool_limit_bytes` | bytes of the transactions in the pool, as encoded, and the most it holds: not the memory the process uses |
 | `spq_pending_held_bytes` | bytes of the transactions held in memory for pending blocks alone |
-| `spq_txs_pooled_total`, `spq_txs_refused_total` | transactions admitted to the pool and transactions refused |
+| `spq_txs_pooled_total`, `spq_txs_refused_total{reason}` | transactions admitted to the pool and transactions refused, by reason: `nonce_too_low`, `nonce_too_high`, `insufficient_funds`, `pool_full`, `replacement_underpriced`, `replacement_not_allowed`, and `rule_not_met` for every other rule of execution. One refused for breaking a rule of the network at any state, or for a signature that does not verify, is not counted here |
 | `spq_txs_dropped_in_template_total` | pool transactions dropped because they failed in a block the producer built for a template |
 | `spq_signatures_verified_total`, `spq_signatures_invalid_total` | transaction signatures verified; those that did not verify |
 | `spq_blocks_invalid_total{validation}` | blocks that failed `stateless` or `state` validation |

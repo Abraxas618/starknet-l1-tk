@@ -74,6 +74,11 @@ impl TxPool {
         self.entries.is_empty()
     }
 
+    /// Bytes of the pool's transactions, as encoded: what `max_bytes` limits.
+    pub const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub fn contains(&self, tx_hash: TxHash) -> bool {
         self.entries.contains_key(&tx_hash)
     }

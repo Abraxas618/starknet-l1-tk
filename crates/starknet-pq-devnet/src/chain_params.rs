@@ -88,10 +88,11 @@ pub const RECOVERY_KEY_TAG: DomainTag = DomainTag::new("SNPQ/DEVNET-RECOVERY-KEY
 /// The 256 MiB held for pending blocks fits three such blocks. A larger sync can
 /// lose its deepest pending blocks first (design §4.5 step 8).
 const HELD_MAX_BYTES: usize = 1 << 28;
-/// The most transactions the pool holds.
-const POOL_MAX_TXS: usize = 10_000;
-/// The most bytes of transactions the pool holds: 128 MiB.
-const POOL_MAX_BYTES: usize = 1 << 27;
+/// The most the pool holds: 10,000 transactions, and 128 MiB of them.
+pub(crate) const POOL_LIMITS: PoolLimits = PoolLimits {
+    max_txs: 10_000,
+    max_bytes: 1 << 27,
+};
 /// A transaction stays in the pool for an hour at least.
 const POOL_TX_TTL_SECS: u64 = 3_600;
 /// And for this many block intervals at least, so that a network of long intervals does not
@@ -285,10 +286,7 @@ impl ChainParams {
             block_interval_secs: self.block_interval_secs,
             max_future_timestamp_secs: MAX_FUTURE_TIMESTAMP_SECS,
             pending_forget_intervals: 6,
-            pool_limits: PoolLimits {
-                max_txs: POOL_MAX_TXS,
-                max_bytes: POOL_MAX_BYTES,
-            },
+            pool_limits: POOL_LIMITS,
             pool_tx_ttl_secs: POOL_TX_TTL_INTERVALS
                 .saturating_mul(self.block_interval_secs)
                 .max(POOL_TX_TTL_SECS),

@@ -19,6 +19,8 @@ use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::message::Message;
 use starknet_pq_p2p::node::NodeMetrics;
+use starknet_pq_p2p::pool::PoolLimits;
+use starknet_pq_p2p::refusal_counts::RefusalReason;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::units::NetworkId;
 use starknet_pq_pow::work::Work;
@@ -80,6 +82,8 @@ pub struct ProcessInfo {
     pub difficulty: u64,
     /// The network's block interval, in seconds.
     pub block_interval_secs: u64,
+    /// The most the node's pool holds.
+    pub pool_limits: PoolLimits,
     /// When the process started, in seconds since the Unix epoch.
     pub start_time_secs: u64,
 }
@@ -442,6 +446,21 @@ pub fn render(info: &ProcessInfo, snapshot: &MetricsSnapshot) -> String {
         status.pool_size,
     );
     out.gauge(
+        "spq_pool_limit_txs",
+        "The most transactions the pool holds.",
+        info.pool_limits.max_txs,
+    );
+    out.gauge(
+        "spq_pool_bytes",
+        "Bytes of the transactions in the pool, as encoded.",
+        node.pool_bytes,
+    );
+    out.gauge(
+        "spq_pool_limit_bytes",
+        "The most bytes of transactions the pool holds.",
+        info.pool_limits.max_bytes,
+    );
+    out.gauge(
         "spq_pending_held_bytes",
         "Bytes of the transactions held in memory for pending blocks alone.",
         node.held_bytes,
@@ -451,11 +470,16 @@ pub fn render(info: &ProcessInfo, snapshot: &MetricsSnapshot) -> String {
         "Transactions that entered the pool.",
         node.txs_pooled,
     );
-    out.counter(
-        "spq_txs_refused_total",
-        "Transactions refused by the pool.",
-        node.txs_refused,
+    let name = "spq_txs_refused_total";
+    out.open(
+        name,
+        "counter",
+        "Transactions refused by the pool, by reason; rule_not_met is every rule of execution \
+         but the nonce and the balance.",
     );
+    for (reason, count) in RefusalReason::ALL.into_iter().zip(node.txs_refused.0) {
+        out.sample(name, &format!("reason=\"{}\"", reason.label()), count);
+    }
     out.counter(
         "spq_txs_dropped_in_template_total",
         "Pool transactions dropped because they failed in a block built for a template.",

@@ -35,7 +35,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::chain_params::{
-    CHAIN_ID, ChainParams, MAX_FUTURE_TIMESTAMP_SECS, PROTOCOL_VERSION, network_params,
+    CHAIN_ID, ChainParams, MAX_FUTURE_TIMESTAMP_SECS, POOL_LIMITS, PROTOCOL_VERSION, network_params,
 };
 use crate::difficulty_adjustment::DifficultyAdjustment;
 use crate::metrics_endpoint::{
@@ -603,6 +603,7 @@ fn process_info(config: &DevnetConfig) -> ProcessInfo {
         role: Role::Node,
         difficulty: config.params.difficulty,
         block_interval_secs: config.params.block_interval_secs,
+        pool_limits: POOL_LIMITS,
         start_time_secs: now_secs(),
     }
 }

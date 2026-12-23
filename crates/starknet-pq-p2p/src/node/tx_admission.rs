@@ -60,8 +60,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 Refusal::ReplacementUnderpriced { .. } | Refusal::ReplacementNotAllowed { .. },
             )) => None,
             Err(not_admitted) => {
-                if matches!(not_admitted, NotAdmitted::Refused(_)) {
-                    self.metrics.txs_refused += 1;
+                if let NotAdmitted::Refused(refusal) = &not_admitted {
+                    self.metrics.txs_refused.count(refusal);
                 }
                 Some(outcome_not_admitted(not_admitted))
             }
@@ -111,13 +111,13 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 let is_other_copy = TxListEntry::of_transaction(&held, self.config.network)
                     != TxListEntry::of_transaction(&transaction, self.config.network);
                 let placement = self.offer_held_copy(held, offer);
-                if let Err(Refusal::RuleNotMet(_)) = placement {
+                if let Err(refusal @ Refusal::RuleNotMet(_)) = &placement {
                     if is_other_copy {
                         // This copy is judged, and counted, in the held one's place.
                         return self.admit_offered(transaction, offer, now);
                     }
                     // Signed by this copy's keys, the held one's refusal is this one's.
-                    self.metrics.txs_refused += 1;
+                    self.metrics.txs_refused.count(refusal);
                 }
                 return placement.into();
             }
@@ -186,8 +186,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         transaction: &Transaction,
     ) -> Result<(), NotAdmitted> {
         if let Err(not_admitted) = self.check_before_signatures(transaction) {
-            if matches!(not_admitted, NotAdmitted::Refused(_)) {
-                self.metrics.txs_refused += 1;
+            if let NotAdmitted::Refused(refusal) = &not_admitted {
+                self.metrics.txs_refused.count(refusal);
             }
             return Err(not_admitted);
         }
@@ -337,7 +337,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             && let Some(held) = self.pool.transaction(tx_hash)
         {
             if let Err(refusal) = self.check_state(&transaction) {
-                self.metrics.txs_refused += 1;
+                self.metrics.txs_refused.count(&refusal);
                 return SubmitOutcome::Refused(refusal);
             }
             if self.check_state(held).is_ok() {
@@ -375,10 +375,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             return Ok(());
         }
         let result = self.enter_pool(tx_hash, transaction, offer);
-        match result {
+        match &result {
             Ok(()) => self.metrics.txs_pooled += 1,
             Err(Refusal::RuleNotMet(_)) if source == CopySource::Held => {}
-            Err(_) => self.metrics.txs_refused += 1,
+            Err(refusal) => self.metrics.txs_refused.count(refusal),
         }
         result
     }

@@ -50,6 +50,22 @@ fn insert_and_remove_keep_the_indexes() {
 }
 
 #[test]
+fn the_pool_bytes_are_the_sum_of_what_it_holds() {
+    let mut pool = pool(8, 1_000);
+    assert_eq!(pool.bytes(), 0);
+    pool.insert(tx_hash(1), entry(1, 5, 100, 0));
+    pool.insert(tx_hash(2), entry(2, 7, 30, 0));
+    assert_eq!(pool.bytes(), 130);
+    // The same transaction again is a no-op.
+    pool.insert(tx_hash(1), entry(1, 5, 100, 0));
+    assert_eq!(pool.bytes(), 130);
+    pool.remove(tx_hash(1)).unwrap();
+    assert_eq!(pool.bytes(), 30);
+    pool.evict(tx_hash(2)).unwrap();
+    assert_eq!(pool.bytes(), 0);
+}
+
+#[test]
 #[should_panic(expected = "one transaction per sender")]
 fn a_second_transaction_of_a_sender_is_refused() {
     let mut pool = pool(8, 1_000);

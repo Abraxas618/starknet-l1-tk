@@ -448,6 +448,7 @@ fn a_transaction_is_fetched_verified_pooled_and_announced_to_pool_peers() {
     assert!(messages_to(&actions, first).is_empty());
     assert!(messages_to(&actions, observer).is_empty());
     assert_eq!(node.metrics().signatures_verified, 1);
+    assert_eq!(node.metrics().pool_bytes, count_of(size_bytes(&tx)));
 
     // A second announcement of a held transaction asks for nothing.
     node.handle_message(
@@ -1130,6 +1131,7 @@ fn a_transaction_outside_the_networks_limits_disconnects_its_sender() {
             node.submit_transaction(tx, NOW),
             SubmitOutcome::NeverIncludable(reason)
         );
+        assert_eq!(node.metrics().txs_refused, RefusalCounts::default());
     }
 }
 
@@ -1247,7 +1249,11 @@ fn transactions_not_valid_on_the_state_are_refused_without_penalty() {
         assert!(!node.pool().contains(tx.tx_hash(TEST_NETWORK)));
         assert!(!node.storage().has_tx(tx.tx_hash(TEST_NETWORK)));
     }
-    assert_eq!(node.metrics().txs_refused, 4);
+    // Two nonces ahead of the account's, and two senders that cannot pay.
+    assert_eq!(
+        node.metrics().txs_refused,
+        RefusalCounts([0, 2, 2, 0, 0, 0, 0])
+    );
     assert_eq!(node.metrics().signatures_verified, 0);
     assert_eq!(node.num_peers(), 1);
 }
@@ -1304,14 +1310,14 @@ fn a_same_nonce_transaction_that_misses_the_margin_is_refused_before_its_authori
     let pooled = transaction(1, 0, 10, 2, 100);
     deliver(&mut node, peer, &pooled);
     let signatures_verified = node.metrics().signatures_verified;
-    let txs_refused = node.metrics().txs_refused;
+    let txs_refused = node.metrics().txs_refused.total();
 
     // The same price to another recipient: it would not replace the pool's, so
     // it goes no further. Nothing of it is kept, nothing is verified and nobody is told.
     let rival = transaction(1, 0, 10, 3, 100);
     let actions = deliver(&mut node, peer, &rival);
     assert_eq!(node.metrics().signatures_verified, signatures_verified);
-    assert_eq!(node.metrics().txs_refused, txs_refused + 1);
+    assert_eq!(node.metrics().txs_refused.total(), txs_refused + 1);
     assert!(!node.storage().has_tx(rival.tx_hash(TEST_NETWORK)));
     assert_eq!(messages_to(&actions, other), vec![]);
     // It is not held, so the node answers a request for it with "not found".
@@ -1330,7 +1336,7 @@ fn a_same_nonce_transaction_that_misses_the_margin_is_refused_before_its_authori
     let actions = deliver(&mut node, peer, &unverifiable);
     assert_eq!(node.metrics().signatures_verified, signatures_verified);
     assert_eq!(node.metrics().invalid_signatures, 0);
-    assert_eq!(node.metrics().txs_refused, txs_refused + 2);
+    assert_eq!(node.metrics().txs_refused.total(), txs_refused + 2);
     assert_eq!(bans(&actions), vec![]);
     assert_eq!(disconnects(&actions), vec![]);
     // A local submission is refused the same way.
@@ -1341,7 +1347,7 @@ fn a_same_nonce_transaction_that_misses_the_margin_is_refused_before_its_authori
         })
     );
     assert_eq!(node.metrics().signatures_verified, signatures_verified);
-    assert_eq!(node.metrics().txs_refused, txs_refused + 3);
+    assert_eq!(node.metrics().txs_refused.total(), txs_refused + 3);
 
     // One that meets the margin is verified and takes the pool slot.
     let dear = transaction(1, 0, 12, 2, 100);
@@ -1543,7 +1549,7 @@ fn a_sufficient_bid_replaces_and_discards_the_old_transaction() {
         );
         assert!(!node.storage().has_tx(refused.tx_hash(TEST_NETWORK)));
     }
-    assert_eq!(node.metrics().txs_refused, 2);
+    assert_eq!(node.metrics().txs_refused.total(), 2);
     // The higher bid displaces the incumbent.
     let dear = transaction(1, 0, 12, 2, 100);
     let actions = deliver(&mut node, peer, &dear);
@@ -1585,7 +1591,7 @@ fn a_transaction_held_only_for_a_pending_block_does_not_compete_on_head_change()
         Some(pooled.tx_hash(TEST_NETWORK))
     );
     assert!(node.pending().holds(rival.tx_hash(TEST_NETWORK)));
-    assert_eq!(node.metrics().txs_refused, 1);
+    assert_eq!(node.metrics().txs_refused.total(), 1);
 
     // Paying the sender triggers a recheck. Offering the rival again would count a second refusal.
     let payment = transaction(2, 0, 2, 1, 5);
@@ -1594,7 +1600,7 @@ fn a_transaction_held_only_for_a_pending_block_does_not_compete_on_head_change()
     let actions = announce(&mut node, peer, &block);
     assert_eq!(node.head().hash, block.hash());
     assert_eq!(balance(&node, 1), FUNDS + 5);
-    assert_eq!(node.metrics().txs_refused, 1);
+    assert_eq!(node.metrics().txs_refused.total(), 1);
     assert_eq!(
         node.pool().of_sender(address(1)),
         Some(pooled.tx_hash(TEST_NETWORK))
@@ -2115,7 +2121,7 @@ fn the_checks_before_authorization_answer_as_submitting_does() {
     assert_eq!(node.outcome_before_authorization(&tx), None);
     node.submit_transaction(tx.clone(), NOW);
     let verified = node.metrics().signatures_verified;
-    let refused = node.metrics().txs_refused;
+    let refused = node.metrics().txs_refused.total();
     let cases = [
         (tx, SubmitOutcome::Pool),
         (
@@ -2138,7 +2144,7 @@ fn the_checks_before_authorization_answer_as_submitting_does() {
     assert_eq!(node.outcome_before_authorization(&underpriced), None);
     // Nothing verified and nothing placed; each refusal counted once.
     assert_eq!(node.metrics().signatures_verified, verified);
-    assert_eq!(node.metrics().txs_refused, refused + 2);
+    assert_eq!(node.metrics().txs_refused.total(), refused + 2);
     assert_eq!(node.pool().len(), 1);
     for (offered, outcome) in cases {
         assert_eq!(node.submit_transaction(offered, NOW), outcome);
@@ -2147,7 +2153,7 @@ fn the_checks_before_authorization_answer_as_submitting_does() {
         node.submit_transaction(underpriced, NOW),
         SubmitOutcome::Refused(Refusal::ReplacementUnderpriced { pool_tx_hash })
     );
-    assert_eq!(node.metrics().txs_refused, refused + 5);
+    assert_eq!(node.metrics().txs_refused.total(), refused + 5);
 }
 
 #[test]
@@ -3730,7 +3736,7 @@ fn test_an_unauthorized_copy_stored_with_an_invalid_block_gives_way_to_an_announ
     let mut node = new_node();
     let (first_peer, second_peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
     let second = node_holding_an_unauthorized_copy(&mut node, first_peer);
-    let num_refused = node.metrics().txs_refused;
+    let num_refused = node.metrics().txs_refused.total();
 
     // The held copy is refused for its keys, so the announced copy is fetched.
     node.handle_message(
@@ -3749,7 +3755,7 @@ fn test_an_unauthorized_copy_stored_with_an_invalid_block_gives_way_to_an_announ
         Some(&second)
     );
     // The held copy gave way: only the copy that arrived is counted, and it was pooled.
-    assert_eq!(node.metrics().txs_refused, num_refused);
+    assert_eq!(node.metrics().txs_refused.total(), num_refused);
 }
 
 #[test]
@@ -3757,7 +3763,7 @@ fn test_an_unauthorized_copy_stored_with_an_invalid_block_gives_way_to_a_submitt
     let mut node = new_node();
     let peer = pool_peer(&mut node, 1);
     let second = node_holding_an_unauthorized_copy(&mut node, peer);
-    let num_refused = node.metrics().txs_refused;
+    let num_refused = node.metrics().txs_refused.total();
     assert_eq!(
         node.submit_transaction(second.clone(), NOW),
         SubmitOutcome::Pool
@@ -3766,7 +3772,7 @@ fn test_an_unauthorized_copy_stored_with_an_invalid_block_gives_way_to_a_submitt
         node.pool().transaction(second.tx_hash(TEST_NETWORK)),
         Some(&second)
     );
-    assert_eq!(node.metrics().txs_refused, num_refused);
+    assert_eq!(node.metrics().txs_refused.total(), num_refused);
 
     // The block listing the pooled copy only wins when its child arrives.
     let parent = node.head().hash;

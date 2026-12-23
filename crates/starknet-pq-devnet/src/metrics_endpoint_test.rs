@@ -1,5 +1,6 @@
 use starknet_pq_ledger_core::GasAmount;
 use starknet_pq_p2p::hash::{Address, Digest};
+use starknet_pq_p2p::refusal_counts::RefusalCounts;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::Height;
 use starknet_pq_pow::compact_target::CompactTarget;
@@ -21,6 +22,10 @@ fn info(role: Role) -> ProcessInfo {
         role,
         difficulty: 75_000_000,
         block_interval_secs: 180,
+        pool_limits: PoolLimits {
+            max_txs: 10_000,
+            max_bytes: 134_217_728,
+        },
         start_time_secs: 1_794_750_000,
     }
 }
@@ -46,13 +51,14 @@ fn snapshot(head_header: Option<BlockHeader>) -> MetricsSnapshot {
             invalid_blocks: 7,
             state_invalid_blocks: 8,
             txs_pooled: 59,
-            txs_refused: 12,
+            txs_refused: RefusalCounts([12, 13, 28, 29, 31, 32, 34]),
             txs_dropped_in_template: 17,
             reorgs: 2,
             blocks_connected: 33,
             blocks_disconnected: 15,
             txs_connected: 70,
             txs_disconnected: 16,
+            pool_bytes: 40,
             held_bytes: 41,
             stored_block_scans: 3,
             releases_released: 18,
@@ -278,9 +284,18 @@ fn a_node_exposes_every_figure_under_its_own_name() {
         "spq_proven_height 24",
         "spq_peers 3",
         "spq_pool_txs 4",
+        "spq_pool_limit_txs 10000",
+        "spq_pool_bytes 40",
+        "spq_pool_limit_bytes 134217728",
         "spq_pending_held_bytes 41",
         "spq_txs_pooled_total 59",
-        "spq_txs_refused_total 12",
+        "spq_txs_refused_total{reason=\"nonce_too_low\"} 12",
+        "spq_txs_refused_total{reason=\"nonce_too_high\"} 13",
+        "spq_txs_refused_total{reason=\"insufficient_funds\"} 28",
+        "spq_txs_refused_total{reason=\"pool_full\"} 29",
+        "spq_txs_refused_total{reason=\"replacement_underpriced\"} 31",
+        "spq_txs_refused_total{reason=\"replacement_not_allowed\"} 32",
+        "spq_txs_refused_total{reason=\"rule_not_met\"} 34",
         "spq_txs_dropped_in_template_total 17",
         "spq_signatures_verified_total 61",
         "spq_signatures_invalid_total 6",
@@ -394,9 +409,9 @@ fn every_metric_has_a_help_and_a_type_line_before_its_samples() {
         assert!(index > first_sample, "{name} has no sample");
         num_metrics += 1;
     }
-    // 26 of every process, 8 new with the chain's and the messages', and 4 of the proofs and
+    // 29 of every process, 8 new with the chain's and the messages', and 4 of the proofs and
     // the interval syncs.
-    assert_eq!(num_metrics, 26 + 8 + 4);
+    assert_eq!(num_metrics, 29 + 8 + 4);
 }
 
 #[test]

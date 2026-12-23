@@ -44,6 +44,7 @@ pub mod proven_range;
 pub mod proven_ranges_reply;
 pub mod range_digests_reply;
 pub mod recent;
+pub mod refusal_counts;
 pub mod release_outcome;
 mod release_phase;
 pub mod rules;

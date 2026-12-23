@@ -36,6 +36,7 @@ use crate::pool::TxPool;
 use crate::producer::{BuiltBlock, SharedTemplate};
 use crate::proof_check::ProofCheckId;
 use crate::recent::RecentSet;
+use crate::refusal_counts::RefusalCounts;
 use crate::release_outcome::{ReleaseEffect, ReleaseListEntry};
 use crate::rules::ConsensusRules;
 use crate::storage::{
@@ -249,7 +250,8 @@ pub struct NodeMetrics {
     /// Blocks that failed state validation, descendants not counted.
     pub state_invalid_blocks: u64,
     pub txs_pooled: u64,
-    pub txs_refused: u64,
+    /// Transactions the pool refused, by reason.
+    pub txs_refused: RefusalCounts,
     /// Pool transactions dropped because they failed in a block the node worked out for a
     /// template (`ACCOUNT_TX_DESIGN.md`, 4.5). One that only did not fit the block's gas is
     /// not counted: it stays in the pool.
@@ -265,6 +267,8 @@ pub struct NodeMetrics {
     pub txs_connected: u64,
     /// Transactions of the blocks counted in `blocks_disconnected`.
     pub txs_disconnected: u64,
+    /// Bytes of the transactions in the pool, as encoded: a level, not a count.
+    pub pool_bytes: u64,
     /// Bytes of the transactions held for pending blocks alone, as encoded: a level, not a
     /// count.
     pub held_bytes: u64,
@@ -823,6 +827,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     pub fn metrics(&self) -> NodeMetrics {
         NodeMetrics {
+            pool_bytes: count_of(self.pool.bytes()),
             held_bytes: count_of(self.pending.held_bytes()),
             ..self.metrics
         }
