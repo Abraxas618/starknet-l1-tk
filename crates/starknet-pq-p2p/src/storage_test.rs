@@ -112,6 +112,7 @@ fn block_undo_records_are_kept_per_block() {
             AccountRecord {
                 balance: Amount(700),
                 nonce: Nonce(3),
+                waiting_fees: Amount(0),
             },
         ),
         StateRow::Account(address(2), AccountRecord::default()),
@@ -165,6 +166,7 @@ fn main_chain_head_accounts_and_peer_scores() {
     let record = AccountRecord {
         balance: Amount(50),
         nonce: Nonce(2),
+        waiting_fees: Amount(0),
     };
     storage.write(vec![WriteOp::PutStateRow(StateRow::Account(
         address(1),
@@ -190,6 +192,7 @@ fn a_state_row_with_the_absent_value_is_no_row_and_the_rows_read_in_key_order() 
     let record = |balance: u128, nonce: u64| AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     };
     // A record with a nonce and no balance is a record: only the empty one is absent.
     let rows = [
@@ -392,6 +395,7 @@ fn account_policy_states_are_rows_of_their_own_table() {
     let record = |balance: u128, nonce: u64| AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     };
 
     // A row without a pending change, and one with a count and a pending change.
@@ -503,6 +507,7 @@ fn queued_transfer(sender_byte: u8) -> DelayedTransfer {
         address(sender_byte),
         1_000,
         CancelCount(0),
+        Amount(0),
         1,
         starknet_pq_ledger_core::Transfers::new(vec![starknet_pq_ledger_core::Transfer {
             recipient: address(0xee),

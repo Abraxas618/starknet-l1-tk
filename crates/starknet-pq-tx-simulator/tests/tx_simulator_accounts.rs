@@ -141,7 +141,8 @@ async fn test_two_simulators_fund_independent_accounts_and_reload_without_a_rese
             .unwrap(),
         AccountRecord {
             balance: FUNDED_BALANCE,
-            nonce: Nonce(0)
+            nonce: Nonce(0),
+            waiting_fees: Amount(0)
         }
     );
 

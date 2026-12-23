@@ -15,8 +15,8 @@ goes into the protocol's new parts (transaction relay, transaction pool, block r
 3. Every transaction in a block is valid: the correct nonce and a sufficient balance. An invalid transaction is not
    included; a block holding one is invalid.
 4. The block executor is part of the node and holds the state in a cache. The state is also kept in storage: a
-   restart loads it. The account record holds a balance and nonce. Policy state and watcher history
-   have separate rows (item 29).
+   restart loads it. The account record holds a balance, a nonce and the fees of the waiting
+   transfers. Policy state and watcher history have separate rows (item 29).
 5. No state root anywhere in the protocol.
 6. A block is reverted from its undo record (item 15).
 7. The state (as item 29 has it) is validated only for blocks of the most-work chain. A fork is validated when
@@ -149,14 +149,15 @@ The [account design](ACCOUNT_TX_DESIGN.md) details the rules implemented in
     the separate block commitment to the public keys.
 For the state of the account design (sections 4.2 and 5.1; the node storage layout design):
 
-29. **Account state.** An account record contains the balance and nonce.
+29. **Account state.** An account record contains the balance, the nonce and the waiting fees: the sum of
+    the fees that the account's queued transfers paid, without those a policy change canceled.
     The `watcher_history` table stores the optional active alert and bounded
     raise history of each watcher. The `account_policy_states` table holds policy
     state (item 31). Two state tables hold the
     transfers that wait: `delayed_transfers`, the **queue**, has one row per transfer under the key
     `(release time, sequence number)`, and `delayed_meta` has the next sequence number. A row holds the hash
     of the transaction that requested the transfer, its sender, the timestamp of the request, the sender's
-    cancel count at the request, the number of recipient records the request paid to create, and the
+    cancel count at the request, the fee it paid, the number of recipient records it paid to create, and the
     transfers. The release time in a key is the time the row is next examined, not a promise: the release
     phase (item 30) computes the release point again when it examines the row. Nothing is reserved: the
     amounts stay in the sender's balance until a block releases the row.
@@ -185,8 +186,14 @@ through them (`Executor::apply_block`, item 34):
       requires the fee alone and enters the queue with the current cancel count.
       The sender can spend its balance while waiting. A pending policy change
       blocks new outgoing transfers until activation.
+    - **The delayed fee cap.** A delayed request is valid only if its fee and the
+      account's waiting fees together are within the active policy's
+      [cap](ACCOUNT_TX_DESIGN.md#64-fees). (A departure. The implementation design
+      limits only the price of each transaction. A stolen key whose transfers all wait
+      could then burn the whole balance in fees before the owner can act.)
     - **Policy changes.** Each accepted proposal increments the cancellation
-      count, invalidating all earlier queued payments. A shorter base delay
+      count, invalidating all earlier queued payments, and sets the waiting fees to
+      zero. A shorter base delay
       replaces a pending change immediately. An equal one requires at least
       300 seconds since the pending request. Reject a longer one. Replacement
       starts a fresh wait (item 31).
@@ -204,13 +211,15 @@ through them (`Executor::apply_block`, item 34):
       duration is later than this block, reschedule the row at that time with a
       fresh sequence number. Drop it for insufficient funds when the sender's
       balance is below the sum of its amounts, and then nothing is paid, not a part; **released**
-      otherwise: the sender is debited and each recipient credited.
+      otherwise: the sender is debited and each recipient credited. Either way the
+      request's fee leaves the sender's waiting fees. A cancellation had already
+      freed it, and a reschedule keeps it.
       Releases charge no additional fee and add nothing to the header's `gas_used`. The
       header's `release_commitment` is the Merkle root of final outcomes in order (6.1), and a block whose
       field is not what the node's own phase gives is invalid. A state that breaks its own rules under
-      the phase (a row whose sender has no policy row, amounts that do not fit), or a
-      credit that overflows a recipient's balance, makes the block invalid with a typed failure; no
-      substitute is used.
+      the phase (a row whose sender has no policy row, a fee above the sender's waiting fees, amounts that
+      do not fit), or a credit that overflows a recipient's balance, makes the block invalid with a typed
+      failure; no substitute is used.
     - **Gas.** The header commits to the sum of inclusion gas. Charge each
       transaction against its position after releases and earlier transactions.
       [Inclusion gas](GAS_PRICING.md#inclusion-gas) prices the body and both
@@ -261,7 +270,7 @@ through them (`Executor::apply_block`, item 34):
     metadata (item 36). A one-byte transfer count precedes up to 16 entries of 48 bytes each.
     The delayed row uses the same count. General lists and byte strings
     retain four-byte lengths. The largest body is a full proposal with metadata
-    (1,165 bytes). `Transaction::MAX_ENCODED_BYTES` adds two one-byte counts
+    (1,181 bytes). `Transaction::MAX_ENCODED_BYTES` adds two one-byte counts
     and up to twelve sender and six guardian authorizations at the largest
     supported size. A test checks that the resulting maximum fits in 1 MiB.
     The current schemes fit the separate default 1 MiB HTTP request limit
@@ -1231,7 +1240,7 @@ are marked *policy*.
 | Verdicts on authorizations | The pool and `held_for_pending` hold verified signed copies. `txs` can also hold bodies authorized by a proof (8.7). Separate caches hold valid and invalid results for exact signed copies. |
 | Stored blocks (all forks; stateless validation passed) and their total work | tables `headers`, `block_txs`, `tx_blocks` |
 | Current chain and head | tables `main_chain`, `chain_meta` |
-| Account balances and nonces at the head | `accounts` (5.1) and executor cache (4.2) |
+| Account balances, nonces and waiting fees at the head | `accounts` (5.1) and executor cache (4.2) |
 | Stored policies, cancellation counts and optional pending changes | `account_policy_states` (5.1) |
 | Current alerts and retained raises by watcher | `watcher_history` (5.1) |
 | The queue of delayed transfers and its next sequence number (read and written by the executor's rules for transactions) | tables `delayed_transfers` and `delayed_meta` (5.1), read from the storage and not cached (4.2) |
@@ -1261,6 +1270,7 @@ A block is valid when every rule below holds. The rules split by what they read:
 | **Release**: the header's `release_commitment` is the root of the final outcomes of the block's release phase (item 30) | account state, the queue of delayed transfers | **state** |
 | **Nonce**: each transaction's nonce equals its sender's nonce at that point of the block | account state | **state** |
 | **Balance**: each sender's balance at that point covers the transaction's debit: amounts sent in that block + `gas × price`. A transfer that waits sends none in its block (item 30) | account state | **state** |
+| **Delayed fee cap**: the fee of a transfer that waits and its sender's `waiting_fees` at that point are together within the `delayed_fee_cap` of the policy in force (item 30) | account state | **state** |
 | **Gas**: the header's `gas_used` equals the sum of its transactions' gas, each computed in the state the transaction executes against; the total is `≤ block_gas_limit` | account state, the block's transactions | **state** |
 
 - **Stateless validation** needs the block, its transactions and its ancestors' headers. It runs once for every
@@ -1280,6 +1290,7 @@ A block is valid when every rule below holds. The rules split by what they read:
   | Price | network bounds (item 19) | same network bounds |
   | Nonce | the account's nonce at the head, and one transaction per account | the sender's nonce at that point of the block; an account may have several transactions in a block, with consecutive nonces |
   | Balance | immediate amounts + `gas × price` at the head | immediate amounts + `gas × price` at the point of execution |
+  | Delayed fee cap | `waiting_fees` and the policy in force at the head | both at the point of execution, after the block's releases |
 
   In both, the amounts are those the transaction sends in its block: none for a transfer that waits, judged by its wait at the head in the pool and at its point in a block.
 
@@ -1308,8 +1319,8 @@ A block is valid when every rule below holds. The rules split by what they read:
 
 The executor is a component of the node, not a separate role. It owns the account state:
 
-- Table `accounts` (5.1) maps an address to its balance and nonce after the current
-  head. A missing address reads as zero for both.
+- Table `accounts` (5.1) maps an address to its balance, nonce and waiting fees after the current
+  head. A missing address reads as zero for all three.
 - Table `account_policy_states` (5.1) holds the full policy, cancel count and optional
   pending change (item 31). Resolve the active policy at the transaction's
   block position. A missing row selects the initial policy (item 28).
@@ -1491,6 +1502,8 @@ below.
      Every transaction fits within `block_gas_limit` on its own (item 33).
    - **Balance.** Require `gas × price`, plus the principal only for immediate
      payments. The wallet can retry once the sender is funded.
+   - **Delayed fee cap.** The fee of a transfer that would wait and the sender's `waiting_fees` are
+     together within the cap of the policy in force. The wallet can retry after a release.
    - **Replacement.** On the first competing offer at a head, recheck the pooled
      transaction. Reuse its bid or stale verdict only while the head hash matches. Apply the
      [action, base delay and fee comparison](ACCOUNT_TX_DESIGN.md#configurable-policy-replacement-in-the-pool)
@@ -1852,9 +1865,9 @@ one stored block in `tx_blocks`, even after a crash.
 | `tx_blocks` | `tx_hash` → set of `(block_hash, position)` | Reverse index of `block_txs` with the zero-based `u32` position on each fork. | E3 |
 | `main_chain` | `height` → `block_hash` | The current chain. | E4, E5 |
 | `chain_meta` | key → value | `head` (hash, height, total work). `latest_chain_proof`: the node's latest chain proof (8.4). | E4, E5; the chain proof when the proven chain changes (8.4 to 8.6) |
-| `accounts` | address → (balance, nonce) | A 16-byte balance and an eight-byte nonce. A missing row reads as zero for both. | E4, E5 |
+| `accounts` | address → (balance, nonce, waiting fees) | A 16-byte balance, an eight-byte nonce and 16 bytes of waiting fees (item 29). A missing row reads as zero for all three. | E4, E5 |
 | `account_policy_states` | address → `AccountPolicyState` | Full policy, cancellation count and optional pending change. Missing selects the initial policy (item 31). | E4, E5 |
-| `delayed_transfers` | `(release time, sequence number)` → `(tx hash, sender, requested at, cancel count, records paid for, List[transfer])` | The queue of delayed transfers (4.2), written when a transfer comes to wait and read, deleted and rewritten by the release phase of a block (item 30), both when the node connects a block (`Executor::apply_block`). The key is 16 bytes, the release time then the sequence number, each a big-endian `u64`, so the order of the table is the order of the queue: by release time, then by the order the transfers were queued in. The row: the hash of the transaction that requested the transfer, its sender, the timestamp of the block that included the request and the sender's cancel count at the request as `u64`s, the number of recipient records the request paid to create in one byte, then the transfers as a transaction carries them (130 bytes for one recipient). More records paid for than transfers does not decode. Read in key order: the first row at or after a key. State after `chain_meta.head`, changed only together with the head. | E4, E5 |
+| `delayed_transfers` | `(release time, sequence number)` → `(tx hash, sender, requested at, cancel count, fee, records paid for, List[transfer])` | The queue of delayed transfers (4.2), written when a transfer comes to wait and read, deleted and rewritten by the release phase of a block (item 30), both when the node connects a block (`Executor::apply_block`). The key is 16 bytes, the release time then the sequence number, each a big-endian `u64`, so the order of the table is the order of the queue: by release time, then by the order the transfers were queued in. The row: the hash of the transaction that requested the transfer, its sender, the timestamp of the block that included the request and the sender's cancel count at the request as `u64`s, the fee the request paid in 16 bytes, the number of recipient records it paid to create in one byte, then the transfers as a transaction carries them (146 bytes for one recipient). More records paid for than transfers does not decode. Read in key order: the first row at or after a key. State after `chain_meta.head`, changed only together with the head. | E4, E5 |
 | `delayed_meta` | `"next_sequence_number"` → `u64` | The sequence number the next queued transfer takes (4.2), the one row of the table. No row = 0, where the counter starts. State after `chain_meta.head`, changed only together with the head. | E4, E5 |
 | `watcher_history` | watcher address → `WatcherState` | Current alert and up to 175 retained raises. Clearing keeps recent raises. See [watcher history](ACCOUNT_TX_DESIGN.md#watcher-history). | E4, E5 |
 | `block_undo` | `block_hash` → `List[(state table, key, value before the block or absent)]`, in key order, one entry per row | The undo record of each block of the current chain (4.2): the state rows the block wrote, each as it was before the block. The state tables are `accounts`, `account_policy_states`, `delayed_transfers`, `delayed_meta` and `watcher_history`, so a key is an address, the 16 bytes of a queued transfer's key, or nothing for the one row of `delayed_meta`. On disk: a `u32` count, then per entry the table's tag byte (0 for `accounts`, 1 for `account_policy_states`, 2 for `delayed_transfers`, 3 for `delayed_meta`, 4 for `watcher_history`), the key, and a byte that is 0 for a row that was absent or 1 followed by the length-prefixed row, which for `delayed_meta` is the counter as 8 little-endian bytes. An unknown tag, entries out of key order, a repeated entry and an entry marked as a row that existed whose value is the one an absent row reads as (an empty account, a zero counter or an empty watcher row) do not decode. Written when the block is connected, deleted when it is disconnected; a side-chain block has none. How far back they are kept: *open* (4.9). | E4, E5 |

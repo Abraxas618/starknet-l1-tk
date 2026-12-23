@@ -183,6 +183,8 @@ export interface PolicyView {
   watchers: string[];
   thresholdAsGuardian: number | null;
   thresholdAsWatcher: number | null;
+  /** The most the account's waiting transfers may have paid in fees together, in base units. */
+  delayedFeeCap: string;
 }
 
 /** A decoded action (the signer crate's `TransactionView`); `null` is what its action does not carry. */

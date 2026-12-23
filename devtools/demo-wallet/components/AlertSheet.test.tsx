@@ -35,6 +35,7 @@ function accountJson(alert: unknown = null) {
     keys: [[{ scheme: "slh_blake2s_128s", public_key: TOWER }, null]],
     transfer_triplets: [row], change_policy_triplets: [row],
     threshold_as_guardian: 1, threshold_as_watcher: 1 as number | null, watchers: [], guardian: null,
+    delayed_fee_cap: "100000000000000000000",
   };
   return {
     head: { hash: "0x" + "22".repeat(32), height: "119" },

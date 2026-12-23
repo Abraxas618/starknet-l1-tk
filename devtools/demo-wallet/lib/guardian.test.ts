@@ -59,7 +59,7 @@ function fixture() {
   const sender = account(me.address);
   const role = account(address);
   sender.policyState.inForce = {
-    ...withOwnerKey(initialPolicy(), me.keySlot),
+    ...storedPolicy(),
     guardian: address,
     transferTriplets: [{ guardianRequired: true, ownerThreshold: 1, delayLevel: 0 }],
   };
@@ -105,6 +105,9 @@ const guardianKeys = (seeds: string[]): ReplacementKey[] =>
 
 const seedKey = (seed: string): KeyRef => ({ kind: "seed", scheme, seed });
 
+/** The initial policy's rules as a stored policy of the key of `me`. */
+const storedPolicy = () => withOwnerKey(initialPolicy(), me.keySlot);
+
 /** A policy's keys, one slot each, of the public keys `publicKeys`. */
 const keysOf = (publicKeys: string[]) => publicKeys.map((publicKey) => ({ slots: [{ schemeType: 2, publicKey }] }));
 
@@ -118,7 +121,7 @@ describe("guardian approval", () => {
     sender.policyState.historyWatchers = [hex("31"), hex("32")];
     sender.policyState.inForce.watchers = [hex("31"), hex("33")];
     role.policyState.historyWatchers = [hex("32"), hex("34")];
-    role.policyState.inForce = { ...initialPolicy(), keys: keysOf([sig.publicKey]) };
+    role.policyState.inForce = { ...storedPolicy(), keys: keysOf([sig.publicKey]) };
     const review = await plan();
     await review.preview();
     expect(previewAction).toHaveBeenCalledWith(me.key, request, expect.objectContaining({
@@ -220,7 +223,7 @@ describe("guardian approval", () => {
     const wallet = { ...guardians, network: { ...network, schemes: [first, scheme] as [string, string] } };
     const review = await prepareSigning({ me, signer, guardians: wallet }, sender, request);
     const slots = [{ schemeType: 1, publicKey: hex("66") }, { schemeType: 2, publicKey: sig.publicKey }];
-    role.policyState.inForce = { ...initialPolicy(), keys: [{ slots }] };
+    role.policyState.inForce = { ...storedPolicy(), keys: [{ slots }] };
     await expect(review.external!.verify(file())).rejects.toThrow("current guardian");
     const enabledSecond = await prepareSigning({ me, signer, guardians }, sender, request);
     await expect(enabledSecond.external!.verify(file())).resolves.toBe("0x02");
@@ -348,7 +351,7 @@ describe("several keys per role", () => {
   it("co-signs with the guardian's keys its threshold asks, newest first, and otherwise asks another wallet for them all", async () => {
     const { api, sender, role, signer, signAction, tx } = fixture();
     const seeds = [hex("c1"), hex("c2"), hex("c3")];
-    role.policyState.inForce = { ...initialPolicy(), keys: keysOf(seeds), thresholdAsGuardian: 2 };
+    role.policyState.inForce = { ...storedPolicy(), keys: keysOf(seeds), thresholdAsGuardian: 2 };
     const wallet = (held: string[]) => guardianWallet(api, signer, network, new Map(), [], guardianKeys(held));
     const localPlan = await prepareSigning({ me, signer, guardians: wallet(seeds) }, sender, request);
     expect(localPlan.external).toBeUndefined();
@@ -372,9 +375,10 @@ describe("several keys per role", () => {
     vi.stubGlobal("document", { createElement: () => ({ click: () => {} }) });
     const { api, sender, role, signer, signAction, previewAction, tx } = fixture();
     const seeds = [hex("c1"), hex("c2")];
-    role.policyState.inForce = { ...initialPolicy(), keys: keysOf(seeds), thresholdAsGuardian: 2 };
+    role.policyState.inForce = { ...storedPolicy(), keys: keysOf(seeds), thresholdAsGuardian: 2 };
     sender.policyState.inForce = {
-      ...sender.policyState.inForce,
+      ...storedPolicy(),
+      guardian: address,
       keys: keysOf([hex("a1"), hex("a2"), hex("a3")]),
       transferTriplets: [{ guardianRequired: true, ownerThreshold: 3, delayLevel: 0 }],
     };

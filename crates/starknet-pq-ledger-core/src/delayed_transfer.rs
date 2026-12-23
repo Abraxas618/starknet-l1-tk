@@ -3,15 +3,15 @@
 //!
 //! The queue is one ordered table, `delayed_transfers` (`docs/agents/ACCOUNT_TX_DESIGN.md`,
 //! 2.1). A transfer enters under a [`DelayedTransferKey`] and leaves at the head; nothing reads
-//! or removes a row in the middle, and nothing is stored per account. A transfer that
-//! waits writes its row, and a block's release phase deletes it or writes it again under a
-//! later key.
+//! or removes a row in the middle. A transfer that waits writes its row, and a block's release
+//! phase deletes it or writes it again under a later key. The sender's account record holds the
+//! sum of the fees of its waiting transfers ([`crate::AccountRecord::waiting_fees`]).
 
 use core::fmt;
 
 use crate::block_time::{MAX_BLOCK_TIMESTAMP, read_block_timestamp};
 use crate::encoding::{Decode, DecodeError, Encode, Reader};
-use crate::transaction::{Transfers, TxHash};
+use crate::transaction::{Amount, Transfers, TxHash};
 use crate::{Address, CancelCount};
 
 /// Bytes of an encoded [`DelayedTransferKey`]: two `u64`.
@@ -103,14 +103,15 @@ impl std::error::Error for DelayedTransferError {}
 
 /// A queued transfer and the information needed to release it.
 ///
-/// Encoded as its fields in declaration order: 81 bytes, then the transfers in the encoding the
-/// transaction carries them in. A transfer to one recipient is 130 bytes.
+/// Encoded as its fields in declaration order: 97 bytes, then the transfers in the encoding the
+/// transaction carries them in. A transfer to one recipient is 146 bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DelayedTransfer {
     tx_hash: TxHash,
     sender: Address,
     requested_at: u64,
     cancel_count: CancelCount,
+    fee: Amount,
     num_records_paid_for: u8,
     transfers: Transfers,
 }
@@ -127,6 +128,7 @@ impl DelayedTransfer {
         sender: Address,
         requested_at: u64,
         cancel_count: CancelCount,
+        fee: Amount,
         num_records_paid_for: u8,
         transfers: Transfers,
     ) -> Result<Self, DelayedTransferError> {
@@ -141,6 +143,7 @@ impl DelayedTransfer {
             sender,
             requested_at,
             cancel_count,
+            fee,
             num_records_paid_for,
             transfers,
         })
@@ -168,6 +171,12 @@ impl DelayedTransfer {
         self.cancel_count
     }
 
+    /// The fee the request paid at inclusion. It counts toward the sender's `delayed_fee_cap` until
+    /// the transfer is released, dropped or canceled.
+    pub const fn fee(&self) -> Amount {
+        self.fee
+    }
+
     /// How many new account records the request paid to create: the recipients that had no
     /// record at the request, at most the number of transfers.
     pub const fn num_records_paid_for(&self) -> u8 {
@@ -182,12 +191,22 @@ impl DelayedTransfer {
 
 impl Encode for DelayedTransfer {
     fn encode_to(&self, out: &mut Vec<u8>) {
-        self.tx_hash.encode_to(out);
-        self.sender.encode_to(out);
-        self.requested_at.encode_to(out);
-        self.cancel_count.encode_to(out);
-        self.num_records_paid_for.encode_to(out);
-        self.transfers.encode_to(out);
+        let Self {
+            tx_hash,
+            sender,
+            requested_at,
+            cancel_count,
+            fee,
+            num_records_paid_for,
+            transfers,
+        } = self;
+        tx_hash.encode_to(out);
+        sender.encode_to(out);
+        requested_at.encode_to(out);
+        cancel_count.encode_to(out);
+        fee.encode_to(out);
+        num_records_paid_for.encode_to(out);
+        transfers.encode_to(out);
     }
 }
 
@@ -197,6 +216,7 @@ impl Decode for DelayedTransfer {
         let sender = Address::decode_from(reader)?;
         let requested_at = read_block_timestamp(reader, "DelayedTransfer")?;
         let cancel_count = CancelCount::decode_from(reader)?;
+        let fee = Amount::decode_from(reader)?;
         let num_records_paid_for = reader.read_u8()?;
         let transfers = Transfers::decode_named(reader, "DelayedTransfer.transfers")?;
         Self::new(
@@ -204,6 +224,7 @@ impl Decode for DelayedTransfer {
             sender,
             requested_at,
             cancel_count,
+            fee,
             num_records_paid_for,
             transfers,
         )

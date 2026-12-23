@@ -26,6 +26,7 @@ const policy: PolicyView = {
   watchers: [],
   thresholdAsGuardian: 1,
   thresholdAsWatcher: null,
+  delayedFeeCap: "100000000000000000000",
 };
 const params = { minPrice: "1", maxPrice: "10" };
 

@@ -93,7 +93,7 @@ pub struct ChainHead {
 /// the key of one table with a value of another (design §4.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StateRow {
-    /// The account's balance and nonce. An all-zero record has no row.
+    /// The account's balance, nonce and waiting fees. An all-zero record has no row.
     Account(Address, AccountRecord),
     /// Full policy, cancellation count and pending change. Initial accounts have no row.
     AccountPolicyState(Address, Option<AccountPolicyState>),

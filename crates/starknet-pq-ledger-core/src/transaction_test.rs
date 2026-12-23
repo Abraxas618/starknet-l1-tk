@@ -302,7 +302,7 @@ fn test_largest_policy_change_with_two_full_signature_lists() {
         Err(TxBodyError::InvalidPolicy(PolicyError::NoEnabledScheme))
     );
     let bytes = change.encode();
-    assert_eq!(bytes.len(), 1165);
+    assert_eq!(bytes.len(), 1181);
     assert_eq!(&bytes[57..59], &[1, 5]);
 
     // Fill both roles with maximum-width entries for a codec test, without signing.
@@ -497,6 +497,7 @@ fn test_bodies_encode_and_hash_as_the_vectors_say() {
             "one_transfer_with_metadata_of_zeros",
             "sixteen_transfers_by_the_last_row",
             "change_to_the_initial_policy",
+            "change_to_a_zero_fee_cap",
             "change_to_a_guarded_policy",
             "change_to_the_largest_policy",
             "alert_cleared",
@@ -557,6 +558,10 @@ fn test_the_undecodable_encodings_of_the_vectors_do_not_decode() {
     let watcher_order = invalid(
         "AccountPolicy",
         "watcher addresses must be strictly increasing",
+    );
+    let zero_fee_cap = invalid(
+        "AccountPolicy",
+        "the delayed fee cap is zero but a transfer rule or a watcher can delay a transfer",
     );
     let expected_errors = [
         ("unknown_version_0", unknown_tag("TransactionVersion", 0)),
@@ -657,6 +662,8 @@ fn test_the_undecodable_encodings_of_the_vectors_do_not_decode() {
             ),
         ),
         ("threshold_as_watcher_above_keys", role_threshold),
+        ("zero_fee_cap_with_a_delayed_transfer", zero_fee_cap.clone()),
+        ("zero_fee_cap_with_a_watcher", zero_fee_cap),
         ("unknown_alert_delay_12", unknown_tag("Delay", 12)),
         ("metadata_byte_2", unknown_tag("TxBody.metadata", 2)),
         ("metadata_cut_short", unexpected_end(32, 31)),
@@ -1057,6 +1064,8 @@ fn policy_of_vector(policy: &Value) -> AccountPolicy {
         optional(&policy["threshold_as_watcher"], integer),
     )
     .expect("a policy")
+    .with_delayed_fee_cap(Amount(integer(&policy["delayed_fee_cap"])))
+    .expect("a fee cap the policy can have")
 }
 
 /// The action a vector writes, under the one key that names it.

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { signerTag } from "../networkSchemes.mjs";
+import { DEFAULT_DELAYED_FEE_CAP } from "../nodeApi";
 import { type TransactionView, type TransferRequest, paymentAction } from "./protocol";
 
 const pkgDir = fileURLToPath(new URL("../../signer-pkg/", import.meta.url));
@@ -56,6 +57,7 @@ describe("the signer in WebAssembly", () => {
       keys: [{ slots: [{ schemeType: 2, publicKey: FUNDED_450 }] }],
       transferTriplets: [row], changePolicyTriplets: [row], guardian: null,
       watchers: [], thresholdAsWatcher: null, thresholdAsGuardian: null,
+      delayedFeeCap: DEFAULT_DELAYED_FEE_CAP,
     };
     const check = (fields: object) => signer.checkPolicy(JSON.stringify({ ...policy, ...fields }));
     expect(check({})).toBeUndefined();
@@ -297,6 +299,7 @@ describe("the signer in WebAssembly", () => {
       return JSON.parse(signer.decodeTransaction(signed.raw, 1n));
     };
     const proposedPolicy = JSON.parse(owner.setupChange());
+    expect(proposedPolicy.delayedFeeCap).toBe(DEFAULT_DELAYED_FEE_CAP);
     const action = { kind: "changePolicy", tripletIndex: 0, proposedPolicy };
     expect(read(owner, { action })).toMatchObject({
       action: "change_policy", tripletIndex: 0, proposedPolicy, signaturesVerify: true,
@@ -394,7 +397,7 @@ describe("the signer in WebAssembly", () => {
   });
 
   it("rejects one byte beyond the largest signed transaction before decoding", () => {
-    const limit = 309_345;
+    const limit = 309_361;
     expect(() => signer.decodeTransaction("0x" + "00".repeat(limit + 1), 1n)).toThrow(
       `the hex is longer than ${limit} bytes`,
     );

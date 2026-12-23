@@ -55,6 +55,7 @@ const slot = { scheme: "slh_blake2s_128s", public_key: hash };
 const policy = {
   keys: [[slot, null]], transfer_triplets: [row], change_policy_triplets: [row],
   guardian: null, watchers: [], threshold_as_guardian: 1, threshold_as_watcher: null,
+  delayed_fee_cap: "100000000000000000000",
 };
 const policy_state = { history_watchers: [], in_force: policy, pending_change: null };
 /** An account as `spq_getAccount` gives it, with `fields` in place of its own. */
@@ -294,8 +295,9 @@ describe("response formats in docs/API.md", () => {
   it("supplies the initial policy for a null in force, its key locally, and keeps stored keys", () => {
     const initial = parseAccount(hash, accountAnswer({ policy_state: { history_watchers: [], in_force: null, pending_change: null } })).policyState.inForce;
     const stored = parsePolicy(policy);
-    expect(initial).toEqual({ ...stored, keys: null });
-    expect(withOwnerKey(initial, { schemeType: 2, publicKey: hash })).toEqual(stored);
+    expect(initial).toEqual({ ...stored, keys: null, delayedFeeCap: null });
+    // The first proposal brings the default cap, 10,000 STRK.
+    expect(withOwnerKey(initial, { schemeType: 2, publicKey: hash })).toEqual({ ...stored, delayedFeeCap: "10000000000000000000000" });
     expect(withOwnerKey(stored, { schemeType: 3, publicKey: hash })).toEqual(stored);
     expect(stored.thresholdAsWatcher).toBeNull();
     expect(stored.transferTriplets).toEqual([{ guardianRequired: false, ownerThreshold: 1, delayLevel: 0 }]);
@@ -327,6 +329,7 @@ describe("response formats in docs/API.md", () => {
       { keys: [] }, { transfer_triplets: Array(7).fill(row) },
       { change_policy_triplets: [] }, { guardian: hash + "00" }, { threshold_as_guardian: 0 },
       { threshold_as_watcher: 2 }, { transfer_triplets: [{ ...row, delay_level: 9 }] },
+      { delayed_fee_cap: undefined }, { delayed_fee_cap: 100 }, { delayed_fee_cap: "-1" },
     ]) expect(() => parsePolicy({ ...policy, ...fields })).toThrow(NodeApiError);
     // A transfer waits at most a week.
     expect(parsePolicy({ ...policy, transfer_triplets: [{ ...row, delay_level: 8 }] }).transferTriplets).toEqual([
@@ -523,6 +526,10 @@ describe("NodeApi", () => {
       [29, "SELF_TRANSFER"], [30, "DUPLICATE_RECIPIENT"], [31, "INVALID_RECIPIENT_ORDER"],
       [13, "PRICE_ABOVE_MAXIMUM"], [33, "PRICE_BELOW_MINIMUM"],
     ] as const) expect(await refusal({ code, message })).toMatchObject({ kind: "refused", code: message });
+    expect(await refusal({ code: 36, message: "DELAYED_FEE_CAP_EXCEEDED" })).toMatchObject({
+      reason: "the fees of the account's waiting transfers would exceed its delayed fee cap (DELAYED_FEE_CAP_EXCEEDED)",
+      code: "DELAYED_FEE_CAP_EXCEEDED",
+    });
     const unknownCode = nodeFetch(() => ({ error: { code: 77, message: "something new" } }));
     expect(await new NodeApi(endpoint, unknownCode.fetchImpl).submit("0x00")).toEqual({
       kind: "refused",

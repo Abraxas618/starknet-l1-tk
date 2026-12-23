@@ -7,6 +7,7 @@
  * delay and alert level, display names for network schemes and slots for logical keys.
  */
 
+import { STRK_DECIMALS } from "./amounts";
 import { CHAIN_WINDOW } from "./chain";
 import { DELAY_SECONDS } from "./duration";
 import { networkSchemes, schemeTag } from "./networkSchemes.mjs";
@@ -113,24 +114,32 @@ export interface AccountPolicyState {
   pendingChange: PendingChange | undefined;
 }
 
-// Until the first change, only the address is stored. The wallet supplies the actual key.
-export type ActivePolicy = Omit<PolicyView, "keys"> & { keys: PolicyView["keys"] | null };
+// Until the first change, only the address is stored. The wallet supplies the actual key. The
+// initial policy delays no transfer, so it has no fee cap.
+type InitialPolicy = Omit<PolicyView, "keys" | "delayedFeeCap"> & { keys: null; delayedFeeCap: null };
+export type ActivePolicy = PolicyView | InitialPolicy;
+
+/** The cap of an account's first proposal, 10,000 STRK: starknet_pq_ledger_core::DEFAULT_DELAYED_FEE_CAP. */
+export const DEFAULT_DELAYED_FEE_CAP = (10_000n * 10n ** BigInt(STRK_DECIMALS)).toString();
 
 /**
  * The network's initial policy, which `spq_getAccount` gives as a null `in_force`: the key whose
  * hash is the address signs transfers and policy changes alone with no delay, and acts for the
  * account as a guardian; the account has no guardian or watchers and cannot publish an alert.
  */
-export function initialPolicy(): ActivePolicy {
+export function initialPolicy(): InitialPolicy {
   const row: Triplet = { guardianRequired: false, ownerThreshold: 1, delayLevel: 0 };
   return {
     keys: null, transferTriplets: [row], changePolicyTriplets: [{ ...row }],
     guardian: null, watchers: [], thresholdAsGuardian: 1, thresholdAsWatcher: null,
+    delayedFeeCap: null,
   };
 }
 
+/** The complete policy a change starts from. The initial one takes `owner` and the default fee cap. */
 export function withOwnerKey(policy: ActivePolicy, owner: KeySlot): PolicyView {
-  return { ...policy, keys: policy.keys ?? [{ slots: [owner] }] };
+  if (policy.keys) return policy;
+  return { ...policy, keys: [{ slots: [owner] }], delayedFeeCap: DEFAULT_DELAYED_FEE_CAP };
 }
 
 export interface AccountAlert {
@@ -264,6 +273,7 @@ export const REFUSAL_NAMES: Readonly<Record<number, string>> = {
   30: "DUPLICATE_RECIPIENT",
   31: "INVALID_RECIPIENT_ORDER",
   33: "PRICE_BELOW_MINIMUM",
+  36: "DELAYED_FEE_CAP_EXCEEDED",
 };
 
 /**
@@ -723,6 +733,8 @@ function refusalText(code: string | undefined, message: string, data: Record<str
       return `the nonce is ahead of the account's${nonceText}: an account has one transaction in flight at a time (${code})`;
     case "INSUFFICIENT_FUNDS":
       return `the balance does not cover the fee and immediate payments (${code})`;
+    case "DELAYED_FEE_CAP_EXCEEDED":
+      return `the fees of the account's waiting transfers would exceed its delayed fee cap (${code})`;
     case "POOL_FULL":
       return `the node's pool is full and this transaction pays too little to enter it (${code})`;
     case "REPLACEMENT_NOT_ALLOWED":
@@ -1090,6 +1102,7 @@ export function parsePolicy(value: unknown): PolicyView {
     watchers: hexList(record.watchers, "watchers", MAX_WATCHERS),
     thresholdAsGuardian: threshold("thresholdAsGuardian", Math.min(keys.length, MAX_GUARDIAN_SIGNATURES)),
     thresholdAsWatcher: threshold("thresholdAsWatcher", keys.length),
+    delayedFeeCap: asDecimal(field(record, "delayedFeeCap"), "delayed fee cap"),
   };
 }
 

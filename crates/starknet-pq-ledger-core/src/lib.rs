@@ -44,7 +44,8 @@ pub use starknet_pq_primitives::{
 
 pub use account::AccountRecord;
 pub use account_policy::{
-    AccountPolicy, MAX_GUARDIAN_SIGNATURES, MAX_WATCHERS, PolicyError, PolicyRef,
+    AccountPolicy, DEFAULT_DELAYED_FEE_CAP, MAX_GUARDIAN_SIGNATURES, MAX_WATCHERS, PolicyError,
+    PolicyRef,
 };
 pub use account_policy_state::{AccountPolicyState, CancelCount, PolicyInForce};
 pub use authorization::{

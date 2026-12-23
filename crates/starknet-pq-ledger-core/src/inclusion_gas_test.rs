@@ -149,12 +149,12 @@ fn policy(count: u8) -> AccountPolicy {
 fn test_only_growth_beyond_the_active_policy_pays_the_new_byte_price() {
     let small = policy(1);
     let large = policy(12);
-    assert_eq!((small.encoded_len(), large.encoded_len()), (47, 421));
+    assert_eq!((small.encoded_len(), large.encoded_len()), (63, 437));
     for (active_policy, proposed_policy, gas) in [
-        (PolicyRef::Initial, &large, 1_919_820),
-        (PolicyRef::Stored(&large), &large, 165_388),
-        (PolicyRef::Stored(&large), &small, 63_660),
-        (PolicyRef::Stored(&small), &large, 835_596),
+        (PolicyRef::Initial, &large, 1_952_844),
+        (PolicyRef::Stored(&large), &large, 169_740),
+        (PolicyRef::Stored(&large), &small, 68_012),
+        (PolicyRef::Stored(&small), &large, 839_948),
     ] {
         let body = body(Action::ChangePolicy {
             triplet_index: TripletIndex::new(0).unwrap(),
@@ -181,7 +181,7 @@ fn test_known_signers_bound_for_a_policy_change_and_an_alert() {
     let alert = body(Action::Alert { level: Delay::Zero });
     // The bound maximizes policy cost and watcher reads independently.
     // A first policy has no watchers, so it cannot incur both maxima at once.
-    for (body, num_watchers, gas) in [(change, 12, 1_967_820), (alert, 6, 79_876)] {
+    for (body, num_watchers, gas) in [(change, 12, 2_000_844), (alert, 6, 79_876)] {
         let context = InclusionGasContext {
             num_watchers,
             ..INITIAL

@@ -78,7 +78,8 @@ fn test_proposal_reports_the_entire_policy_including_cleared_fields() {
         json!({
            "keys":[[{"scheme":"slh_blake2s_128s","public_key":to_prefixed_hex(&[2;32])},null]],
            "transfer_triplets":initial,"change_policy_triplets":initial,"guardian":null,
-           "watchers":[],"threshold_as_guardian":1,"threshold_as_watcher":null
+           "watchers":[],"threshold_as_guardian":1,"threshold_as_watcher":null,
+           "delayed_fee_cap":"10000000000000000000000"
         })
     );
 }

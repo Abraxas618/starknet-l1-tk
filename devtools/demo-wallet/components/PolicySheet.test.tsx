@@ -44,7 +44,7 @@ function policyJson(guardian: string | null, delayLevel: number) {
     transfer_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay_level: delayLevel }],
     change_policy_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay_level: delayLevel }],
     threshold_as_guardian: 1, threshold_as_watcher: null as number | null, watchers: [] as string[],
-    guardian,
+    guardian, delayed_fee_cap: "100000000000000000000",
   };
 }
 
@@ -226,6 +226,28 @@ describe("PolicySheet", () => {
         changePolicyTriplets: [{ guardianRequired: false, ownerThreshold: 1 }],
       } },
     });
+  });
+
+  it("shows the fee cap an account's first policy brings, even when nothing else changes", async () => {
+    const account = accountJson(null, 0);
+    const initial = { ...account, policy_state: { ...account.policy_state, in_force: null } };
+    renderSheet(signerMock(), alone, initial as unknown as typeof account);
+    cancelAndReview();
+    const cap = (await screen.findByText("Delayed fee cap")).parentElement!;
+    expect(cap.textContent).toMatch(/None.*10,000 STRK/);
+    expect(screen.getByRole("button", { name: "Changes 1", pressed: true })).toBeDefined();
+  });
+
+  it("counts the same changes to an initial policy in the form and in the review", async () => {
+    const account = accountJson(null, 0);
+    const initial = { ...account, policy_state: { ...account.policy_state, in_force: null } };
+    renderSheet(signerMock(), alone, initial as unknown as typeof account);
+    expect(screen.getByText("1 change")).toBeDefined();
+    click("Security");
+    fireEvent.click(screen.getByLabelText("Send alerts"));
+    expect(screen.getByText("2 changes")).toBeDefined();
+    click("Review changes");
+    expect(await screen.findByRole("button", { name: "Changes 2", pressed: true })).toBeDefined();
   });
 
   it("resolves the proposed guardian at the sender's fresh review head", async () => {

@@ -35,7 +35,7 @@ Add the common charges, one total per signer and the applicable action charges.
 | Common charge | Gas |
 |---|---:|
 | Encoded body including metadata, plus two one-byte signer counts | 16 × (body bytes + 2) |
-| Sender balance and nonce, including the read | 1,000 |
+| Sender account record, including the read | 1,000 |
 | Sender policy, even if implicit | 500 |
 | Guardian policy, once if any guardian key signs | 500 |
 | Each distinct watchtower needed for delay or policy resolution | 4,000 |

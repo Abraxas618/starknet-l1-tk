@@ -63,6 +63,10 @@ fn test_rule_failures_report_the_matching_rpc_error() {
         ),
         (TxFailure::PriceAboveMaximum, ApiError::PriceAboveMaximum),
         (
+            TxFailure::DelayedFeeCapExceeded,
+            ApiError::DelayedFeeCapExceeded,
+        ),
+        (
             TxFailure::Preparation(PreparationError::Signers(SignerError::WatcherDisabled)),
             ApiError::RoleDisabled {
                 role: Role::Watcher,

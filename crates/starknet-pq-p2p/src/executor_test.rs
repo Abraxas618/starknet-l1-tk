@@ -146,6 +146,7 @@ fn record(balance: u128, nonce: u64) -> AccountRecord {
     AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     }
 }
 
@@ -1007,7 +1008,7 @@ fn generated_record() -> impl proptest::strategy::Strategy<Value = AccountRecord
         4 => (
             1_000_000_000u128..1_000_000_000_000,
             1u64..6,
-        ).prop_map(|(balance,nonce)|AccountRecord{balance:Amount(balance),nonce:Nonce(nonce)}),
+        ).prop_map(|(balance, nonce)| record(balance, nonce)),
     ]
 }
 
@@ -1209,6 +1210,7 @@ fn revert_writes_back_the_rows_of_every_state_table() {
         address(1),
         5,
         CancelCount(0),
+        Amount(0),
         1,
         Transfers::new(vec![Transfer {
             recipient: address(3),

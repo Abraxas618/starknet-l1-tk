@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use proptest::prelude::*;
 use starknet_pq_ledger_core::{
-    CancelCount, Delay, DelayedTransfer, DelayedTransferKey, Digest, GasAmount, MAX_RELEASE_GAS,
-    WatcherState,
+    Amount, CancelCount, Delay, DelayedTransfer, DelayedTransferKey, Digest, GasAmount,
+    MAX_RELEASE_GAS, WatcherState,
 };
 
 use crate::executor::StateFailure;
@@ -183,6 +183,12 @@ fn test_a_transfer_is_dropped_as_canceled_whatever_became_of_the_change_that_can
         );
         assert_eq!(world.queue(), vec![], "{case}");
         assert_eq!(world.balance(alice.address), balance_before, "{case}");
+        // The cancel had freed the fee, so the drop frees nothing.
+        assert_eq!(
+            world.record(alice.address).waiting_fees,
+            Amount(0),
+            "{case}"
+        );
         assert_eq!(world.record(recipient), AccountRecord::default(), "{case}");
     }
 }
@@ -218,7 +224,9 @@ fn test_a_transfer_requested_after_a_change_is_not_canceled_by_it() {
 fn test_a_row_whose_sender_cannot_pay_its_amounts_is_dropped_and_pays_nothing() {
     let (mut world, guardian, alice) = guarded_world();
     let tx = transfer(&alice, 1, &[(fresh(0x51), 300), (fresh(0x52), 400)]).by_both(&guardian);
-    world.apply(START, core::slice::from_ref(&tx)).unwrap();
+    let requested = world.apply(START, core::slice::from_ref(&tx)).unwrap();
+    let paid_fee = Amount(fee(requested.gas[0]));
+    assert_eq!(world.record(alice.address).waiting_fees, paid_fee);
     // A unit short of the two amounts: nothing is paid, not the first of them.
     world.set_balance(alice.address, 699);
     let dropped = world.apply(DUE_TIME, &[]).unwrap();
@@ -229,12 +237,14 @@ fn test_a_row_whose_sender_cannot_pay_its_amounts_is_dropped_and_pays_nothing() 
         release_commitment(&outcomes_of(&[dropped_for_funds]))
     );
     assert_eq!(world.balance(alice.address), 699);
+    assert_eq!(world.record(alice.address).waiting_fees, Amount(0));
     assert_eq!(world.record(fresh(0x51)), AccountRecord::default());
     assert_eq!(world.record(fresh(0x52)), AccountRecord::default());
     assert_eq!(world.queue(), vec![]);
 
     // With exactly the amounts the row is released, and leaves nothing.
     world.revert(&dropped);
+    assert_eq!(world.record(alice.address).waiting_fees, paid_fee);
     world.set_balance(alice.address, 700);
     let released = world.apply(DUE_TIME, &[]).unwrap();
     assert_eq!(
@@ -242,6 +252,7 @@ fn test_a_row_whose_sender_cannot_pay_its_amounts_is_dropped_and_pays_nothing() 
         vec![release(&tx, ReleaseEffect::Released)]
     );
     assert_eq!(world.balance(alice.address), 0);
+    assert_eq!(world.record(alice.address).waiting_fees, Amount(0));
     assert_eq!(world.balance(fresh(0x51)), 300);
     assert_eq!(world.balance(fresh(0x52)), 400);
 }
@@ -250,7 +261,8 @@ fn test_a_row_whose_sender_cannot_pay_its_amounts_is_dropped_and_pays_nothing() 
 fn test_an_alert_raised_after_the_request_reschedules_the_row_once_per_step() {
     let (mut world, guardian, alice) = guarded_world();
     let tx = transfer(&alice, 1, &[(fresh(0x51), 700)]).by_both(&guardian);
-    world.apply(START, core::slice::from_ref(&tx)).unwrap();
+    let requested = world.apply(START, core::slice::from_ref(&tx)).unwrap();
+    let paid_fee = Amount(fee(requested.gas[0]));
     world
         .apply(START + HOUR, &[alert(&tower(1), 1, Delay::OneDay)])
         .unwrap();
@@ -278,6 +290,8 @@ fn test_an_alert_raised_after_the_request_reschedules_the_row_once_per_step() {
         }
     );
     assert_eq!(queue[0].1.requested_at(), START);
+    assert_eq!(queue[0].1.fee(), paid_fee);
+    assert_eq!(world.record(alice.address).waiting_fees, paid_fee);
     assert_eq!(world.record(fresh(0x51)), AccountRecord::default());
     // Not examined before that time.
     assert_eq!(world.apply(low_release - 1, &[]).unwrap().releases, vec![]);
@@ -303,6 +317,7 @@ fn test_an_alert_raised_after_the_request_reschedules_the_row_once_per_step() {
         world.apply(medium_release, &[]).unwrap().releases,
         vec![release(&tx, ReleaseEffect::Released)]
     );
+    assert_eq!(world.record(alice.address).waiting_fees, Amount(0));
     assert_eq!(world.balance(fresh(0x51)), 700);
 }
 
@@ -570,6 +585,7 @@ fn test_a_queue_row_whose_sender_has_no_config_row_fails_the_block() {
                     fresh(0x71),
                     START - 2 * HOUR,
                     CancelCount(0),
+                    Amount(0),
                     0,
                     transfers(&[(fresh(0x51), 5)]),
                 )
@@ -604,6 +620,27 @@ fn test_a_queue_row_whose_sender_has_no_config_row_fails_the_block() {
     assert_eq!(world.apply(START - 1, &[]).unwrap().releases, vec![]);
 }
 
+#[test]
+fn test_a_queue_row_whose_fee_is_above_its_senders_waiting_fees_fails_the_block() {
+    let (mut world, guardian, alice) = guarded_world();
+    let tx = transfer(&alice, 1, &[(guardian.address, 5)]).by_both(&guardian);
+    world.apply(START, core::slice::from_ref(&tx)).unwrap();
+    let mut short = world.record(alice.address);
+    short.waiting_fees = Amount(short.waiting_fees.0 - 1);
+    world.seed(vec![StateRow::Account(alice.address, short)]);
+    let rows_before = world.storage.state_rows();
+    assert_eq!(
+        world.apply(DUE_TIME, &[]),
+        Err(StateFailure::Release {
+            failure: BrokenInvariant::WaitingFeesBelowTransferFee {
+                tx_hash: tx.tx_hash()
+            }
+            .into(),
+        })
+    );
+    assert_eq!(world.storage.state_rows(), rows_before);
+}
+
 /// A row of the queue as a generated state seeds it.
 #[derive(Clone, Debug)]
 struct SeededRow {
@@ -612,6 +649,7 @@ struct SeededRow {
     /// Its release time, in seconds after [`START`].
     release_offset: u64,
     cancel_count: CancelCount,
+    fee: Amount,
     amounts: Vec<u128>,
     /// How many of its recipients have no record, which its request paid for.
     num_new_recipients: usize,
@@ -622,16 +660,20 @@ fn arbitrary_seeded_row() -> impl Strategy<Value = SeededRow> {
         0usize..3,
         0u64..6,
         0u64..2,
+        1u128..100,
         proptest::collection::vec(1u128..600, 0..=16),
         any::<proptest::sample::Index>(),
     )
         .prop_map(
-            |(sender_index, release_offset, cancel_count, amounts, num_new_recipients)| SeededRow {
-                sender_index,
-                release_offset,
-                cancel_count: CancelCount(cancel_count),
-                num_new_recipients: num_new_recipients.index(amounts.len() + 1),
-                amounts,
+            |(sender_index, release_offset, cancel_count, fee, amounts, num_new_recipients)| {
+                SeededRow {
+                    sender_index,
+                    release_offset,
+                    cancel_count: CancelCount(cancel_count),
+                    fee: Amount(fee),
+                    num_new_recipients: num_new_recipients.index(amounts.len() + 1),
+                    amounts,
+                }
             },
         )
 }
@@ -643,7 +685,8 @@ proptest! {
     /// head, none whose release time is above the timestamp, within its budget, and stops
     /// only where the next row is not ready or does not fit. It releases no row whose count
     /// is stale and none before its release point under the active alert, creates and
-    /// destroys no coin, and is undone exactly.
+    /// destroys no coin, leaves each sender the fees of its rows that still wait, and is undone
+    /// exactly.
     #[test]
     fn test_the_release_phase_keeps_its_budget_and_releases_only_what_is_due_and_alive(
         seeded_rows in proptest::collection::vec(arbitrary_seeded_row(), 0..24),
@@ -668,7 +711,15 @@ proptest! {
         if alert_level!=Delay::Zero {watcher.transition(alert_level,requested_at+alert_offset).unwrap();}
         let mut rows=vec![StateRow::Watcher(tower(1).address,watcher)];
         for (index, sender) in senders.iter().enumerate() {
-            rows.push(StateRow::Account(sender.address, record(balances[index], 1)));
+            let waiting_fees = seeded_rows
+                .iter()
+                .filter(|row| row.sender_index == index && row.cancel_count == CancelCount(1))
+                .map(|row| row.fee.0)
+                .sum();
+            rows.push(StateRow::Account(sender.address, AccountRecord {
+                waiting_fees: Amount(waiting_fees),
+                ..record(balances[index], 1)
+            }));
             rows.push(StateRow::AccountPolicyState(
                 sender.address,
                 Some(configured(sender.policy.clone())),
@@ -703,6 +754,7 @@ proptest! {
                         senders[seeded_row.sender_index].address,
                         requested_at,
                         seeded_row.cancel_count,
+                        seeded_row.fee,
                         u8::try_from(seeded_row.num_new_recipients).unwrap(),
                         transfers(&list),
                     )
@@ -771,6 +823,12 @@ proptest! {
         if let Some((key, delayed_transfer)) = queue_before.get(num_examined) {
             prop_assert!(
                 key.release_time > now || terminal(delayed_transfer) > budget_left
+            );
+        }
+        for sender in &senders {
+            prop_assert_eq!(
+                world.record(sender.address).waiting_fees,
+                world.fees_of_live_rows(sender.address)
             );
         }
         // The block has no transaction: it mints its reward, and the releases only move.

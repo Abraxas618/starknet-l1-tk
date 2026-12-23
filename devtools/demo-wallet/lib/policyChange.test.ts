@@ -16,6 +16,7 @@ const policy: PolicyView = {
   transferTriplets: [row],
   changePolicyTriplets: [row, { ...row, delayLevel: 2 }, { ...row, guardianRequired: true, delayLevel: 0 }],
   guardian: address(3), watchers: [], thresholdAsGuardian: 1, thresholdAsWatcher: null,
+  delayedFeeCap: "100000000000000000000",
 };
 const context: ChangeContext = {
   address: address(4), nonce: 4, policy, now: 1299,
@@ -62,6 +63,13 @@ describe("complete policy changes", () => {
     const after = { ...before, guardian: a.toUpperCase(), watchers: [b, a.toUpperCase()] };
     expect(comparePolicies(before, after).count).toBe(0);
     expect(comparePolicies(before, { ...after, watchers: [b, a, b] })).toMatchObject({ added: [b], removed: [], count: 1 });
+  });
+
+  it("keeps the delayed fee cap of the policy it edits, and counts and describes a changed one", () => {
+    const capped = { ...policy, delayedFeeCap: "7000000000000000000" };
+    expect(changeFrom(capped, formOf(capped))).toEqual(capped);
+    expect(comparePolicies(policy, capped).count).toBe(1);
+    expect(describeChange(capped, (value) => value)).toContain("Delayed fee cap · 7 STRK");
   });
 
   it("orders watchers and preserves slot and triplet order", () => {

@@ -2,10 +2,11 @@
 use std::fmt;
 
 use starknet_pq_ledger_core::{
-    AccountPolicy, BoundedVec, Delay, LogicalKey, MAX_TRIPLETS, PolicyError, PublicKey,
+    AccountPolicy, Amount, BoundedVec, Delay, LogicalKey, MAX_TRIPLETS, PolicyError, PublicKey,
     SignatureScheme, Triplet, TripletError, decode_exact,
 };
 
+use crate::decimal_amount::{AmountError, parse_amount};
 use crate::hex_bytes::{HexError, parse_address, parse_digest};
 use crate::transaction_view::{KeyView, LogicalKeyView, PolicyView, TripletView};
 
@@ -24,6 +25,8 @@ pub enum PolicyFieldError {
     InvalidTriplet(TripletError),
     /// The named list exceeds its protocol bound.
     TooMany(&'static str),
+    /// The delayed fee cap is no canonical decimal amount.
+    InvalidDelayedFeeCap(AmountError),
     /// The assembled policy failed a ledger policy rule.
     Policy(PolicyError),
 }
@@ -39,6 +42,7 @@ impl fmt::Display for PolicyFieldError {
             Self::InvalidDelay(tag) => write!(f, "unknown delay tag {tag}"),
             Self::InvalidTriplet(error) => error.fmt(f),
             Self::TooMany(field) => write!(f, "too many {field}"),
+            Self::InvalidDelayedFeeCap(error) => write!(f, "delayed fee cap: {error}"),
             Self::Policy(error) => error.fmt(f),
         }
     }
@@ -69,7 +73,7 @@ pub fn policy_from_view(view: &PolicyView) -> Result<AccountPolicy, PolicyFieldE
         .map(|id| parse_address(id))
         .collect::<Result<Vec<_>, _>>()
         .map_err(PolicyFieldError::InvalidHex)?;
-    AccountPolicy::new(
+    let policy = AccountPolicy::new(
         BoundedVec::new(keys).map_err(|_| PolicyFieldError::TooMany("keys"))?,
         triplets(&view.transfer_triplets)?,
         triplets(&view.change_policy_triplets)?,
@@ -78,7 +82,16 @@ pub fn policy_from_view(view: &PolicyView) -> Result<AccountPolicy, PolicyFieldE
         view.threshold_as_guardian,
         view.threshold_as_watcher,
     )
-    .map_err(PolicyFieldError::Policy)
+    .map_err(PolicyFieldError::Policy)?;
+    policy
+        .with_delayed_fee_cap(delayed_fee_cap(view)?)
+        .map_err(PolicyFieldError::Policy)
+}
+
+pub(crate) fn delayed_fee_cap(view: &PolicyView) -> Result<Amount, PolicyFieldError> {
+    parse_amount(&view.delayed_fee_cap)
+        .map(Amount)
+        .map_err(PolicyFieldError::InvalidDelayedFeeCap)
 }
 
 fn logical_key(key: &LogicalKeyView) -> Result<LogicalKey, PolicyFieldError> {

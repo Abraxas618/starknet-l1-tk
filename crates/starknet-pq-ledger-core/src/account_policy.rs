@@ -5,9 +5,9 @@ use core::fmt;
 use std::collections::BTreeSet;
 
 use crate::{
-    Address, BoundedVec, DIGEST_BYTES, Decode, DecodeError, Delay, Encode, LogicalKey,
-    MAX_LOGICAL_KEYS, MAX_TRIPLETS, PublicKey, Reader, SchemeSet, Triplet, WatcherAlert,
-    decode_option, encode_option,
+    Address, Amount, BoundedVec, DIGEST_BYTES, Decode, DecodeError, Delay, Encode, LogicalKey,
+    MAX_LOGICAL_KEYS, MAX_TRIPLETS, PublicKey, Reader, SchemeSet, Triplet, UNIT_DECIMALS,
+    WatcherAlert, decode_option, encode_option, transaction::AMOUNT_BYTES,
 };
 
 /// Maximum number of distinct watchtower addresses in an account policy.
@@ -15,6 +15,9 @@ pub const MAX_WATCHERS: u16 = 6;
 
 /// A guardian can use any of its logical keys but signs with at most six of them.
 pub const MAX_GUARDIAN_SIGNATURES: u16 = 6;
+
+/// The `delayed_fee_cap` to give a policy whose owner chose none: 10,000 STRK.
+pub const DEFAULT_DELAYED_FEE_CAP: Amount = Amount(10_000 * 10_u128.pow(UNIT_DECIMALS));
 
 /// The order of keys is canonical. The order of the two triplet lists and of each key's
 /// slots belongs to the policy, so construction never sorts them.
@@ -30,11 +33,12 @@ pub struct AccountPolicy {
     watchers: BoundedVec<Address, MAX_WATCHERS>,
     threshold_as_guardian: Option<u8>,
     threshold_as_watcher: Option<u8>,
+    delayed_fee_cap: Amount,
 }
 
 impl AccountPolicy {
     /// Keys (two tagged public keys per logical key), both lists of triplets,
-    /// an optional guardian, watcher addresses and both optional thresholds.
+    /// an optional guardian, watcher addresses, both optional thresholds and the fee cap.
     pub const MAX_ENCODED_BYTES: usize = Self::encoded_size(
         MAX_LOGICAL_KEYS as usize,
         MAX_LOGICAL_KEYS as usize * 2,
@@ -62,8 +66,9 @@ impl AccountPolicy {
         num_addresses: usize,
         num_thresholds: usize,
     ) -> usize {
-        // Four list counts, three option flags and one slot count per logical key.
+        // Four list counts, three option flags, one slot count per logical key and the fee cap.
         4 + 3
+            + AMOUNT_BYTES
             + num_keys
             + num_slots * (1 + DIGEST_BYTES)
             + num_triplets * 3
@@ -101,9 +106,33 @@ impl AccountPolicy {
             self.threshold_as_guardian,
             self.threshold_as_watcher,
         )
+        .and_then(|policy| policy.with_delayed_fee_cap(self.delayed_fee_cap))
     }
 
-    /// Checks the proposal's own fields. `None` disables the corresponding signing role.
+    /// This policy with `delayed_fee_cap` in base units.
+    ///
+    /// # Errors
+    ///
+    /// Rejects zero if a transfer can wait: a transfer triplet has a delay, or a watcher's alert
+    /// can delay one that has none. A zero cap would refuse every such transfer.
+    pub fn with_delayed_fee_cap(self, delayed_fee_cap: Amount) -> Result<Self, PolicyError> {
+        let can_delay_a_transfer = !self.watchers.is_empty()
+            || self
+                .transfer_triplets
+                .as_slice()
+                .iter()
+                .any(|row| row.delay() != Delay::Zero);
+        if delayed_fee_cap == Amount(0) && can_delay_a_transfer {
+            return Err(PolicyError::ZeroDelayedFeeCap);
+        }
+        Ok(Self {
+            delayed_fee_cap,
+            ..self
+        })
+    }
+
+    /// Checks the proposal's own fields. `None` disables the corresponding signing role. The fee
+    /// cap is [`DEFAULT_DELAYED_FEE_CAP`]; [`Self::with_delayed_fee_cap`] sets another.
     /// Call [`Self::check_for_account`] when installing a policy on a network.
     ///
     /// # Errors
@@ -186,6 +215,7 @@ impl AccountPolicy {
             watchers,
             threshold_as_guardian,
             threshold_as_watcher,
+            delayed_fee_cap: DEFAULT_DELAYED_FEE_CAP,
         })
     }
 
@@ -217,23 +247,44 @@ impl AccountPolicy {
     pub fn keys(&self) -> &[LogicalKey] {
         self.keys.as_slice()
     }
+
+    /// The most, in base units, that the account's waiting transfers may have paid in fees
+    /// together. Zero only if the policy can delay no transfer.
+    pub const fn delayed_fee_cap(&self) -> Amount {
+        self.delayed_fee_cap
+    }
 }
 
 impl Encode for AccountPolicy {
     fn encode_to(&self, out: &mut Vec<u8>) {
-        self.keys.encode_to(out);
-        self.transfer_triplets.encode_to(out);
-        self.change_policy_triplets.encode_to(out);
-        encode_option(self.guardian.as_ref(), out);
-        self.watchers.encode_to(out);
-        encode_option(self.threshold_as_guardian.as_ref(), out);
-        encode_option(self.threshold_as_watcher.as_ref(), out);
+        let Self {
+            keys,
+            transfer_triplets,
+            change_policy_triplets,
+            guardian,
+            watchers,
+            threshold_as_guardian,
+            threshold_as_watcher,
+            delayed_fee_cap,
+        } = self;
+        keys.encode_to(out);
+        transfer_triplets.encode_to(out);
+        change_policy_triplets.encode_to(out);
+        encode_option(guardian.as_ref(), out);
+        watchers.encode_to(out);
+        encode_option(threshold_as_guardian.as_ref(), out);
+        encode_option(threshold_as_watcher.as_ref(), out);
+        delayed_fee_cap.encode_to(out);
     }
 }
 
 impl Decode for AccountPolicy {
     fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        Self::new(
+        let invalid_policy = |error: PolicyError| DecodeError::Invalid {
+            type_name: "AccountPolicy",
+            reason: error.reason(),
+        };
+        let policy = Self::new(
             BoundedVec::decode_named(reader, "AccountPolicy.keys")?,
             BoundedVec::decode_named(reader, "AccountPolicy.transfer_triplets")?,
             BoundedVec::decode_named(reader, "AccountPolicy.change_policy_triplets")?,
@@ -242,10 +293,10 @@ impl Decode for AccountPolicy {
             decode_option(reader, "AccountPolicy.threshold_as_guardian")?,
             decode_option(reader, "AccountPolicy.threshold_as_watcher")?,
         )
-        .map_err(|error| DecodeError::Invalid {
-            type_name: "AccountPolicy",
-            reason: error.reason(),
-        })
+        .map_err(invalid_policy)?;
+        policy
+            .with_delayed_fee_cap(Amount::decode_from(reader)?)
+            .map_err(invalid_policy)
     }
 }
 
@@ -346,6 +397,8 @@ pub enum PolicyError {
     RoleThreshold { threshold: u8, num_keys: usize },
     /// The guardian threshold exceeds the limit even if the policy has more keys.
     GuardianThresholdTooHigh,
+    /// The delayed fee cap is zero in a policy that can delay a transfer.
+    ZeroDelayedFeeCap,
     /// The sender would be its own guardian.
     SelfGuardian,
     /// A logical key has no slot enabled by the network.
@@ -369,6 +422,9 @@ impl PolicyError {
                 "role threshold is zero or exceeds the number of logical keys"
             }
             Self::GuardianThresholdTooHigh => "a guardian may require at most six signatures",
+            Self::ZeroDelayedFeeCap => {
+                "the delayed fee cap is zero but a transfer rule or a watcher can delay a transfer"
+            }
             Self::SelfGuardian => "an account cannot guard itself",
             Self::NoEnabledScheme => "a logical key has no enabled scheme",
         }

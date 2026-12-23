@@ -118,11 +118,14 @@ impl From<HeadWithHeader> for HeadResult {
 pub struct AccountResult {
     pub head: HeadRef,
     pub address: Address,
-    /// Whether the state holds a record for the address. Without one the balance and the
-    /// nonce are zero.
+    /// Whether the state holds a record for the address. Without one the balance, the nonce
+    /// and the waiting fees are zero.
     pub exists: bool,
     pub balance: Amount,
     pub nonce: Nonce,
+    /// The fees paid for this account's delayed transfers that still wait. A new one is accepted
+    /// while this and its own fee are at most the `delayed_fee_cap` of the policy in force.
+    pub waiting_fees: Amount,
     /// The policy at the head, initially the single key whose hash is the address.
     pub policy_state: PolicyStateResult,
     /// The alert issued by this account. Null when inactive.
@@ -137,12 +140,18 @@ pub struct AccountResult {
 
 impl AccountResult {
     pub fn new(address: Address, account: &AccountAtHead) -> Self {
+        let AccountRecord {
+            balance,
+            nonce,
+            waiting_fees,
+        } = account.record;
         Self {
             head: account.head.into(),
             address,
             exists: account.record != AccountRecord::default(),
-            balance: account.record.balance,
-            nonce: account.record.nonce,
+            balance,
+            nonce,
+            waiting_fees,
             policy_state: PolicyStateResult::from(&account.policy_state),
             watcher_delay_level: account
                 .policy_state

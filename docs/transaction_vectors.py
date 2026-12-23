@@ -97,6 +97,7 @@ def encode_policy(policy):
         + list_of([from_hex(watcher) for watcher in policy["watchers"]])
         + optional(policy["threshold_as_guardian"], lambda threshold: uint(threshold, 1))
         + optional(policy["threshold_as_watcher"], lambda threshold: uint(threshold, 1))
+        + uint(policy["delayed_fee_cap"], 16)
     )
 
 
@@ -149,7 +150,10 @@ def triplet(guardian_required, owner_threshold, delay_seconds):
 
 
 def policy(**fields):
-    """The policy of an account before its first change, with `fields` in place of its own."""
+    """The rules of an account before its first change, with `fields` in place of its own.
+
+    The initial policy has no fee cap. A stored one has: here 100 STRK.
+    """
     result = {
         "keys": [[slot("slh_blake2s_128s", 1)]],
         "transfer_triplets": [triplet(False, 1, 0)],
@@ -158,6 +162,7 @@ def policy(**fields):
         "watchers": [],
         "threshold_as_guardian": 1,
         "threshold_as_watcher": None,
+        "delayed_fee_cap": str(100 * 10**18),
     }
     assert set(fields) <= set(result)
     result.update(fields)
@@ -207,6 +212,7 @@ GUARDED_POLICY = policy(
     watchers=[address(0x10), address(0x11)],
     threshold_as_guardian=None,
     threshold_as_watcher=2,
+    delayed_fee_cap="1",
 )
 # Twelve keys of two slots, six rows for each action, a guardian, six watchers and both
 # thresholds: no policy encodes to more bytes.
@@ -223,6 +229,7 @@ LARGEST_POLICY = policy(
     watchers=[address(index) for index in range(0x11, 0x17)],
     threshold_as_guardian=6,
     threshold_as_watcher=1,
+    delayed_fee_cap=str(U128_MAX),
 )
 
 # name: (the network's ID, the body).
@@ -246,6 +253,7 @@ BODIES = {
         ),
     ),
     "change_to_the_initial_policy": ("1", body(change_policy(0, policy()))),
+    "change_to_a_zero_fee_cap": ("1", body(change_policy(0, policy(delayed_fee_cap="0")))),
     "change_to_a_guarded_policy": ("1", body(change_policy(2, GUARDED_POLICY))),
     "change_to_the_largest_policy": (
         "1",
@@ -257,7 +265,7 @@ BODIES = {
 }
 
 # Bytes of the largest body: a full policy change with metadata.
-MAX_BODY_BYTES = 1165
+MAX_BODY_BYTES = 1181
 # Offset of the action in an encoded body: after the version, the sender, the nonce and price.
 ACTION_OFFSET = 1 + 32 + 8 + 16
 
@@ -455,6 +463,18 @@ def undecodable():
             "threshold_as_watcher_above_keys",
             change_to(policy(threshold_as_watcher=2)),
             "a role's threshold is at most the number of keys",
+        ),
+        (
+            "zero_fee_cap_with_a_delayed_transfer",
+            change_to(
+                policy(transfer_triplets=[row, triplet(False, 1, 10 * MINUTE)], delayed_fee_cap="0")
+            ),
+            "the delayed fee cap is above zero if a transfer triplet has a delay",
+        ),
+        (
+            "zero_fee_cap_with_a_watcher",
+            change_to(policy(watchers=[address(1)], delayed_fee_cap="0")),
+            "the delayed fee cap is above zero if the policy has a watcher",
         ),
         (
             "unknown_alert_delay_12",

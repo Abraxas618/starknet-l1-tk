@@ -40,7 +40,7 @@ impl Decode for CancelCount {
 pub struct AccountPolicyState {
     stored: AccountPolicy,
     cancel_count: CancelCount,
-    pending: Option<PendingPolicyChange>,
+    pending: Option<Box<PendingPolicyChange>>,
 }
 
 impl AccountPolicyState {
@@ -89,7 +89,7 @@ impl AccountPolicyState {
         Ok(Self {
             stored,
             cancel_count,
-            pending: Some(request),
+            pending: Some(Box::new(request)),
         })
     }
 
@@ -124,7 +124,7 @@ impl AccountPolicyState {
     pub(crate) fn latest_policy(&self) -> PolicyRef<'_> {
         PolicyRef::Stored(
             self.pending
-                .as_ref()
+                .as_deref()
                 .map_or(&self.stored, PendingPolicyChange::proposal),
         )
     }
@@ -144,7 +144,7 @@ impl AccountPolicyState {
     ) -> PolicyInForce<'_> {
         let mut active = &self.stored;
         let mut pending = None;
-        if let Some(request) = &self.pending {
+        if let Some(request) = self.pending.as_deref() {
             match request.pending_deadline(timestamp, PolicyRef::Stored(active), history) {
                 Some(deadline) => pending = Some((request, deadline)),
                 None => active = request.proposal(),
@@ -158,7 +158,7 @@ impl Encode for AccountPolicyState {
     fn encode_to(&self, out: &mut Vec<u8>) {
         self.stored.encode_to(out);
         self.cancel_count.encode_to(out);
-        encode_option(self.pending.as_ref(), out);
+        encode_option(self.pending.as_deref(), out);
     }
 }
 
@@ -178,7 +178,7 @@ impl Decode for AccountPolicyState {
         Ok(Self {
             stored,
             cancel_count,
-            pending,
+            pending: pending.map(Box::new),
         })
     }
 }

@@ -5,8 +5,9 @@ use serde_json::json;
 use crate::to_prefixed_hex;
 
 use crate::{
-    AccountPolicy, Address, BoundedVec, DecodeError, Delay, Encode, LogicalKey, PolicyError,
-    PolicyRef, PublicKey, SchemeSet, SignatureScheme, Triplet, decode_exact,
+    AccountPolicy, Address, Amount, BoundedVec, DEFAULT_DELAYED_FEE_CAP, DecodeError, Delay,
+    Encode, LogicalKey, PolicyError, PolicyRef, PublicKey, SchemeSet, SignatureScheme, Triplet,
+    decode_exact,
 };
 
 const SHA: SignatureScheme = SignatureScheme::SlhDsaSha2_128s;
@@ -17,6 +18,7 @@ fn test_policy_encoding_has_single_byte_counts_and_explicit_absences() {
     let mut bytes = vec![1, 1, 1];
     bytes.extend([1; 32]);
     bytes.extend([1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1, 0]);
+    bytes.extend(DEFAULT_DELAYED_FEE_CAP.0.to_le_bytes());
     assert_eq!(policy().encode(), bytes);
     assert_eq!(decode_exact::<AccountPolicy>(&bytes), Ok(policy()));
     bytes.push(0);
@@ -28,8 +30,8 @@ fn test_policy_encoding_has_single_byte_counts_and_explicit_absences() {
     assert_eq!(
         decode_exact::<AccountPolicy>(&bytes),
         Err(DecodeError::UnexpectedEnd {
-            needed: 1,
-            remaining: 0
+            needed: 16,
+            remaining: 15
         })
     );
 }
@@ -54,10 +56,60 @@ fn test_full_policy_round_trips_and_preserves_both_triplet_orders() {
         Some(6),
         Some(12),
     )
+    .unwrap()
+    .with_delayed_fee_cap(Amount(u128::MAX))
     .unwrap();
     let bytes = policy.encode();
-    assert_eq!(bytes.len(), 1073);
+    assert_eq!(bytes.len(), 1089);
     assert_eq!(decode_exact::<AccountPolicy>(&bytes), Ok(policy));
+}
+
+#[test]
+fn test_replacing_the_keys_keeps_the_delayed_fee_cap() {
+    let replacement = PublicKey::new(SHA, &[2; 32]).unwrap();
+    let cap = Amount(7);
+    assert_eq!(
+        policy()
+            .with_delayed_fee_cap(cap)
+            .unwrap()
+            .with_single_key(replacement.clone()),
+        AccountPolicy::single_key(replacement).with_delayed_fee_cap(cap)
+    );
+}
+
+#[test]
+fn test_a_zero_fee_cap_needs_a_policy_that_can_delay_no_transfer() {
+    // The delay of a policy change does not count: only a transfer waits under the cap.
+    let immediate = AccountPolicy {
+        change_policy_triplets: list(vec![Triplet::new(false, 1, Delay::OneDay).unwrap()]),
+        ..policy()
+    };
+    let zero_cap = immediate.with_delayed_fee_cap(Amount(0)).unwrap();
+    assert_eq!(zero_cap.delayed_fee_cap(), Amount(0));
+    assert_eq!(
+        decode_exact::<AccountPolicy>(&zero_cap.encode()),
+        Ok(zero_cap)
+    );
+
+    let one_delayed_rule = AccountPolicy {
+        transfer_triplets: list(vec![
+            owner(),
+            Triplet::new(false, 1, Delay::TenMinutes).unwrap(),
+        ]),
+        ..policy()
+    };
+    let watched = AccountPolicy {
+        watchers: list(vec![Address::from([5; 32])]),
+        ..policy()
+    };
+    for delaying in [one_delayed_rule, watched] {
+        assert_eq!(
+            delaying.clone().with_delayed_fee_cap(Amount(0)),
+            Err(PolicyError::ZeroDelayedFeeCap)
+        );
+        let smallest_cap = delaying.with_delayed_fee_cap(Amount(1)).unwrap();
+        assert_eq!(smallest_cap.delayed_fee_cap(), Amount(1));
+    }
 }
 
 #[test]
@@ -181,6 +233,14 @@ fn test_decode_checks_the_same_invariants_as_construction() {
                 num_keys: 1,
             },
         ),
+        (
+            AccountPolicy {
+                watchers: list(vec![[1; 32].into()]),
+                delayed_fee_cap: Amount(0),
+                ..policy()
+            },
+            PolicyError::ZeroDelayedFeeCap,
+        ),
     ];
     for (row, error) in invalid_rows {
         assert_eq!(
@@ -275,7 +335,8 @@ fn test_a_policy_writes_each_key_as_a_pair_and_every_field_by_name() {
         "guardian": hex(4),
         "watchers": [hex(5)],
         "threshold_as_guardian": 2,
-        "threshold_as_watcher": 1
+        "threshold_as_watcher": 1,
+        "delayed_fee_cap": "10000000000000000000000"
     });
     assert_eq!(serde_json::to_value(&stored).unwrap(), expected);
 }

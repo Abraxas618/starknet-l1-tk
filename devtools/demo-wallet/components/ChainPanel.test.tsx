@@ -299,6 +299,7 @@ describe("Explorer search", () => {
   const policy = {
     keys: [{ slots: [{ schemeType: 2, publicKey: hash }] }],
     guardian: null, thresholdAsGuardian: 1, thresholdAsWatcher: null,
+    delayedFeeCap: "100000000000000000000",
     watchers: [sender], transferTriplets: [rule], changePolicyTriplets: [rule],
   };
   const account: AccountState = {
@@ -442,6 +443,7 @@ describe("Explorer search", () => {
           proposedPolicy: {
             ...policy, watchers: [], transferTriplets: [{ ...rule, delayLevel: 1 }, { ...rule, delayLevel: 2 }],
             keys: [{ slots: [{ schemeType: 3, publicKey: recipient }] }],
+            delayedFeeCap: "7000000000000000000",
           },
         },
       },
@@ -458,6 +460,8 @@ describe("Explorer search", () => {
     expect(screen.getByText("1 Jan · 00:11:00 UTC")).toBeTruthy();
     expect(screen.getByText("Transfer rule 2").nextElementSibling?.textContent).toBe("+ 1 owner · 30 min");
     expect(screen.getByText("10 min")).toBeTruthy();
+    expect(screen.getByText("100 STRK")).toBeTruthy();
+    expect(screen.getByText("7 STRK")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy current public key" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy proposed public key" })).toBeTruthy();
     fireEvent.click(screen.getByText("Account 501"));
@@ -467,11 +471,12 @@ describe("Explorer search", () => {
   it("distinguishes an unpublished key from an unknown account", async () => {
     const { api } = setup();
     api.account.mockResolvedValueOnce({
-      ...account, policyState: { historyWatchers: [], inForce: { ...policy, keys: null }, pendingChange: undefined },
+      ...account, policyState: { historyWatchers: [], inForce: { ...policy, keys: null, delayedFeeCap: null }, pendingChange: undefined },
     });
     fireEvent.click(screen.getByText("Account"));
     search(recipient);
     await screen.findByText(/no public key for the original policy/);
+    expect(screen.getByText("Delayed fee cap").nextElementSibling?.textContent).toBe("None");
     api.account.mockResolvedValueOnce({ ...account, address: sender, exists: false, nonce: 0, balance: "0" });
     search(sender);
     await screen.findByText("No account recorded at this address.");

@@ -1,7 +1,7 @@
 use crate::{
-    AccountPolicy, AccountPolicyState, Address, BoundedVec, CancelCount, DecodeError, Delay,
-    Encode, LogicalKey, PolicyChangeError, PublicKey, SignatureScheme, Triplet, TripletIndex,
-    WatcherState, decode_exact,
+    AccountPolicy, AccountPolicyState, Address, BoundedVec, CancelCount, DEFAULT_DELAYED_FEE_CAP,
+    DecodeError, Delay, Encode, LogicalKey, PolicyChangeError, PublicKey, SignatureScheme, Triplet,
+    TripletIndex, WatcherState, decode_exact,
 };
 
 #[test]
@@ -22,6 +22,7 @@ fn test_initial_policy_activates_immediately_and_delayed_replacement_folds_on_ne
     expected.extend([1; 32]);
     expected.extend([1, 0, 1, 0, 1, 0, 1, 3]); // Immediate transfer, two-hour change.
     expected.extend([0; 4]); // No guardian, watchers or role thresholds.
+    expected.extend(DEFAULT_DELAYED_FEE_CAP.0.to_le_bytes());
     expected.extend(2_u64.to_le_bytes());
     expected.push(1); // Pending proposal follows.
     expected.extend(second.encode());

@@ -65,7 +65,7 @@ const row = { owner_threshold: 1, guardian_required: false, delay_level: 0 };
 const policy = {
   keys: [[{ scheme: "slh_blake2s_128s", public_key: sender }, null]],
   transfer_triplets: [row], change_policy_triplets: [row], threshold_as_guardian: 1,
-  threshold_as_watcher: null, guardian: null, watchers: [],
+  threshold_as_watcher: null, guardian: null, watchers: [], delayed_fee_cap: "100000000000000000000",
 };
 let towers = new Set<string>();
 /** The public keys an account's policy in force names, by address, in place of `policy`'s. */

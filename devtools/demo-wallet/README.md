@@ -143,6 +143,9 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   only added and removed key slots and watchtowers. Identical rules stay out of the diff when
   other rules shift their indices. Reordering rules is shown explicitly. Expand **Watchtowers**
   to check full addresses, or select **Full policy** to see the entire proposal.
+  **Delayed fee cap** is the most the account's waiting transfers may have paid in fees together. The
+  wallet proposes 10,000 STRK in an account's first policy, which Changes shows, and keeps the current
+  cap in later ones.
   Resubmitting the active policy cancels earlier queued payments. A pending
   change blocks outgoing transfers until activation. A shorter base delay
   can replace it immediately and an equal one after five minutes.
@@ -226,7 +229,7 @@ when it gets a 403.
 | `signer/` | Rust compiled to WebAssembly with wasm-bindgen. The signer uses [the shared devnet key derivation](../../crates/starknet-pq-devnet-accounts/src/funded_account.rs) and `starknet-pq-ledger-core` to build, price, sign and decode transactions. It also derives accounts from browser-generated seeds. The mnemonic reference implementation in `mnemonic_account.rs` follows [the derivation guide](../../docs/WALLET_KEY_DERIVATION.md). The wallet pages do not use it yet. |
 | `lib/` | The TypeScript side: the node API client (`nodeApi.ts`), the chain panel's figures (`chain.ts`), the faults and the answers they should get (`faults.ts`), accounts and the faucet, the file of exported accounts (`cast.ts`), the signer worker (`signer/`), amounts, balance tracking and the log of sent transactions. |
 | `components/`, `app/` | The Next.js app: the wallet screen (`WalletApp`), its activity rows (`ActivityList`), the status line and chain panel (`ChainPanel`), the copy chips (`Copy`), and the Send and Mint flows. |
-| `scripts/` | `build-signer.sh` builds `signer/` into `signer-pkg/` and `public/signer/`; `vercel-build.sh` is Vercel's build; `verify-devnet.mjs` sends payments, policy changes, an alert, a recovery, a key rotation and a payment of eighteen signatures signed by the built signer to a running devnet. |
+| `scripts/` | `build-signer.sh` builds `signer/` into `signer-pkg/` and `public/signer/`; `vercel-build.sh` is Vercel's build; `verify-devnet.mjs` sends payments, policy changes, a transfer over its delayed fee cap, an alert, a recovery, a key rotation and a payment of eighteen signatures signed by the built signer to a running devnet. |
 
 ## Run it locally
 

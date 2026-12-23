@@ -5,6 +5,7 @@ use starknet_pq_ledger_core::{
 };
 
 use super::{PolicyFieldError, policy_from_view};
+use crate::decimal_amount::AmountError;
 use crate::hex_bytes::{HexError, to_hex};
 use crate::transaction_view::{PolicyView, TripletView, policy_view};
 
@@ -95,6 +96,19 @@ fn test_a_policy_view_that_gives_no_policy_names_why() {
         policy_from_view(&invalid),
         Err(PolicyFieldError::Policy(PolicyError::TransferDelay))
     );
+    let mut invalid = view();
+    invalid.delayed_fee_cap = "01".to_owned();
+    assert_eq!(
+        policy_from_view(&invalid),
+        Err(PolicyFieldError::InvalidDelayedFeeCap(
+            AmountError::LeadingZero
+        ))
+    );
+    invalid.delayed_fee_cap = "0".to_owned();
+    assert_eq!(
+        policy_from_view(&invalid),
+        Err(PolicyFieldError::Policy(PolicyError::ZeroDelayedFeeCap))
+    );
 }
 
 #[test]
@@ -141,13 +155,15 @@ fn arb_policy() -> impl Strategy<Value = AccountPolicy> {
         0u8..=8,
         0u8..=11,
         any::<bool>(),
+        1..=u128::MAX,
         proptest::collection::btree_set(any::<[u8; 32]>(), 0..=usize::from(MAX_WATCHERS)),
     )
-        .prop_map(|(bytes, transfer, change, alerts, watchers)| {
+        .prop_map(|(bytes, transfer, change, alerts, fee_cap, watchers)| {
             let mut view = policy_view(&policy(&bytes));
             view.transfer_triplets[0].delay_level = transfer;
             view.change_policy_triplets[0].delay_level = change;
             view.threshold_as_watcher = alerts.then_some(1);
+            view.delayed_fee_cap = fee_cap.to_string();
             view.watchers = watchers.iter().map(|bytes| to_hex(bytes)).collect();
             policy_from_view(&view).unwrap()
         })
@@ -174,9 +190,10 @@ proptest! {
 }
 
 #[test]
-fn test_the_views_name_recovery_and_guardian_changes_as_the_page_writes_them() {
+fn test_the_views_name_recovery_guardian_and_fee_cap_as_the_page_writes_them() {
     let json = serde_json::to_value(view()).unwrap();
     assert_eq!(json["guardian"], hex_of(9));
+    assert_eq!(json["delayedFeeCap"], "10000000000000000000000");
     assert_eq!(
         json["changePolicyTriplets"][1],
         serde_json::json!({"guardianRequired":true,"ownerThreshold":0,"delayLevel":5})

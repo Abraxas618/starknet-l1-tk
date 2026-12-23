@@ -157,6 +157,7 @@ impl From<&ApiError> for SubmitAnswer {
             | ApiError::DuplicateRecipient
             | ApiError::InvalidRecipientOrder
             | ApiError::TransferBlocked
+            | ApiError::DelayedFeeCapExceeded
             | ApiError::InvalidAccountPolicy
             | ApiError::ChangeDelayLongerThanPending
             | ApiError::ChangeReplacementTooEarly { .. }

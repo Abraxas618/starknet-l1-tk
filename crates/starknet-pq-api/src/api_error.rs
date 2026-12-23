@@ -59,6 +59,8 @@ pub enum ApiError {
     NonceTooHigh { expected_nonce: Nonce },
     /// The balance cannot cover the maximum fee and any principal due immediately.
     InsufficientFunds,
+    /// This fee and those of the sender's waiting transfers exceed its policy's `delayed_fee_cap`.
+    DelayedFeeCapExceeded,
     /// The bid exceeds the maximum for transfers and policy changes.
     PriceAboveMaximum,
     /// A transaction calculation exceeds its numeric range.
@@ -140,6 +142,7 @@ impl ApiError {
             Self::PriceBelowMinimum => 33,
             Self::WrongPath { .. } => 34,
             Self::SubmissionBatch => 35,
+            Self::DelayedFeeCapExceeded => 36,
             Self::Internal { .. } => INTERNAL_ERROR_CODE,
         }
     }
@@ -179,6 +182,7 @@ impl ApiError {
             Self::PriceBelowMinimum => "PRICE_BELOW_MINIMUM",
             Self::WrongPath { .. } => "WRONG_PATH",
             Self::SubmissionBatch => "SUBMISSION_BATCH",
+            Self::DelayedFeeCapExceeded => "DELAYED_FEE_CAP_EXCEEDED",
             Self::Internal { .. } => INTERNAL_ERROR_MSG,
         }
     }
@@ -230,6 +234,7 @@ impl ApiError {
             | Self::MalformedTransaction
             | Self::InvalidTripletIndex
             | Self::InsufficientFunds
+            | Self::DelayedFeeCapExceeded
             | Self::ArithmeticOverflow
             | Self::ZeroTransferAmount
             | Self::SelfTransfer

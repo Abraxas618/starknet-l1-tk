@@ -751,6 +751,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                         AccountRecord {
                             balance: *balance,
                             nonce: Nonce(0),
+                            waiting_fees: Amount(0),
                         },
                     ))
                 }));

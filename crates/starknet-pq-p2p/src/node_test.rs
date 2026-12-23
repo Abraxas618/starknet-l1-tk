@@ -621,6 +621,7 @@ fn test_pooled_signatures_do_not_overwrite_a_proven_body_with_other_signers() {
             AccountRecord {
                 balance: Amount(FUNDS),
                 nonce: Nonce(1),
+                waiting_fees: Amount(0),
             },
         )),
         WriteOp::PutStateRow(StateRow::AccountPolicyState(

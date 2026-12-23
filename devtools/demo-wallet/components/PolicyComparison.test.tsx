@@ -15,6 +15,7 @@ const policyOfKeys = (bytes: string[]): PolicyView => ({
   watchers: [],
   thresholdAsGuardian: 1,
   thresholdAsWatcher: null,
+  delayedFeeCap: "100000000000000000000",
 });
 
 function renderComparison(before: PolicyView, after: PolicyView) {
@@ -36,6 +37,19 @@ describe("PolicyComparison", () => {
     expect(screen.queryByText(/1 owner|10 min/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Full policy" }));
     expect(screen.getByText("1 owner and guardian · 10 min")).toBeTruthy();
+  });
+
+  it("shows a changed delayed fee cap, and an unchanged one only in the full policy", () => {
+    const before = policyOfKeys(["aa"]);
+    renderComparison(before, { ...before, delayedFeeCap: "7000000000000000000" });
+    expect(screen.getByText("Delayed fee cap")).toBeTruthy();
+    expect(screen.getByText("100 STRK")).toBeTruthy();
+    expect(screen.getByText("7 STRK")).toBeTruthy();
+    cleanup();
+    renderComparison(before, before);
+    expect(screen.queryByText("Delayed fee cap")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Full policy" }));
+    expect(screen.getByText("100 STRK")).toBeTruthy();
   });
 
   it("shows only additions even when sorting moves the existing key", () => {

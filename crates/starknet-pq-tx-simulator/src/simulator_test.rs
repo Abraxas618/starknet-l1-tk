@@ -6,7 +6,7 @@ use starknet_pq_devnet::cli::default_config;
 use starknet_pq_ledger_core::FeeParams;
 use starknet_pq_ledger_core::GasPrice;
 use starknet_pq_ledger_core::{
-    AccountRecord, Action, NetworkId, Nonce, RoleLists, SchemeSet, SignatureScheme,
+    AccountRecord, Action, Amount, NetworkId, Nonce, RoleLists, SchemeSet, SignatureScheme,
 };
 use std::fs;
 use tempfile::tempdir;
@@ -404,6 +404,7 @@ fn weighted_workers_keep_their_scheme_on_growth_and_restart_and_sign_alone() {
         AccountRecord {
             balance: WORKER_BALANCE,
             nonce: Nonce(0),
+            waiting_fees: Amount(0),
         },
         1_000,
         |_| true,

@@ -34,6 +34,7 @@ pub fn funded_action_record(transaction: &Transaction) -> Option<AccountRecord> 
     Some(AccountRecord {
         balance: action_max_cost(&transaction.body, gas)?,
         nonce: transaction.body.nonce,
+        waiting_fees: Amount(0),
     })
 }
 

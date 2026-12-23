@@ -80,6 +80,11 @@ pub(crate) fn run_release_phase(
             ReleaseDecision::AttemptPayment => {
                 let total = delayed_total_of(delayed_transfer.transfers())?;
                 let mut sender = state.account(sender_address);
+                // A cancel already set the sum to zero, and a reschedule leaves the fee in it.
+                sender.waiting_fees = sender
+                    .waiting_fees
+                    .checked_sub(delayed_transfer.fee())
+                    .ok_or(BrokenInvariant::WaitingFeesBelowTransferFee { tx_hash })?;
                 match sender.balance.checked_sub(total) {
                     Some(balance_left) => {
                         sender.balance = balance_left;
@@ -88,7 +93,10 @@ pub(crate) fn run_release_phase(
                         ReleaseEffect::Released
                     }
                     // Nothing is paid, not a part.
-                    None => ReleaseEffect::DroppedInsufficientFunds,
+                    None => {
+                        state.set_account(sender_address, sender);
+                        ReleaseEffect::DroppedInsufficientFunds
+                    }
                 }
             }
         };

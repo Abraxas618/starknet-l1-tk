@@ -401,6 +401,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
             "exists": true,
             "balance": FUNDED_BALANCE.to_string(),
             "nonce": "0",
+            "waiting_fees": "0",
             "policy_state": initial_policy_state(),
             "alert": null,
         })
@@ -413,6 +414,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
             "exists": false,
             "balance": "0",
             "nonce": "0",
+            "waiting_fees": "0",
             "policy_state": initial_policy_state(),
             "alert": null,
         })
@@ -862,6 +864,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
             "exists": true,
             "balance": (*FUNDED_BALANCE - AMOUNT - fee).to_string(),
             "nonce": "1",
+            "waiting_fees": "0",
             "policy_state": initial_policy_state(),
             "alert": null,
         })
@@ -874,6 +877,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
             "exists": true,
             "balance": AMOUNT.to_string(),
             "nonce": "0",
+            "waiting_fees": "0",
             "policy_state": initial_policy_state(),
             "alert": null,
         })

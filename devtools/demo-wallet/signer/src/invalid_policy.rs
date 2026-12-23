@@ -9,7 +9,7 @@ use starknet_pq_ledger_core::{
 
 use crate::action::{ActionError, ActionKindRequest, ActionRequest, amount_field};
 use crate::hex_bytes::parse_address;
-use crate::policy_fields::{PolicyFieldError, public_key};
+use crate::policy_fields::{PolicyFieldError, delayed_fee_cap, public_key};
 use crate::transaction_view::{PolicyView, TripletView};
 
 /// Action::ChangePolicy in the V1 body. A parity test compares the complete encoding.
@@ -111,6 +111,7 @@ fn encode_fields(view: &PolicyView, out: &mut Vec<u8>) -> Result<(), PolicyField
     }
     encode_option(view.threshold_as_guardian.as_ref(), out);
     encode_option(view.threshold_as_watcher.as_ref(), out);
+    delayed_fee_cap(view)?.encode_to(out);
     Ok(())
 }
 

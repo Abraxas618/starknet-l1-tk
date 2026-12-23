@@ -82,6 +82,7 @@ fn test_an_increase_extends_a_due_entry_from_its_request_time_and_a_change_cance
         payment.sender,
         101,
         CancelCount(1),
+        Amount(0),
         0,
         transfers.clone(),
     )
@@ -168,6 +169,7 @@ fn test_release_after_activation_only_checks_the_new_watchers() {
         payment.sender,
         7_220,
         CancelCount(2),
+        Amount(0),
         0,
         Transfers::new(vec![]).unwrap(),
     )

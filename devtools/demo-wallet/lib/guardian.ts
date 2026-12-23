@@ -251,7 +251,7 @@ export async function prepareSigning(
   const owners = signingOwnerKeys(me, policy, request);
   function preview(guardian?: ResolvedGuardian, guardianKeys = guardian?.expectedKeys ?? guardian?.keys ?? []) {
     return signer.previewAction(me.key, request, {
-      ...(policy.keys && { policy: { ...policy, keys: policy.keys } }),
+      ...(policy.keys && { policy }),
       balance: mine.balance,
       numOwnerSignatures: owners.length,
       numGuardianSignatures: guardian?.threshold ?? 0,
@@ -364,7 +364,7 @@ export async function reviewRequest(wallet: GuardianWallet, file: File, me: Acti
   if (account.nonce !== tx.nonce) throw new Error("This request has a stale or future nonce.");
   if (current.guardian !== me.address || !current.keys)
     throw new Error("Select the sender’s active guardian account first.");
-  const before: PolicyView = { ...current, keys: current.keys };
+  const before: PolicyView = current;
   const tripletIndex = tx.tripletIndex;
   const row = (tx.action === "transfer" ? current.transferTriplets : current.changePolicyTriplets)[tripletIndex];
   if (!row?.guardianRequired) throw new Error("This rule does not support guardian approval.");

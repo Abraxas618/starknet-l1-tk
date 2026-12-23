@@ -93,14 +93,15 @@ pub(crate) const fn queue_key(release_time: u64, sequence_number: u64) -> Delaye
     }
 }
 
-/// A transfer of 500 that account `sender_byte` requested at second 1,000, which waits in the
-/// queue; it paid to create its recipient's record.
+/// A transfer of 500 that account `sender_byte` requested at second 1,000 for a fee of 700, which
+/// waits in the queue; it paid to create its recipient's record.
 pub(crate) fn queued_transfer(sender_byte: u8) -> DelayedTransfer {
     DelayedTransfer::new(
         TxHash::from([sender_byte; 32]),
         Address(Digest([sender_byte; 32])),
         1_000,
         CancelCount(u64::from(sender_byte)),
+        Amount(700),
         1,
         Transfers::new(vec![Transfer {
             recipient: Address(Digest([0xee; 32])),
@@ -125,19 +126,20 @@ pub(crate) fn generated_queue_key() -> impl Strategy<Value = DelayedTransferKey>
         .prop_map(|(release_time, sequence_number)| queue_key(release_time, sequence_number))
 }
 
-/// A queued transfer in every shape a row takes: any request and sender, any time and cancel
-/// count, from no transfer to the most, and any number of records paid for that they allow.
+/// A queued transfer in every shape a row takes: any request, sender, time, cancel count and fee,
+/// from no transfer to the most, and any number of records paid for that they allow.
 pub(crate) fn generated_queued_transfer() -> impl Strategy<Value = DelayedTransfer> {
     (
         any::<[u8; 32]>(),
         any::<[u8; 32]>(),
         0..=MAX_BLOCK_TIMESTAMP,
         any::<u64>(),
+        any::<u128>(),
         proptest::collection::vec((any::<[u8; 32]>(), 1_u128..), 0..=MAX_RECIPIENTS),
         any::<proptest::sample::Index>(),
     )
         .prop_map(
-            |(tx_hash, sender, requested_at, cancel_count, transfers, num_records)| {
+            |(tx_hash, sender, requested_at, cancel_count, fee, transfers, num_records)| {
                 let transfers: Vec<Transfer> = transfers
                     .into_iter()
                     .map(|(recipient, amount)| Transfer {
@@ -153,6 +155,7 @@ pub(crate) fn generated_queued_transfer() -> impl Strategy<Value = DelayedTransf
                     Address(Digest(sender)),
                     requested_at,
                     CancelCount(cancel_count),
+                    Amount(fee),
                     num_records_paid_for,
                     Transfers::new(transfers).expect("at most MAX_RECIPIENTS transfers"),
                 )

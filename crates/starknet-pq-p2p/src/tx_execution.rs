@@ -55,6 +55,7 @@ pub enum TxFailure {
     TimestampPastBound { timestamp: u64 },
     PriceBelowMinimum,
     Balance,
+    DelayedFeeCapExceeded,
     Overflow,
 }
 
@@ -295,7 +296,6 @@ fn execute_action(
     let fee = gas.checked_mul(body.price).ok_or(TxFailure::Overflow)?;
     sender.nonce = Nonce(sender.nonce.checked_add(1).ok_or(TxFailure::Overflow)?);
     sender.balance = balance_after(sender.balance, prepared.amount_due_now(), fee)?;
-    state.set_account(body.sender, sender);
     let release_time = match prepared {
         PreparedAction::Pay { .. } => {
             let Action::Transfer { transfers, .. } = &body.action else {
@@ -311,11 +311,20 @@ fn execute_action(
             let Action::Transfer { transfers, .. } = &body.action else {
                 unreachable!("only a transfer can enter the queue")
             };
+            let PolicyRef::Stored(policy) = active else {
+                unreachable!("the initial policy delays no transfer");
+            };
+            sender.waiting_fees = sender
+                .waiting_fees
+                .checked_add(fee)
+                .filter(|total| *total <= policy.delayed_fee_cap())
+                .ok_or(TxFailure::DelayedFeeCapExceeded)?;
             let request = DelayedTransfer::new(
                 body.tx_hash(params.network),
                 body.sender,
                 now,
                 cancel_count,
+                fee,
                 u8::try_from(num_new_recipients).expect("bounded recipient count"),
                 transfers.clone(),
             )
@@ -326,6 +335,7 @@ fn execute_action(
             Some(release_time)
         }
         PreparedAction::ChangePolicy(policy) => {
+            sender.waiting_fees = Amount(0);
             state.set_account_policy_state(body.sender, Some(*policy));
             None
         }
@@ -334,6 +344,8 @@ fn execute_action(
             None
         }
     };
+    // No action wrote the sender's record above: `TxBody::check` refuses a transfer to the sender.
+    state.set_account(body.sender, sender);
     Ok((
         TxOutcome {
             gas,

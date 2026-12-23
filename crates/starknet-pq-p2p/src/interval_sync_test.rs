@@ -1230,10 +1230,11 @@ fn queued_transfer(tx_byte: u8) -> DelayedTransfer {
         Address::from([1; 32]),
         1_000,
         CancelCount(0),
+        Amount(0),
         1,
         starknet_pq_ledger_core::Transfers::new(vec![starknet_pq_ledger_core::Transfer {
             recipient: Address::from([0xee; 32]),
-            amount: starknet_pq_ledger_core::Amount(500),
+            amount: Amount(500),
         }])
         .expect("one transfer is a list of transfers"),
     )

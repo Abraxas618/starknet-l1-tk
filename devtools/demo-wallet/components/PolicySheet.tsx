@@ -42,6 +42,7 @@ import { DELAY_SECONDS, formatDuration } from "@/lib/duration";
 import { type Expectation, pendingStop, refused, tamperRaw } from "@/lib/faults";
 import {
   type AccountState,
+  type ActivePolicy,
   type FeeParams,
   MAX_GUARDIAN_SIGNATURES,
   MAX_KEYS,
@@ -51,11 +52,11 @@ import {
   withOwnerKey,
 } from "@/lib/nodeApi";
 import { type SentTransaction, type SentTransfer, describeSent, utcTime } from "@/lib/sentLog";
-import type { ActionPreview, ReviewPreview, ActionRequest, PolicyView, Triplet } from "@/lib/signer/protocol";
+import type { ActionPreview, ReviewPreview, ActionRequest, KeySlot, PolicyView, Triplet } from "@/lib/signer/protocol";
 import type { SignerClient } from "@/lib/signer/signerClient";
 
 import { Icon, MiniButton, type IconName } from "./Icons";
-import { PolicyComparison } from "./PolicyComparison";
+import { type PolicyBefore, PolicyComparison } from "./PolicyComparison";
 import { RuleList, type RuleEdit, type RuleKind } from "./RuleList";
 import { Watchtowers } from "./Watchtowers";
 import { FaultPicker } from "./FaultPicker";
@@ -106,7 +107,7 @@ const sections: [Section, IconName][] = [
 interface Review {
   plan: SigningPlan;
   draft: ChangeDraft;
-  before: PolicyView;
+  before: PolicyBefore;
   mode: "change" | "cancel" | "cancelAll";
   lines: string[];
   /** How long it waits, in seconds, under the policy in force. */
@@ -131,7 +132,7 @@ type Step =
   | { kind: "form"; error: string | undefined; busy: boolean }
   | {
       kind: "test";
-      before: PolicyView;
+      before: PolicyBefore;
       after: PolicyView;
       reason: string;
       raw: string;
@@ -154,6 +155,11 @@ type Step =
 export function PolicySheet(props: PolicySheetProps) {
   // A test draft (including a review already in progress) must not survive turning checks back on.
   return <PolicyEditor key={String(props.checksOff)} {...props} />;
+}
+
+/** What the form and the review count a draft's changes from: the initial policy has no fee cap. */
+function policyBefore(inForce: ActivePolicy, owner: KeySlot): PolicyBefore {
+  return { ...withOwnerKey(inForce, owner), delayedFeeCap: inForce.delayedFeeCap };
 }
 
 function PolicyEditor(props: PolicySheetProps) {
@@ -250,7 +256,8 @@ function PolicyEditor(props: PolicySheetProps) {
   const maxAddedKeysWhen = (rotating: boolean) =>
     MAX_KEYS + Number(props.checksOff) - (rotating ? 1 : policy.keys.length);
   const maxAddedKeys = maxAddedKeysWhen(rotate);
-  const changes = comparePolicies(policy, edited).count + Number(numNewKeys > 0);
+  const before = policyBefore(policyState.inForce, props.me.keySlot);
+  const changes = comparePolicies(before, edited).count + Number(numNewKeys > 0);
   // A threshold above the proposed keys, such as one a rotation to fewer keys leaves, is for the
   // user to lower before Review. With checks off, Review offers an unsigned policy test.
   const thresholdAboveKeys =
@@ -284,7 +291,7 @@ function PolicyEditor(props: PolicySheetProps) {
       const cancelAll = mode === "cancel" && props.cancelTransfers !== undefined && fault === "none";
       const mine = await props.api.account(props.me.address, hash, cancelAll && policy.watchers.length > 0);
       const current = mine.policyState;
-      if (JSON.stringify(withOwnerKey(current.inForce, props.me.keySlot)) !== JSON.stringify(policy)) {
+      if (JSON.stringify(policyBefore(current.inForce, props.me.keySlot)) !== JSON.stringify(before)) {
         return fail("The policy changed. Reopen Policy to review the current rules.");
       }
       const hasPending = props.submission?.nonce === mine.nonce;
@@ -319,7 +326,7 @@ function PolicyEditor(props: PolicySheetProps) {
         const reason = await props.signer.checkPolicy(draft.proposedPolicy);
         if (reason !== null) {
           const test = await props.signer.encodeInvalidPolicy({ ...request, sender: props.me.address });
-          return setStep({ kind: "test", before: policy, after: draft.proposedPolicy, reason, ...test, busy: false });
+          return setStep({ kind: "test", before, after: draft.proposedPolicy, reason, ...test, busy: false });
         }
       }
       const broken = brokenChangeRule(draft, context);
@@ -339,7 +346,7 @@ function PolicyEditor(props: PolicySheetProps) {
         kind: "review",
         review: {
           draft,
-          before: policy,
+          before,
           mode: cancelAll ? "cancelAll" : mode,
           lines: [
             ...describeChange(draft.proposedPolicy, labelOf),
@@ -386,7 +393,7 @@ function PolicyEditor(props: PolicySheetProps) {
         const latest = await props.api.account(props.me.address, undefined, review.before.watchers.length > 0);
         if (latest.nonce !== review.draft.nonce || latest.watcherDelayLevel !== review.watcherDelayLevel ||
             (latest.policyState.pendingChange !== undefined) !== review.replaces ||
-            JSON.stringify(withOwnerKey(latest.policyState.inForce, props.me.keySlot)) !== JSON.stringify(review.before)) {
+            JSON.stringify(policyBefore(latest.policyState.inForce, props.me.keySlot)) !== JSON.stringify(review.before)) {
           throw new Error("The account or watchtower delay changed. Review the cancellation again.");
         }
       }

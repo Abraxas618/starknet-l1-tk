@@ -6,7 +6,7 @@ import type { WatchedEntry } from "@/lib/cast";
 import { txKindLabel } from "@/lib/chain";
 import { errorText } from "@/lib/errorText";
 import type { AccountState, BlockInfo, BlockTx, NodeApi, TxStatus } from "@/lib/nodeApi";
-import { comparePolicies, describeRule, ownersText } from "@/lib/policyChange";
+import { comparePolicies, describeRule, feeCapText, ownersText } from "@/lib/policyChange";
 import { shortAddress } from "@/lib/recipient";
 import { utcTime } from "@/lib/sentLog";
 
@@ -195,6 +195,14 @@ export function AccountResult({ account, index, ...navigation }: AccountRead & N
                         );
                       })}
                     </span>
+                  ),
+                ],
+                [
+                  "Delayed fee cap",
+                  inForce.delayedFeeCap === policy.delayedFeeCap ? (
+                    feeCapText(policy.delayedFeeCap)
+                  ) : (
+                    <Change previous={feeCapText(inForce.delayedFeeCap)} next={feeCapText(policy.delayedFeeCap)} />
                   ),
                 ],
               ]}

@@ -128,6 +128,7 @@ fn account(balance: u128, nonce: u64) -> AccountRecord {
     AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     }
 }
 
@@ -1247,7 +1248,12 @@ const NUM_GENERATED_BLOCKS: u8 = 3;
 fn generated_record() -> impl proptest::strategy::Strategy<Value = AccountRecord> {
     prop_oneof![
         1 => Just(AccountRecord::default()),
-        3 => (any::<u128>(),any::<u64>()).prop_map(|(balance,nonce)|account(balance,nonce)),
+        3 => (any::<u128>(), any::<u64>(), any::<u128>()).prop_map(
+            |(balance, nonce, waiting_fees)| AccountRecord {
+                waiting_fees: Amount(waiting_fees),
+                ..account(balance, nonce)
+            }
+        ),
     ]
 }
 

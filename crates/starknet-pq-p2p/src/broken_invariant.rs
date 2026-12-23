@@ -21,6 +21,9 @@ pub enum BrokenInvariant {
     /// The release phase read the delayed transfer `tx_hash`, whose sender has no policy row: a
     /// transfer waits only once its account has one.
     DelayedTransferSenderHasNoPolicy { tx_hash: TxHash },
+    /// The fee of the delayed transfer `tx_hash` is above the sum its sender's record holds for
+    /// all of its waiting transfers.
+    WaitingFeesBelowTransferFee { tx_hash: TxHash },
     /// The amounts of a delayed transfer do not sum to a `u128`: a transfer whose amounts do
     /// not is refused at its request.
     DelayedAmountsOverflow,

@@ -2,9 +2,9 @@ use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, SeedSource,
 };
 use starknet_pq_ledger_core::{
-    AccountPolicyState, BLOCK_GAS_LIMIT, BoundedVec, DelayParams, Digest, FeeParams, LogicalKey,
-    METADATA_BYTES, PendingPolicyChange, PreparationError, PublicKey, SchemeSet, SignaturePosition,
-    SignatureScheme, SignerError, Transfer, Triplet,
+    AccountPolicyState, Amount, BLOCK_GAS_LIMIT, BoundedVec, DelayParams, Digest, FeeParams,
+    LogicalKey, METADATA_BYTES, PendingPolicyChange, PreparationError, PublicKey, SchemeSet,
+    SignaturePosition, SignatureScheme, SignerError, Transfer, Triplet,
 };
 use starknet_pq_p2p::executor::Executor;
 use starknet_pq_p2p::hash::BlockHash;
@@ -59,6 +59,7 @@ fn record(balance: u128, nonce: u64) -> AccountRecord {
     AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     }
 }
 

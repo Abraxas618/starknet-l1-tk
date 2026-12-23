@@ -57,7 +57,7 @@ function accountJson(recovery: boolean) {
         transfer_triplets: [{ guardian_required: true, owner_threshold: 1, delay_level: 1 }],
         change_policy_triplets: recovery ? [owner, { guardian_required: true, owner_threshold: 0, delay_level: 1 }] : [owner],
         threshold_as_guardian: 1, threshold_as_watcher: null, watchers: [],
-        guardian: GUARDIAN,
+        guardian: GUARDIAN, delayed_fee_cap: "100000000000000000000",
       },
       pending_change: null,
     },
@@ -218,6 +218,7 @@ describe("RecoverSheet", () => {
           watchers: [],
           thresholdAsGuardian: 1,
           thresholdAsWatcher: null,
+          delayedFeeCap: "100000000000000000000",
         },
       },
     });
@@ -351,6 +352,7 @@ describe("RecoverSheet", () => {
         watchers: [],
         thresholdAsGuardian: 2,
         thresholdAsWatcher: 3,
+        delayedFeeCap: "100000000000000000000",
       },
     });
     fireEvent.click(screen.getByRole("button", { name: "Sign as the guardian" }));

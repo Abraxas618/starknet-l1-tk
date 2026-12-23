@@ -103,6 +103,15 @@ pub(crate) fn guarded(seed: u8, guardian: &TestAccount, watchers: Vec<Address>) 
     owner
 }
 
+/// `account` with a policy that caps the fees of its waiting transfers at `delayed_fee_cap`.
+pub(crate) fn capped(mut account: TestAccount, delayed_fee_cap: Amount) -> TestAccount {
+    account.policy = account
+        .policy
+        .with_delayed_fee_cap(delayed_fee_cap)
+        .unwrap();
+    account
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Tx {
     pub body: TxBody,
@@ -325,6 +334,19 @@ impl World {
         rows
     }
 
+    /// The fees of the queued transfers of `address` that no policy change canceled: what its
+    /// record's `waiting_fees` must be. The account has a policy row.
+    pub(crate) fn fees_of_live_rows(&self, address: Address) -> Amount {
+        let cancel_count = self.policy_state(address).unwrap().cancel_count();
+        Amount(
+            self.queue()
+                .iter()
+                .filter(|(_, row)| row.sender() == address && row.cancel_count() == cancel_count)
+                .map(|(_, row)| row.fee().0)
+                .sum(),
+        )
+    }
+
     /// The sum of every balance of the state.
     pub(crate) fn total_supply(&self) -> u128 {
         self.storage
@@ -463,6 +485,7 @@ pub(crate) fn record(balance: u128, nonce: u64) -> AccountRecord {
     AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     }
 }
 

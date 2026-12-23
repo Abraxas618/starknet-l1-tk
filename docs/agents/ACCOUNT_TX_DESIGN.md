@@ -114,7 +114,7 @@ most seven.
 ### Complete account policy
 
 An account that publishes alerts is a watcher. `AccountPolicy` checks the full proposal.
-Encode these fields in order, up to 1,073 bytes. Each list starts with a
+Encode these fields in order, up to 1,089 bytes. Each list starts with a
 one-byte count. Each optional field starts with 0 for absent or 1 followed
 by its value.
 
@@ -127,6 +127,7 @@ by its value.
 | Watchers | Up to six distinct addresses in increasing order. |
 | Threshold as guardian | Optional one-byte count from 1 through 6. Absence disables this role. |
 | Threshold as watcher | Optional one-byte count. Absence disables this role. |
+| Delayed fee cap | 16-byte amount. [Limits the fees](#64-fees) of the account's waiting transfers together. Above zero if a transfer triplet has a delay or the policy names a watcher, whose alert can delay any transfer. |
 
 Every count must fit the account's logical key count. A guardian can use any
 six of twelve logical keys. Owners and watchers can use all twelve. Reject identical
@@ -138,7 +139,7 @@ key needs an enabled slot, including keys beyond the signing threshold.
 
 Only an account with no stored policy row uses the initial policy. It has one
 owner-only, zero-delay row for transfers and one for changes, no guardian
-and no watchers.
+and no watchers. It delays no transfer, so it has no fee cap.
 It can guard another account with one signature. It cannot issue alerts.
 The first stored policy replaces every field, including disabled roles.
 
@@ -174,10 +175,10 @@ followed by the encoded body under `SNPQ/TX/v0`. Both roles sign the
 same transaction hash. The block entry commits the ordered public keys for both roles.
 Neither signature list contributes to it. The network ID takes no space on the wire.
 
-A full policy change with metadata has a 1,165-byte body.
+A full policy change with metadata has a 1,181-byte body.
 The two signature lists carry up to 12 sender and 6 guardian entries.
 With a one-byte count per list and up to 17,121 bytes per authorization,
-the largest signed transaction is 309,345 bytes. Its hex encoding fits
+the largest signed transaction is 309,361 bytes. Its hex encoding fits
 the default 1 MiB HTTP request limit with the submission envelope.
 
 ### Signatures under an account policy
@@ -261,8 +262,9 @@ enable `threshold_as_watcher` in its own policy.
 
 The library checks the transfer sum even when payment has to wait. The
 longer of the signed row's delay and the current watcher levels determines
-the wait. A queued request requires only the fee at admission and inclusion.
-It records the deadline and the sender's cancellation count. An immediate
+the wait. A queued request requires a balance for the fee alone, and the
+executor checks that the fee fits the [delayed fee cap](#64-fees). It records
+the deadline, the sender's cancellation count and the fee. An immediate
 payment also requires the principal.
 
 For a due request, `release_decision` checks cancellation first. A higher
@@ -297,14 +299,15 @@ safe, 2 when only 4 is unsafe, and 4 when both are unsafe and enabled.
 
 ### 2.1 The structure
 
-**One ordered table, and nothing per account.**
+**One ordered table, and one sum per account.**
 
 | Table | Key | Row |
 |---|---|---|
-| `delayed_transfers` | release time (`u64`, big-endian) ‖ sequence number (`u64`, big-endian): 16 bytes | the transaction's hash (32), the sender (32), the time of the request (8), the sender's **cancel count** at the request (8), the number of records the request paid to create (1 byte: a transfer has at most `MAX_RECIPIENTS`, 16), and the transfers as the transaction carries them |
+| `delayed_transfers` | release time (`u64`, big-endian) ‖ sequence number (`u64`, big-endian): 16 bytes | the transaction's hash (32), the sender (32), the time of the request (8), the sender's **cancel count** at the request (8), the fee the request paid (16), the number of records the request paid to create (1 byte: a transfer has at most `MAX_RECIPIENTS`, 16), and the transfers as the transaction carries them |
 | `delayed_meta` | one row | the next sequence number (`u64`) |
 
-A one-recipient transfer is 16 bytes of key and 130 of row.
+A one-recipient transfer is 16 bytes of key and 146 of row. The sender's record in `accounts` holds
+`waiting_fees`, the sum of the fees of its rows that are not dead.
 
 - **Order.** By release time in exact seconds, then by sequence number. The sequence number is a counter of the
   state that starts at 0; a transfer takes its next value each time it is put in the queue, at its request
@@ -317,7 +320,8 @@ A one-recipient transfer is 16 bytes of key and 130 of row.
   from the cancel until then.
 - **Funds are not reserved.** A transfer's amounts stay in the sender's balance until its release, and a
   transfer the sender cannot pay at release is dropped. A cancel returns nothing.
-- **No cap on an account's delayed transfers, and no cancel of one transfer.** Each row is paid for by its
+- **A cap on the fees of an account's delayed transfers, not on their number, and no cancel of one
+  transfer.** The policy's delayed fee cap limits `waiting_fees` (6.4). Each row is paid for by its
   request, and gas bounds the queue (2.5).
 - **It is on disk and nowhere else.** No index in memory and nothing to rebuild at a restart.
 - **Undo** is the rule of item 27 unchanged: a block's undo record holds, for each row it wrote or deleted,
@@ -328,8 +332,7 @@ A one-recipient transfer is 16 bytes of key and 130 of row.
 `StateStorage`, the overlay a block executes in (`BlockState`) and both implementations of `Storage` gain
 these. `StateStorage` and both storages have the ordered read, as `first_delayed_transfer`, and the read of
 the next sequence number; a write reaches a storage as a row of the state. The overlay has the three
-operations, as `first_delayed_transfer`, `push_delayed_transfer` and `delete_delayed_transfer`, and no rule
-calls them yet.
+operations, as `first_delayed_transfer`, `push_delayed_transfer` and `delete_delayed_transfer`.
 
 | Operation | Who calls it | What it does |
 |---|---|---|
@@ -350,11 +353,11 @@ B-tree: `O(log n)` pages, 4 levels at 10 million rows and 5 at 100 million.
 | Operation | Time | Storage writes |
 |---|---|---|
 | Insertion | `O(log n)` | 1 row; the counter once a block |
-| Release phase of a block that examines `k` rows | `O(k log n)`: a read and a deletion for each row, on the pages at the head, and an insertion for each of the `s` reschedules | `k` deletions, next to each other; `s` rows at later keys; for each release, the sender's record and its recipients' |
+| Release phase of a block that examines `k` rows | `O(k log n)`: a read and a deletion for each row, on the pages at the head, and an insertion for each of the `s` reschedules | `k` deletions, next to each other; `s` rows at later keys; for each release, the sender's record and its recipients'; for each drop for funds, the sender's record |
 | Reschedule of one, at the head | `O(log n)` | 1 deletion, 1 row |
-| Cancel of all an account's transfers | `O(1)` | None on the queue; the account's policy row |
+| Cancel of all an account's transfers | `O(1)` | None on the queue; the account's policy row and its record |
 | Memory beside the storage engine's cache; restart | `O(1)` | |
-| Undo record of a block of `r` requests that examines `k` rows | `O(r + k)` queue rows: the key of each row written, the whole of each row deleted; and the account records a release changes | |
+| Undo record of a block of `r` requests that examines `k` rows | `O(r + k)` queue rows: the key of each row written, the whole of each row deleted; and the account records that a release or a drop for funds changes | |
 
 For a live request the release phase reads the sender's policy and current
 watcher levels (4.1, step 4). It checks funds at payment and updates the
@@ -380,11 +383,12 @@ release (policy reads, credits) is in no number.
 - **Disk.** Size a node by 300 bytes a one-recipient transfer: a queue that grew block by block took 299,
   against 174 to 203 for one written directly at its steady state. Each further recipient adds 48 bytes to
   the row before the table's overhead. With the one-byte count, the key and row together take
-  146 bytes for one recipient and 866 for sixteen. The measurements above predate this change.
+  162 bytes for one recipient and 882 for sixteen. The measurements above predate this change.
 - **Memory.** When the table does not fit the page cache, each insertion at a spread place reads a leaf from
   disk: up to 1,000 reads a block.
-- A row per account beside the queue (for a cap, reserved funds or a cancel by hash) more than doubled the queue
-  operations and the bytes written. That is the cost of deciding any of the three in 2.1 the other way.
+- A row per account beside the queue (for reserved funds or a cancel by hash) more than doubled the queue
+  operations and the bytes written. That is the cost of deciding either in 2.1 the other way. The fee cap
+  needs no such row: its sum is in the account record, which a request and a payment write anyway.
 
 ### 2.5 What bounds the queue
 
@@ -421,7 +425,8 @@ can resolve this slot at any block position without walking the transfer queue.
 3. Apply the [replacement rule](#replacing-a-pending-policy) to a pending change.
 4. Take the larger of the selected base delay and the active watcher levels.
    Zero installs the proposal now. Otherwise store the request and initial wait.
-5. Charge the fee, advance the nonce and increase the cancellation count once.
+5. Charge the fee, advance the nonce, increase the cancellation count once and set
+   the account's waiting fees to zero.
 
 ### 3.4 Replacing a pending change
 
@@ -435,7 +440,8 @@ replacement starts a new wait and uses current alerts.
 
 Every accepted change cancels all earlier queued transfers, including a
 change that takes effect immediately. Each canceled row stays in the queue
-until the release phase examines its cancellation count. A pending change
+until the release phase examines its cancellation count. Its fee stops counting
+toward the [fee cap](#64-fees) when the change is included. A pending change
 also blocks new outgoing transfers until activation. It leaves incoming
 payments, alerts and eligible replacements available.
 
@@ -489,9 +495,11 @@ A block's execution starts with it, before the block's first transaction, on the
    move the row to that deadline with a fresh sequence number and return to
    step 1. The original deadline already covered the signed row's base delay.
 5. If the sender's balance is below the sum of the transfer's amounts, delete the row: outcome **dropped,
-   insufficient funds**. Nothing is paid, not a part. Go to 1.
+   insufficient funds**. Nothing is paid, not a part. Go to 7.
 6. Debit the sender, credit each recipient, creating the records that do not exist, and delete the row:
-   outcome **released**. Go to 1.
+   outcome **released**.
+7. Subtract the row's fee from the sender's waiting fees and go to 1. A sum below the fee fails the block
+   with `BrokenInvariant::WaitingFeesBelowTransferFee`.
 
 - The phase is a function of the parent's state and the block's timestamp. Nothing in the block's body is
   for it. It runs before the transactions, so an alert or a policy change in a block acts on the releases of
@@ -506,7 +514,9 @@ A block's execution starts with it, before the block's first transaction, on the
   and the release checks the amounts (step 5);
 - its first deadline is the request timestamp plus the larger of the selected
   transfer delay and the longest watcher duration active at inclusion.
-- it pays its whole fee at inclusion. No later outcome changes that fee.
+- it pays its whole fee at inclusion. No later outcome changes that fee;
+- it is valid only when that fee and the account's waiting fees together are within the active policy's
+  delayed fee cap (6.4).
 
 A zero wait pays immediately when the sender can fund both fees and amounts.
 A triplet can require a guardian even when its delay is zero.
@@ -730,11 +740,14 @@ guardian's own policy can change which keys the guardian must supply.
 - A transfer that pays in its block is accepted when its balance covers the fee and the amounts
   exactly, and refused a unit short. A transfer that waits is accepted when its balance covers the
   fee exactly, whatever its amounts, and refused a unit short.
+- Property: after any block an account's waiting fees are the fees of its queue rows whose count is current,
+  and never above its cap. A request that reaches the cap exactly is accepted, and one a unit above it is
+  refused.
 - A repeated policy raises the cancellation count and blocks new transfers for
   its wait. A queued transfer it cancels is dropped at its next examination.
 - Check the boundaries in 3.4 and 3.8.
-- A broken invariant, on a state seeded to break it: a queue row whose sender has no policy row gives the
-  typed error and writes nothing.
+- A broken invariant, on a state seeded to break it: a queue row whose sender has no policy row, and one
+  whose fee is above its sender's waiting fees, give the typed error and write nothing.
 - Check alerts at request and release, including raises that extend an existing
   deadline. Check an unchanged level, an early decrease, a clear at the first
   eligible second and a disabled watcher. A reschedule preserves the request time.
@@ -775,6 +788,20 @@ and [watcher history](#watcher-history).
 - All actions must meet `min_price`. Transfers and policy changes may bid up to
   `max_price` inclusive. Alerts have no upper price bound. The network enforces
   both bounds in admission and block execution.
+- **The delayed fee cap.** A fee leaves the account when a transfer is included, before the owner can react
+  to one a stolen key signed. The policy caps the total fees of the transfers that wait at once, so a key
+  that can only send delayed transfers can burn at most the cap before the first of them is released
+  or dropped for funds.
+  - A transfer counts from its inclusion until it is released or dropped for funds, through every
+    reschedule. A policy change cancels all of them and frees the whole cap when it is included, not when
+    it activates.
+  - A transfer that a watcher's alert delays counts too. One that pays immediately, a policy change and an
+    alert do not.
+  - A block's releases free their fees before its transactions run. Admission checks against the head
+    (4.5), so it refuses a transfer that would fit only after the next block's releases.
+  - A new policy's cap applies once that policy is in force. Its waiting fees are zero then, because the
+    change canceled the earlier transfers and blocked new ones.
+  - Wallets propose 10,000 STRK (`DEFAULT_DELAYED_FEE_CAP`).
 
 ## Part 7. Remaining work
 

@@ -143,10 +143,17 @@ pub fn decode_block_releases(
     decode_list(reader, "block releases", usize::MAX)
 }
 
-/// Each account stores its balance and nonce in 24 bytes. Alerts use the watcher table.
+/// Each account stores its balance, nonce and waiting fees in 40 bytes. Alerts use the watcher
+/// table.
 pub fn encode_account(record: &AccountRecord) -> Vec<u8> {
-    let mut out = record.balance.encode();
-    record.nonce.encode_to(&mut out);
+    let AccountRecord {
+        balance,
+        nonce,
+        waiting_fees,
+    } = record;
+    let mut out = balance.encode();
+    nonce.encode_to(&mut out);
+    waiting_fees.encode_to(&mut out);
     out
 }
 
@@ -154,6 +161,7 @@ pub fn decode_account(reader: &mut Reader<'_>) -> Result<AccountRecord, DecodeEr
     Ok(AccountRecord {
         balance: Amount::decode_from(reader)?,
         nonce: Nonce::decode_from(reader)?,
+        waiting_fees: Amount::decode_from(reader)?,
     })
 }
 

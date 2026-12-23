@@ -1,5 +1,5 @@
 /** Build a complete replacement without changing unedited keys, roles, or rule order. */
-import { MAX_AMOUNT } from "./amounts";
+import { formatAmount, MAX_AMOUNT } from "./amounts";
 import { DELAY_SECONDS, formatDuration } from "./duration";
 import { type Expectation, expectActionAnswer, refused } from "./faults";
 import { MAX_KEYS, type ActivePolicy, type FeeParams, type PendingChange } from "./nodeApi";
@@ -83,7 +83,10 @@ function rules(label: string, current: Triplet[], proposed: Triplet[]) {
   ];
 }
 
-export function comparePolicies(before: ActivePolicy, after: ActivePolicy) {
+/** A policy to compare. The initial one's keys can be unknown, and it has no fee cap. */
+export type ComparedPolicy = Pick<ActivePolicy, keyof PolicyView>;
+
+export function comparePolicies(before: ComparedPolicy, after: ComparedPolicy) {
   const ruleRows = [
     ...rules("Transfer rule", before.transferTriplets, after.transferTriplets),
     ...rules("Policy rule", before.changePolicyTriplets, after.changePolicyTriplets),
@@ -101,9 +104,13 @@ export function comparePolicies(before: ActivePolicy, after: ActivePolicy) {
     guardianChanged,
     before.thresholdAsGuardian !== after.thresholdAsGuardian,
     before.thresholdAsWatcher !== after.thresholdAsWatcher,
+    before.delayedFeeCap !== after.delayedFeeCap,
   ].filter(Boolean).length;
   return { ruleRows, removed, added, keysChanged, guardianChanged, count };
 }
+
+/** A null cap is the initial policy's, which delays no transfer. */
+export const feeCapText = (cap: string | null) => (cap === null ? "None" : formatAmount(cap));
 
 /** Inserting a key can move all later keys in canonical order. Match by primary, then by slot. */
 export function sameSlot(a: KeySlot | undefined, b: KeySlot | undefined): boolean {
@@ -148,6 +155,7 @@ export function describeChange(change: PolicyView, labelOf: (address: string) =>
     "Watchers · " + (change.watchers.map(labelOf).join(", ") || "none"),
     "Guardian signing · " + (change.thresholdAsGuardian ?? "disabled"),
     "Alert signing · " + (change.thresholdAsWatcher ?? "disabled"),
+    "Delayed fee cap · " + feeCapText(change.delayedFeeCap),
   ];
 }
 

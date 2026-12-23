@@ -15,6 +15,7 @@ fn draft() -> PolicyView {
     policy.guardian = Some(to_hex(&[2; 32]));
     policy.watchers = vec![to_hex(&[3; 32])];
     policy.threshold_as_watcher = Some(1);
+    policy.delayed_fee_cap = "7".to_owned();
     policy
 }
 

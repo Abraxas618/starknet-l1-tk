@@ -1,4 +1,4 @@
-use starknet_pq_ledger_core::{AccountRecord, RoleLists};
+use starknet_pq_ledger_core::{AccountRecord, Amount, RoleLists};
 use starknet_pq_p2p::node::PolicyStateAtHead;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
@@ -66,9 +66,9 @@ fn each_workload_accepts_its_highest_affordable_price_and_rejects_higher_bids() 
     // The maximum for a payment includes delay, watcher reads and a new record.
     let single = 1_185_660;
     let guarded = 1_258_544;
-    let setup = 1_263_996;
-    let recovery_setup = 1_270_188;
-    let guardian_only_recovery = 1_294_688;
+    let setup = 1_297_020;
+    let recovery_setup = 1_303_212;
+    let guardian_only_recovery = 1_327_712;
     let sha2_128f_extra_gas = 104_232;
     for (index, guardian, gas, principal) in [
         (0, None, single, MAX_PAYMENT_AMOUNT),
@@ -278,6 +278,7 @@ fn test_the_wallet_has_account_0_alone_recover_account_5_then_pays_with_its_reco
     let record = |nonce: u64| AccountRecord {
         balance: WORKER_BALANCE,
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     };
     let in_force = |policy| PolicyStateAtHead {
         active: Some(policy),
@@ -348,6 +349,7 @@ fn test_a_worker_can_pay_the_overdraft_fee_at_the_default_price() {
     let balance = AccountRecord {
         balance: WORKER_BALANCE,
         nonce: Nonce(5),
+        waiting_fees: Amount(0),
     };
     wallet.observe_account(0, balance.clone(), 1_000, |_| true);
     wallet.observe_account(3, balance, 1_000, |_| true);

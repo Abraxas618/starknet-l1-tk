@@ -520,7 +520,7 @@ impl NodeHandle {
         self.ask(|reply| Command::HasTx(tx_hash, reply)).await
     }
 
-    /// The account's balance and nonce at the head.
+    /// The account's record at the head.
     pub async fn account(&self, address: Address) -> Result<AccountRecord, ServiceStopped> {
         self.ask(|reply| Command::Account(address, reply)).await
     }

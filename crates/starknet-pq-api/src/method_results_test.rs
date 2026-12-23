@@ -67,6 +67,7 @@ fn amounts_and_prices_are_decimal_strings_up_to_the_largest() {
         record: AccountRecord {
             balance: Amount(u128::MAX),
             nonce: Nonce(u64::MAX),
+            waiting_fees: Amount(u128::MAX),
         },
         policy_state: PolicyStateAtHead::default(),
     };
@@ -78,6 +79,7 @@ fn amounts_and_prices_are_decimal_strings_up_to_the_largest() {
             "exists": true,
             "balance": "340282366920938463463374607431768211455",
             "nonce": "18446744073709551615",
+            "waiting_fees": "340282366920938463463374607431768211455",
             "policy_state": PolicyStateResult::from(&PolicyStateAtHead::default()),
             "alert": null,
         })
@@ -137,6 +139,7 @@ fn an_address_without_a_record_does_not_exist() {
     assert_eq!(result["exists"], json!(false));
     assert_eq!(result["balance"], json!("0"));
     assert_eq!(result["nonce"], json!("0"));
+    assert_eq!(result["waiting_fees"], json!("0"));
     assert_eq!(result.get("pool_tx_hash"), None);
     // A record with a nonce and no balance exists: the account spent all it had.
     let spent = AccountAtHead {

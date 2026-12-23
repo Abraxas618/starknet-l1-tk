@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 
 import { schemeName } from "@/lib/networkSchemes.mjs";
-import { comparePolicies, describeRule, matchingKey, ownersText, ruleDelay, sameSlot } from "@/lib/policyChange";
+import { type ComparedPolicy, comparePolicies, describeRule, feeCapText, matchingKey, ownersText, ruleDelay, sameSlot } from "@/lib/policyChange";
 import { ExplorerLink } from "./ExplorerLink";
 import { shortAddress } from "@/lib/recipient";
 import type { PolicyView, Triplet } from "@/lib/signer/protocol";
@@ -11,10 +11,13 @@ import { Icon } from "./Icons";
 
 type LabelOf = (address: string) => string;
 
+/** The policy in force beside a proposal, with its keys. */
+export type PolicyBefore = ComparedPolicy & Pick<PolicyView, "keys">;
+
 interface ComparisonProps {
   account: string;
   cancelOnly: boolean;
-  before: PolicyView;
+  before: PolicyBefore;
   after: PolicyView;
   labelOf: LabelOf;
   guardianReview?: boolean;
@@ -117,6 +120,16 @@ export function PolicyComparison({ account, cancelOnly, before, after, labelOf, 
                 )}
               </div>
             )
+        )}
+        {(full || before.delayedFeeCap !== after.delayedFeeCap) && (
+          <div className="policy-item">
+            <strong>Delayed fee cap</strong>
+            {full ? (
+              feeCapText(after.delayedFeeCap)
+            ) : (
+              <Change previous={feeCapText(before.delayedFeeCap)} next={feeCapText(after.delayedFeeCap)} />
+            )}
+          </div>
         )}
         <ReviewWatchtowers
           full={full}

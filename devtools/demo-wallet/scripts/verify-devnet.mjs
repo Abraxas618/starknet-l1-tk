@@ -173,6 +173,9 @@ async function coSignedPay(what, network, key, guardian, recipient, amount) {
   // The block takes the fee alone: the amount moves at the release.
   const { status, block } = await submitAndCheck(what, key, sender, request, signed, preview.gas, 0n);
   check(status.delayed?.outcome === null, `${what}: its delayed transfer is ${JSON.stringify(status.delayed)}`);
+  const { waiting_fees: waitingFees } = await call("spq_getAccount", { address: key.address });
+  const waitingFeesDue = BigInt(sender.waiting_fees) + BigInt(preview.estimatedFee);
+  check(BigInt(waitingFees) === waitingFeesDue, `${what}: the account's waiting fees are ${waitingFees}, not ${waitingFeesDue}`);
   check(
     status.delayed.release_at > block.timestamp,
     `${what}: it is released at ${status.delayed.release_at}, not after its block's ${block.timestamp}`,
@@ -306,6 +309,7 @@ const delayed = await coSignedPay(
 
 const active = JSON.parse(odd.setupChange());
 const cancel = await changePolicy("cancel the waiting transfer", network, odd, active, active);
+check(cancel.after.waiting_fees === "0", `the policy change left waiting fees of ${cancel.after.waiting_fees}`);
 const canceled = (await call("spq_getTransactionStatus", { hash: delayed.hash })).delayed;
 check(
   canceled?.release_at > cancel.block.timestamp &&
@@ -317,6 +321,23 @@ const pendingCancel = cancel.after.policy_state.pending_change;
 check(pendingCancel?.triplet_index === 0, "missing pending cancellation");
 const delaySeconds = oddIndex % 4 === 3 ? 1800 : 600;
 check(pendingCancel.own_due_at === cancel.block.timestamp + delaySeconds, "unexpected policy deadline");
+
+// No fee fits a cap of one base unit, so the node refuses a transfer that would wait and names the cap.
+const uncovered = freshKey();
+await pay("fund an account with a tiny delayed fee cap", network, faucet, uncovered.address, funding);
+const tinyCap = {
+  ...JSON.parse(uncovered.setupChange()),
+  transferTriplets: [{ guardianRequired: false, ownerThreshold: 1, delayLevel: 1 }],
+  delayedFeeCap: "1",
+};
+const tinyCapInForce = await changePolicy("take a tiny delayed fee cap", network, uncovered, tinyCap);
+const capRefusal = await sendAction("a transfer over the delayed fee cap", uncovered, {
+  network: network.network_id, nonce: tinyCapInForce.after.nonce, price: network.fee_params.min_price,
+  signingMode: "owner",
+  action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
+}, { policy: tinyCap, balance: tinyCapInForce.after.balance }).then(() => "none", (error) => error.message);
+check(capRefusal.includes("DELAYED_FEE_CAP_EXCEEDED"), `a transfer over the delayed fee cap: the refusal is ${capRefusal}`);
+console.log("ok  a transfer over the delayed fee cap is refused");
 
 /** The policy keys, one slot each, in the order the ledger requires. */
 const policyKeys = (keys) => keys

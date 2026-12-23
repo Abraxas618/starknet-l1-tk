@@ -26,6 +26,7 @@ fn transfer(sender_byte: u8) -> DelayedTransfer {
         Address(Digest([sender_byte; 32])),
         1_000,
         CancelCount(0),
+        Amount(0),
         1,
         Transfers::new(vec![Transfer {
             recipient: Address(Digest([0xee; 32])),

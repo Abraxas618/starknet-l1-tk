@@ -570,6 +570,7 @@ describe("SendSheet on an account with a guardian", () => {
     transfer_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay_level: delayLevel }],
     change_policy_triplets: [{ guardian_required: false, owner_threshold: 1, delay_level: delayLevel }],
     threshold_as_guardian: 1, threshold_as_watcher: null, watchers: [], guardian,
+    delayed_fee_cap: "100000000000000000000",
   });
   const policyStateOf = (inForce: object) => ({
     timestamp: 1,
@@ -750,6 +751,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
       transfer_triplets: [{ guardian_required: false, owner_threshold: 1, delay_level: delayLevel }],
       change_policy_triplets: [{ guardian_required: false, owner_threshold: 1, delay_level: 0 }],
       threshold_as_guardian: 1, threshold_as_watcher: null, watchers: [TOWER], guardian: null,
+      delayed_fee_cap: "100000000000000000000",
     };
     return (async (_url: string | URL | Request, init?: RequestInit) => {
       const calls = [JSON.parse(String(init?.body))].flat() as { id: number; method: string; params?: { address?: string; include_watcher_delay_level?: boolean } }[];

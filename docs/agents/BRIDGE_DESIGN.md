@@ -52,9 +52,10 @@ a restart.
    | Paid | Its block, or a `releases` entry `released` | That block is final: the end | A reorg puts it back in the pool, and it is submitted again (item 4) |
    | Not paid, SNBL1 nonce used | A `releases` entry `dropped`, or another transaction with its SNBL1 nonce (D3, item 6) | Nothing: a burn gets no second SNBL1 nonce (D3, item 7) | It stays unpaid, and an alert tells (Open). The burns behind it are not held back |
 
-   On `main` a transfer that waits is included when the balance covers its fee alone, and its amount is
-   checked at the release. So with a delay, SNL1 does not refuse a release the SNBL1 cannot pay: it drops
-   it later, and holding it back is the signers' own check.
+   On `main` a transfer that waits is included when the balance covers its fee alone and the fee fits the
+   account's delayed fee cap. Its amount is checked at the release. So with a delay, SNL1 does not refuse a
+   release the SNBL1 cannot pay: it drops it later, and holding it back is the signers' own check. A cap
+   below the fees of the releases that wait at once holds back the next one.
 
 2. **A lock, from SNL1 to SNL2.**
 
@@ -202,7 +203,7 @@ them (Q-d).
    | Call | Refused unless | Does |
    |---|---|---|
    | `init(config, first_snbl1_nonce)` | Not initialized yet. A value that has a setter passes that setter's check: `init` and the setter run the same code | Sets the config and the counter's first SNBL1 nonce: the SNBL1's next SNL1 nonce at that time (D5). `Initialized` |
-   | `set_price(price)`, `set_fee(F)`, `set_min_burn` | `price` is positive and fits 128 bits. F fits 128 bits | Applies to future burns and manual nonces given up from then on. Governance keeps `price` within SNL1's transfer bounds (D3, item 5). `PriceSet`, `FeeSet`, `MinBurnSet` |
+   | `set_price(price)`, `set_fee(F)`, `set_min_burn` | `price` is positive and fits 128 bits. F fits 128 bits | Applies to future burns and manual nonces given up from then on. Governance keeps `price` within SNL1's transfer bounds (D3, item 5) and low enough for the SNBL1's delayed fee cap (D5). `PriceSet`, `FeeSet`, `MinBurnSet` |
    | `set_quorum(k)` | `k ≥ 1` | Sets k, for the attestations counted from then on (a lock partly attested is under Open). `QuorumSet` |
    | `set_lock_rules(start_height, min_lock, whitelist)` | `start_height` is above the last version's | Appends a version (D4, item 4). The bridge cannot see SNL1's height, so keeping the start ahead is governance's care (D4, item 4). `LockRulesSet` |
    | `take_manual_snbl1_nonce(snbl1_nonce)` | `snbl1_nonce` is the counter's next | Gives it to no burn and records it as manual: for a manual transaction not signed yet, or for one already included outside the counter (D3, item 3). `ManualSnbl1NonceTaken` |
@@ -349,7 +350,8 @@ items 5, 6 and 8 are new.
 
 ### Open
 
-- **The release bid (Q-p).** Choose the configured price within SNL1's transfer bounds.
+- **The release bid (Q-p).** Choose the configured price within SNL1's transfer bounds, and with it the
+  SNBL1's delayed fee cap (D5), which the fees of the releases that wait at once must fit.
   A bid that meets the minimum has no guarantee of prompt inclusion.
 - **The signatures (Q-b).** Item 1 needs the signed hash not to name which keys sign, so that any k
   signatures assemble. On `main` it names the row and not the keys, and a transaction carries exactly as
@@ -441,6 +443,7 @@ What they say of accounts is from `ACCOUNT_TX_DESIGN.md`.
    | Guardian | A team account | None |
    | Watchers | A team account, in the security agent's place | The security agent's account |
    | Threshold as guardian, as watcher | Absent: the SNBL1 guards and watches no account | The same |
+   | Delayed fee cap | Open, with the release bid (Q-p): at least the fees of the releases expected to wait at once | The same |
 
    The releases' row is row 0 in every policy, so the SNBL2's `triplet_index` is 0 for good. Its owner count
    is the SNBL2's k. It asks for no guardian, so only the signers sign a release, and the NOPs and the key

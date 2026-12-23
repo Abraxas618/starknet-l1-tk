@@ -64,20 +64,27 @@ transaction statuses at one head, pass its hash as `at` on each call. These read
 
 ### spq_getAccount
 
-Returns `head`, `address`, `exists`, `balance`, `nonce`, `policy_state` and `alert`.
-An address without a record has `exists: false`, zero balance and zero nonce.
+Returns `head`, `address`, `exists`, `balance`, `nonce`, `waiting_fees`, `policy_state` and `alert`.
+An address without a record has `exists: false` and zero for all three numbers.
 
 | Field | Meaning |
 |---|---|
+| `waiting_fees` | Fees that the account's waiting transfers paid at inclusion, without the canceled ones, in base units. The active policy's `delayed_fee_cap` limits them. |
 | `policy_state.in_force` | Active policy, or null for the initial policy. The initial key can transfer, change policy and act as a guardian immediately. It cannot publish alerts. |
 | `policy_state.pending_change` | Null or a proposal with `triplet_index`, `proposed_policy`, `requested_at`, `own_due_at` and `expected_activation_at`. `own_due_at` uses the selected row's delay. `expected_activation_at` includes eligible watcher increases. A pending change blocks outgoing transfers. |
 | `policy_state.history_watchers` | All watchers of the authorizing policy in order, including idle ones, when a change requires history. Otherwise `[]`. These can differ from the active watchers. |
 | `alert` | This account's own alert, `{level, level_set_at}`, or null when inactive. |
 
 A policy has `keys`, `transfer_triplets`, `change_policy_triplets`, `guardian`, up to six `watchers`,
-`threshold_as_guardian` and `threshold_as_watcher`. Each key is a pair of public keys
+`threshold_as_guardian`, `threshold_as_watcher` and `delayed_fee_cap`. Each key is a pair of public keys
 (`scheme` and `public_key`) with a nullable second entry. Each triplet specifies
 `guardian_required`, `owner_threshold` and `delay_level`. A null role threshold disables that role.
+`delayed_fee_cap` is above zero if a transfer triplet has a delay or the policy has a watcher.
+
+A transfer that will wait is refused with `DELAYED_FEE_CAP_EXCEEDED` (36) if its fee plus
+`waiting_fees` is above `delayed_fee_cap`. A release or a drop for insufficient funds frees that
+transfer's fee, and an included policy change frees them all. The node checks a submission at its
+head, so a transfer that needs a fee the next block will free is refused until that block.
 
 Set `include_watcher_delay_level` to `true` for two extra fields at the same head.
 By default the node omits both and skips these watcher reads.
@@ -227,6 +234,7 @@ base delays. Codes 26 and 27 identify the competing transaction in the local poo
 | 33 | `PRICE_BELOW_MINIMUM` |  |
 | 34 | `WRONG_PATH` | `path` |
 | 35 | `SUBMISSION_BATCH` |  |
+| 36 | `DELAYED_FEE_CAP_EXCEEDED` |  |
 
 ## Health
 

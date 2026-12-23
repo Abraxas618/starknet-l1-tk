@@ -51,6 +51,8 @@ pub struct PolicyView {
     pub watchers: Vec<String>,
     pub threshold_as_guardian: Option<u8>,
     pub threshold_as_watcher: Option<u8>,
+    /// The most the account's waiting transfers may have paid in fees together, in base units.
+    pub delayed_fee_cap: String,
 }
 
 /// One logical key with its scheme slots in protocol selection order.
@@ -190,6 +192,7 @@ pub fn policy_view(policy: &AccountPolicy) -> PolicyView {
             .collect(),
         threshold_as_guardian: active.threshold_as_guardian(),
         threshold_as_watcher: active.threshold_as_watcher(),
+        delayed_fee_cap: policy.delayed_fee_cap().0.to_string(),
     }
 }
 

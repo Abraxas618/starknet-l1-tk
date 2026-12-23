@@ -204,6 +204,12 @@ fn errors() -> Vec<(ApiError, i32, &'static str, Option<Value>)> {
         ),
         (ApiError::SubmissionBatch, 35, "SUBMISSION_BATCH", None),
         (
+            ApiError::DelayedFeeCapExceeded,
+            36,
+            "DELAYED_FEE_CAP_EXCEEDED",
+            None,
+        ),
+        (
             ApiError::from(BlockReadError::MissingTxList(head_ref().hash)),
             -32603,
             "Internal error",

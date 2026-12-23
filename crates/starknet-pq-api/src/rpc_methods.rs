@@ -360,6 +360,7 @@ fn rule_error(action: PolicyAction, failure: TxFailure) -> ApiError {
             | PreparationError::ChangePolicy(PolicyChangeError::CancelCountOverflow),
         ) => ApiError::ArithmeticOverflow,
         TxFailure::Balance => ApiError::InsufficientFunds,
+        TxFailure::DelayedFeeCapExceeded => ApiError::DelayedFeeCapExceeded,
         TxFailure::Preparation(_)
         | TxFailure::Nonce { .. }
         | TxFailure::TimestampPastBound { .. }

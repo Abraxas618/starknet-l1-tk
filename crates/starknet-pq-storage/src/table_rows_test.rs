@@ -1,5 +1,7 @@
 use proptest::prelude::*;
-use starknet_pq_ledger_core::{Delay, Digest, GasAmount, PublicKey, RoleLists, SignatureScheme};
+use starknet_pq_ledger_core::{
+    Amount, Delay, Digest, GasAmount, PublicKey, RoleLists, SignatureScheme,
+};
 use starknet_pq_p2p::authorization_record::{KeyBits, SignerKeys};
 use starknet_pq_p2p::hash::{Address, TxHash};
 use starknet_pq_p2p::release_outcome::{ReleaseEffect, ReleaseListEntry};
@@ -163,14 +165,18 @@ fn a_chain_head_and_a_transaction_hash_list_round_trip() {
 }
 
 #[test]
-fn test_account_row_is_the_balance_and_nonce_in_24_bytes() {
-    let value = account(0x0102, 3);
+fn test_account_row_is_the_balance_nonce_and_waiting_fees_in_40_bytes() {
+    let value = AccountRecord {
+        waiting_fees: Amount(0x0405),
+        ..account(0x0102, 3)
+    };
     let bytes = encode_account(&value);
     assert_eq!(
         bytes,
         [
             0x0102u128.to_le_bytes().as_slice(),
-            3u64.to_le_bytes().as_slice()
+            3u64.to_le_bytes().as_slice(),
+            0x0405u128.to_le_bytes().as_slice()
         ]
         .concat()
     );
@@ -187,6 +193,7 @@ fn account(balance: u128, nonce: u64) -> AccountRecord {
     AccountRecord {
         balance: Amount(balance),
         nonce: Nonce(nonce),
+        waiting_fees: Amount(0),
     }
 }
 
@@ -328,13 +335,15 @@ fn a_block_undo_is_a_count_then_per_entry_a_table_tag_a_key_and_the_earlier_valu
     };
     let mut expected = vec![2, 0, 0, 0];
     // The first entry: the `accounts` table, the address, the mark of a row that existed,
-    // and the row with its length: a balance of 16 bytes and a nonce of 8.
+    // and the row with its length: a balance of 16 bytes, a nonce of 8 and
+    // waiting fees of 16.
     expected.push(0);
     expected.extend_from_slice(&[0xa1; 32]);
     expected.push(1);
-    expected.extend_from_slice(&[24, 0, 0, 0]);
+    expected.extend_from_slice(&[40, 0, 0, 0]);
     expected.extend_from_slice(&0x0102_u128.to_le_bytes());
     expected.extend_from_slice(&3_u64.to_le_bytes());
+    expected.extend_from_slice(&0_u128.to_le_bytes());
     // The second: the same table, the address, and the mark of an absent row with no value.
     expected.push(0);
     expected.extend_from_slice(&[0xa2; 32]);
@@ -524,8 +533,11 @@ fn each_block_undo_error_says_what_is_wrong() {
 
 /// An account record that is not the empty one.
 fn generated_record() -> impl proptest::strategy::Strategy<Value = AccountRecord> {
-    (any::<u128>(), any::<u64>())
-        .prop_map(|(balance, nonce)| account(balance, nonce))
+    (any::<u128>(), any::<u64>(), any::<u128>())
+        .prop_map(|(balance, nonce, waiting_fees)| AccountRecord {
+            waiting_fees: Amount(waiting_fees),
+            ..account(balance, nonce)
+        })
         .prop_filter("the empty record is the absent row", |record| {
             *record != AccountRecord::default()
         })
@@ -764,7 +776,7 @@ fn test_a_block_undo_holds_rows_of_the_queue_and_its_counter_under_their_own_tag
     expected.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 2]);
     expected.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 3]);
     expected.push(1);
-    expected.extend_from_slice(&[130, 0, 0, 0]);
+    expected.extend_from_slice(&[146, 0, 0, 0]);
     expected.extend_from_slice(&queued.encode());
     // The second: the same table, the key, and the mark of an absent row with no value.
     expected.push(2);
@@ -839,9 +851,9 @@ fn test_block_undo_entries_of_the_queue_order_as_their_keys_do() {
 #[test]
 fn test_a_block_undo_entry_whose_queue_row_or_counter_is_malformed_is_refused() {
     let row = queued_transfer(1).encode();
-    // The number of records paid for follows the request, the sender and two times: with one
-    // transfer, two records are one too many.
-    let num_records_at = 32 + 32 + 8 + 8;
+    // The number of records paid for follows the request, the sender, the time, the cancel count
+    // and the fee: with one transfer, two records are one too many.
+    let num_records_at = 32 + 32 + 8 + 8 + 16;
     let mut more_records_than_transfers = row.clone();
     assert_eq!(more_records_than_transfers[num_records_at], 1);
     more_records_than_transfers[num_records_at] = 2;

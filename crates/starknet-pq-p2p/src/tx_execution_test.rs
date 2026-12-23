@@ -3,13 +3,14 @@ use crate::executor::StateFailure;
 use crate::release_outcome::{ReleaseEffect, ReleaseListEntry};
 use crate::storage::StateStorage;
 use crate::test_world::{
-    DAY, FUNDS, HOUR, PRODUCER, REWARD, START, TestAccount, Tx, World, alert, change, fee, fresh,
-    guarded, key, params_with, plain, tower, transfer, trivial_change,
+    DAY, FUNDS, HOUR, PRODUCER, REWARD, START, TestAccount, Tx, World, action, alert, capped,
+    change, fee, fresh, guarded, key, params_with, plain, tower, transfer, transfers,
+    trivial_change,
 };
 use crate::tx_execution::{Signers, TxFailure};
 use proptest::prelude::*;
 use starknet_pq_ledger_core::{
-    AccountPolicy, Action, AlertTransitionError, BoundedVec, Delay, GasAmount, GasPrice,
+    AccountPolicy, Action, AlertTransitionError, Amount, BoundedVec, Delay, GasAmount, GasPrice,
     LogicalKey, MAX_BLOCK_TIMESTAMP, Metadata, PolicyChangeError, PreparationError,
     SignaturePosition, SignerError, Triplet, TripletIndex, TxBodyError,
 };
@@ -372,6 +373,183 @@ fn test_delayed_payments_charge_only_the_fee_and_check_funds_at_release() {
     assert_eq!(world.balance(recipient), FUNDS);
 }
 
+/// [`guarded_world`] with the guarded account's waiting fees capped at `delayed_fee_cap`.
+fn capped_world(delayed_fee_cap: Amount) -> (World, TestAccount, TestAccount) {
+    let (mut world, guardian, alice) = guarded_world();
+    let alice = capped(alice, delayed_fee_cap);
+    world.seed_configured(&alice);
+    (world, guardian, alice)
+}
+
+/// A payment of the guarded account, which waits two hours, to an account with a record.
+fn waiting_payment(alice: &TestAccount, guardian: &TestAccount, nonce: u64) -> Tx {
+    transfer(alice, nonce, &[(guardian.address, 5)]).by_both(guardian)
+}
+
+/// The fee of [`waiting_payment`].
+fn waiting_payment_fee() -> u128 {
+    let (world, guardian, alice) = guarded_world();
+    fee(world
+        .check(START, &waiting_payment(&alice, &guardian, 1))
+        .unwrap())
+}
+
+#[test]
+fn test_waiting_transfers_fill_the_fee_cap_exactly_and_one_unit_more_is_refused() {
+    let payment_fee = waiting_payment_fee();
+    let (mut world, guardian, alice) = capped_world(Amount(2 * payment_fee));
+    world
+        .apply(
+            START,
+            &[
+                waiting_payment(&alice, &guardian, 1),
+                waiting_payment(&alice, &guardian, 2),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        world.record(alice.address).waiting_fees,
+        Amount(2 * payment_fee)
+    );
+    assert_eq!(
+        world.failure(START + 1, &waiting_payment(&alice, &guardian, 3)),
+        TxFailure::DelayedFeeCapExceeded
+    );
+
+    let (mut world, guardian, alice) = capped_world(Amount(2 * payment_fee - 1));
+    world
+        .apply(START, &[waiting_payment(&alice, &guardian, 1)])
+        .unwrap();
+    assert_eq!(
+        world.failure(START + 1, &waiting_payment(&alice, &guardian, 2)),
+        TxFailure::DelayedFeeCapExceeded
+    );
+}
+
+#[test]
+fn test_a_policy_change_frees_the_fee_cap_at_its_request_and_blocks_transfers_until_due() {
+    let payment_fee = waiting_payment_fee();
+    let (mut world, guardian, alice) = capped_world(Amount(payment_fee));
+    world
+        .apply(START, &[waiting_payment(&alice, &guardian, 1)])
+        .unwrap();
+    // The owner's change waits a day.
+    world
+        .apply(START + 1, &[trivial_change(&alice, 2)])
+        .unwrap();
+    assert_eq!(world.record(alice.address).waiting_fees, Amount(0));
+    let payment = waiting_payment(&alice, &guardian, 3);
+    assert_eq!(
+        world.failure(START + DAY, &payment),
+        TxFailure::Preparation(PreparationError::PendingChange)
+    );
+    world.apply(START + 1 + DAY, &[payment]).unwrap();
+    assert_eq!(
+        world.record(alice.address).waiting_fees,
+        Amount(payment_fee)
+    );
+}
+
+#[test]
+fn test_a_changed_fee_cap_applies_once_its_policy_is_in_force() {
+    let payment_fee = waiting_payment_fee();
+    let (mut world, guardian, alice) = capped_world(Amount(payment_fee));
+    let lowered = capped(alice.clone(), Amount(payment_fee - 1)).policy;
+    world.apply(START, &[change(&alice, 1, lowered)]).unwrap();
+    assert_eq!(
+        world.failure(START + DAY, &waiting_payment(&alice, &guardian, 2)),
+        TxFailure::DelayedFeeCapExceeded
+    );
+
+    let (mut world, guardian, alice) = capped_world(Amount(payment_fee - 1));
+    assert_eq!(
+        world.failure(START, &waiting_payment(&alice, &guardian, 1)),
+        TxFailure::DelayedFeeCapExceeded
+    );
+    let raised = capped(alice.clone(), Amount(payment_fee)).policy;
+    world.apply(START, &[change(&alice, 1, raised)]).unwrap();
+    world
+        .apply(START + DAY, &[waiting_payment(&alice, &guardian, 2)])
+        .unwrap();
+    assert_eq!(
+        world.record(alice.address).waiting_fees,
+        Amount(payment_fee)
+    );
+}
+
+#[test]
+fn test_beside_a_waiting_transfer_only_a_policy_change_moves_the_waiting_fees() {
+    let mut owner = plain(1);
+    owner.policy = AccountPolicy::new(
+        BoundedVec::new(owner.policy.keys().to_vec()).unwrap(),
+        BoundedVec::new(vec![
+            Triplet::new(false, 1, Delay::TwoHours).unwrap(),
+            Triplet::INITIAL,
+        ])
+        .unwrap(),
+        BoundedVec::new(vec![Triplet::INITIAL]).unwrap(),
+        None,
+        BoundedVec::new(vec![]).unwrap(),
+        Some(1),
+        Some(1),
+    )
+    .unwrap();
+    let mut world = World::new();
+    world.seed_configured(&owner);
+    let recipient = fresh(20);
+    let queued = world
+        .apply(START, &[transfer(&owner, 1, &[(recipient, 5)])])
+        .unwrap();
+    let waiting_fees = Amount(fee(queued.gas[0]));
+    assert_eq!(world.record(owner.address).waiting_fees, waiting_fees);
+
+    let immediate = action(
+        &owner,
+        2,
+        Action::Transfer {
+            triplet_index: TripletIndex::new(1).unwrap(),
+            transfers: transfers(&[(recipient, 7)]),
+        },
+    );
+    world.apply(START + 1, &[immediate]).unwrap();
+    assert_eq!(world.balance(recipient), 7);
+    assert_eq!(world.record(owner.address).waiting_fees, waiting_fees);
+
+    world
+        .apply(START + 2, &[alert(&owner, 3, Delay::TwoHours)])
+        .unwrap();
+    assert_eq!(world.record(owner.address).waiting_fees, waiting_fees);
+
+    // This change takes effect at once and still cancels the waiting transfer.
+    world
+        .apply(START + 3, &[trivial_change(&owner, 4)])
+        .unwrap();
+    assert_eq!(world.record(owner.address).waiting_fees, Amount(0));
+}
+
+#[test]
+fn test_a_payment_with_no_delay_counts_toward_the_fee_cap_only_when_an_alert_delays_it() {
+    let watcher = tower(2);
+    let owner = capped(watched(), Amount(1));
+    let mut world = World::new();
+    world.seed_configured(&watcher);
+    world.seed_configured(&owner);
+    let payment = |nonce| transfer(&owner, nonce, &[(watcher.address, 5)]);
+    world.apply(START, &[payment(1)]).unwrap();
+    assert_eq!(world.record(owner.address).waiting_fees, Amount(0));
+    world
+        .apply(START + 1, &[alert(&watcher, 1, Delay::TwoHours)])
+        .unwrap();
+    assert_eq!(
+        world.failure(START + 2, &payment(2)),
+        TxFailure::DelayedFeeCapExceeded
+    );
+    // The cap limits no policy change, even one that the alert delays.
+    world
+        .apply(START + 2, &[trivial_change(&owner, 2)])
+        .unwrap();
+}
+
 #[test]
 fn test_metadata_changes_only_the_hash_and_the_fee() {
     let mut world = World::new();
@@ -731,12 +909,19 @@ fn arbitrary_block() -> impl Strategy<Value = (u64, Vec<GeneratedAction>)> {
     )
 }
 
+/// The most that the waiting transfers of the first of the [`actors`] may have paid in fees:
+/// two payments to new addresses and a few to the guardian.
+const GENERATED_FEE_CAP: Amount = Amount(12_000_000);
+
 /// The accounts that act in a generated chain: one with a guardian that names tower 1, one
 /// with no delay that names tower 2, and one with no delay and no watchtower.
 fn actors() -> (TestAccount, [TestAccount; 3]) {
     let guardian = plain(9);
     let senders = [
-        guarded(1, &guardian, vec![tower(1).address]),
+        capped(
+            guarded(1, &guardian, vec![tower(1).address]),
+            GENERATED_FEE_CAP,
+        ),
         watched(),
         plain(3),
     ];
@@ -838,7 +1023,8 @@ proptest! {
     /// reschedules, alerts and policy changes in the blocks. Each block changes the total
     /// supply by its reward: releases move amounts and create or
     /// destroy none. A policy that is in force stays in force in every later block until the
-    /// account's next change is requested.
+    /// account's next change is requested. An account's waiting fees are those of its rows of
+    /// the queue that no change canceled, and stay within its cap.
     #[test]
     fn test_blocks_are_undone_exactly_and_keep_the_supply_and_the_policies_in_force(
         blocks in proptest::collection::vec(arbitrary_block(), 1..14),
@@ -875,6 +1061,9 @@ proptest! {
                 {
                     prop_assert_eq!(world.in_force(sender.address, now), in_force_before);
                 }
+                let waiting_fees = world.record(sender.address).waiting_fees;
+                prop_assert_eq!(waiting_fees, world.fees_of_live_rows(sender.address));
+                prop_assert!(waiting_fees <= sender.policy.delayed_fee_cap());
             }
             applied_blocks.push((applied, rows_before));
         }
