@@ -33,6 +33,7 @@ use crate::release_outcome::{
 use crate::rules::FixedTargetRules;
 use crate::rules::test_support::{TEST_CHAIN_ID, rules};
 use crate::scheme_set::SchemeSet;
+use crate::signature_type::{SignatureTypeTotals, TypeTotals};
 use crate::storage::{
     BlockUndo, DelayedTransfer, DelayedTransferKey, MemoryStorage, StateStorage, WatcherState,
 };
@@ -5397,6 +5398,23 @@ fn a_competing_block_is_stored_unvalidated_and_adopted_when_its_branch_is_heavie
             node.metrics().txs_connected
         ),
         (3, 2)
+    );
+    // Both transactions, the reverted one too, by the one scheme that signs here. Each
+    // offered 2 per unit of gas.
+    let gas_connected = 2 * one_transfer_gas().0;
+    assert_eq!(
+        node.metrics().connected_by_signature_type,
+        SignatureTypeTotals([
+            TypeTotals::default(),
+            TypeTotals {
+                num_txs: 2,
+                gas: GasAmount(gas_connected),
+                fees: Amount(2 * u128::from(gas_connected)),
+            },
+            TypeTotals::default(),
+            TypeTotals::default(),
+            TypeTotals::default(),
+        ])
     );
     assert_eq!(balance(&node, 1), FUNDS - 500 - 2 * gas());
     assert_eq!(balance(&node, 2), FUNDS, "the reverted payment is gone");

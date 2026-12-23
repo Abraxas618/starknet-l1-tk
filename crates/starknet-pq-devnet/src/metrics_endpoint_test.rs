@@ -1,10 +1,11 @@
+use core::array;
 use std::time::Instant;
 
 use starknet_pq_api::api_counters::ApiCounters;
 use starknet_pq_ledger_core::GasAmount;
 use starknet_pq_p2p::hash::{Address, Digest};
 use starknet_pq_p2p::refusal_counts::RefusalCounts;
-use starknet_pq_p2p::transaction::SignatureScheme;
+use starknet_pq_p2p::transaction::{Amount, SignatureScheme};
 use starknet_pq_p2p::units::Height;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_producer::chain_watch::BLOCK_INTERVAL_BOUNDS_MS;
@@ -25,6 +26,7 @@ fn info(role: Role) -> ProcessInfo {
         role,
         difficulty: 75_000_000,
         block_interval_secs: 180,
+        block_gas_limit: GasAmount(450_000_000),
         pool_limits: PoolLimits {
             max_txs: 10_000,
             max_bytes: 134_217_728,
@@ -60,6 +62,14 @@ fn snapshot(head_header: Option<BlockHeader>) -> MetricsSnapshot {
             blocks_connected: 33,
             blocks_disconnected: 15,
             txs_connected: 70,
+            connected_by_signature_type: SignatureTypeTotals(array::from_fn(|index| {
+                let index = u8::try_from(index).unwrap();
+                TypeTotals {
+                    num_txs: 101 + u64::from(index),
+                    gas: GasAmount(201 + u64::from(index)),
+                    fees: Amount(301 + u128::from(index)),
+                }
+            })),
             txs_disconnected: 16,
             pool_bytes: 40,
             held_bytes: 41,
@@ -279,6 +289,7 @@ fn a_node_exposes_every_figure_under_its_own_name() {
         "spq_chain_head_timestamp_seconds 1794753000",
         "spq_chain_head_gas_used 4200",
         "spq_chain_gas 987654",
+        "spq_block_gas_limit 450000000",
         "spq_chain_blocks_with_txs 21",
         "spq_chain_own_blocks 10",
         "spq_chain_reorgs_total 2",
@@ -314,6 +325,21 @@ fn a_node_exposes_every_figure_under_its_own_name() {
         "spq_chain_blocks_connected_total 33",
         "spq_chain_blocks_disconnected_total 15",
         "spq_chain_txs_connected_total 70",
+        "spq_chain_signature_type_txs_total{signature_type=\"SLH-DSA-SHA2-128s\"} 101",
+        "spq_chain_signature_type_txs_total{signature_type=\"SLH-BLAKE2s-128s\"} 102",
+        "spq_chain_signature_type_txs_total{signature_type=\"SLH-BLAKE2s-128f\"} 103",
+        "spq_chain_signature_type_txs_total{signature_type=\"SLH-DSA-SHA2-128f\"} 104",
+        "spq_chain_signature_type_txs_total{signature_type=\"mixed\"} 105",
+        "spq_chain_signature_type_gas_total{signature_type=\"SLH-DSA-SHA2-128s\"} 201",
+        "spq_chain_signature_type_gas_total{signature_type=\"SLH-BLAKE2s-128s\"} 202",
+        "spq_chain_signature_type_gas_total{signature_type=\"SLH-BLAKE2s-128f\"} 203",
+        "spq_chain_signature_type_gas_total{signature_type=\"SLH-DSA-SHA2-128f\"} 204",
+        "spq_chain_signature_type_gas_total{signature_type=\"mixed\"} 205",
+        "spq_chain_signature_type_fees_total{signature_type=\"SLH-DSA-SHA2-128s\"} 301",
+        "spq_chain_signature_type_fees_total{signature_type=\"SLH-BLAKE2s-128s\"} 302",
+        "spq_chain_signature_type_fees_total{signature_type=\"SLH-BLAKE2s-128f\"} 303",
+        "spq_chain_signature_type_fees_total{signature_type=\"SLH-DSA-SHA2-128f\"} 304",
+        "spq_chain_signature_type_fees_total{signature_type=\"mixed\"} 305",
         "spq_chain_txs_disconnected_total 16",
         "spq_releases_total{effect=\"released\"} 18",
         "spq_releases_total{effect=\"rescheduled\"} 19",
@@ -412,9 +438,9 @@ fn every_metric_has_a_help_and_a_type_line_before_its_samples() {
         assert!(index > first_sample, "{name} has no sample");
         num_metrics += 1;
     }
-    // 29 of every process, 8 new with the chain's and the messages', and 4 of the proofs and
+    // 33 of every process, 8 new with the chain's and the messages', and 4 of the proofs and
     // the interval syncs.
-    assert_eq!(num_metrics, 29 + 8 + 4);
+    assert_eq!(num_metrics, 33 + 8 + 4);
 }
 
 #[test]

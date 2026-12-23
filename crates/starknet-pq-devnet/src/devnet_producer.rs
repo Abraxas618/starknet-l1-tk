@@ -606,6 +606,7 @@ fn process_info(config: &DevnetConfig) -> ProcessInfo {
         role: Role::Node,
         difficulty: config.params.difficulty,
         block_interval_secs: config.params.block_interval_secs,
+        block_gas_limit: config.params.block_gas_limit,
         pool_limits: POOL_LIMITS,
         start_time_secs: now_secs(),
     }

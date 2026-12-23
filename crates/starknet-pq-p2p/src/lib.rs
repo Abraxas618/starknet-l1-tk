@@ -48,6 +48,7 @@ pub mod refusal_counts;
 pub mod release_outcome;
 mod release_phase;
 pub mod rules;
+pub mod signature_type;
 pub use starknet_pq_ledger_core::scheme_set;
 pub mod storage;
 #[cfg(test)]

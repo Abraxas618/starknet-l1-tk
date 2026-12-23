@@ -48,6 +48,7 @@ use crate::proven_ranges_reply::{ListedRange, ProvenRangesReply};
 use crate::range_digests_reply::RangeDigestsReply;
 use crate::release_outcome::ReleaseListEntry;
 use crate::rules::ConsensusRules;
+use crate::signature_type::SignatureTypeTotals;
 use crate::storage::{
     AccountPolicyState, AccountRecord, BlockStatus, ChainHead, DelayedTransfer, DelayedTransferKey,
     StateRow, StateRowKey, StateStorage, Storage, StoredHeader, WatcherState, WriteOp,
@@ -141,6 +142,8 @@ struct DerivedInterval {
     /// Each delayed transfer the release phase of each block examined, in order, with its
     /// hash and local effect, including a new deadline for each reschedule.
     block_releases: Vec<Vec<ReleaseListEntry>>,
+    /// What the transactions of all the blocks came to, by what signed them.
+    signature_type_totals: SignatureTypeTotals,
     /// The executor that executed the blocks: its cache of account records is the state
     /// after the interval.
     executor: Executor,
@@ -1199,6 +1202,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         let mut block_bodies: Vec<Vec<TxBody>> = Vec::with_capacity(sync.blocks.len());
         let mut block_signers: Vec<Vec<RecordSigners>> = Vec::with_capacity(sync.blocks.len());
         let mut block_releases: Vec<Vec<ReleaseListEntry>> = Vec::with_capacity(sync.blocks.len());
+        let mut signature_type_totals = SignatureTypeTotals::default();
         for block in &sync.blocks {
             let header = &block.stored.header;
             // Each transaction's body: of a covered one as the interval holds it, of another
@@ -1280,6 +1284,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             }
             block_writes.push(applied.writes);
             block_releases.push(applied.releases);
+            signature_type_totals.add(&applied.signature_type_totals);
             block_bodies.push(tx_bodies);
             // The keys execution read for each transaction: the ones its entry names.
             block_signers.push(
@@ -1338,6 +1343,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             block_signers,
             block_writes,
             block_releases,
+            signature_type_totals,
             executor,
             num_proven_head_changes: self.num_proven_head_changes(),
         })
@@ -1362,6 +1368,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             block_signers,
             block_writes,
             block_releases,
+            signature_type_totals,
             executor,
             num_proven_head_changes,
         } = derived;
@@ -1473,6 +1480,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.proven_chain_extended(proven_head, proof_ahead);
         self.metrics.blocks_connected += count_of(sync.blocks.len());
         self.metrics.txs_connected += count_of(num_txs);
+        self.metrics
+            .connected_by_signature_type
+            .add(&signature_type_totals);
         self.head_changed(true, now);
         Ok(())
     }

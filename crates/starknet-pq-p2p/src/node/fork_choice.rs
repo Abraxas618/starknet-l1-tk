@@ -280,6 +280,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
         self.metrics.blocks_connected += 1;
         self.metrics.txs_connected += count_of(tx_hashes.len());
+        self.metrics
+            .connected_by_signature_type
+            .add(&applied.signature_type_totals);
         self.metrics.count_releases(&applied.releases);
         true
     }

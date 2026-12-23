@@ -39,6 +39,7 @@ use crate::recent::RecentSet;
 use crate::refusal_counts::RefusalCounts;
 use crate::release_outcome::{ReleaseEffect, ReleaseListEntry};
 use crate::rules::ConsensusRules;
+use crate::signature_type::SignatureTypeTotals;
 use crate::storage::{
     AccountRecord, BlockStatus, ChainHead, StateRow, Storage, StoredHeader, WriteOp,
 };
@@ -273,6 +274,9 @@ pub struct NodeMetrics {
     pub blocks_disconnected: u64,
     /// Transactions of the blocks counted in `blocks_connected`.
     pub txs_connected: u64,
+    /// The transactions, gas and fees of the blocks counted in `blocks_connected`, by what
+    /// signed them. What a reorg reverts is not taken off.
+    pub connected_by_signature_type: SignatureTypeTotals,
     /// Transactions of the blocks counted in `blocks_disconnected`.
     pub txs_disconnected: u64,
     /// Bytes of the transactions in the pool, as encoded: a level, not a count.

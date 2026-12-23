@@ -13,6 +13,7 @@ use starknet_pq_api::api_counters::{ApiCounts, ApiMethod, SubmitAnswer};
 use starknet_pq_api::mining_counters::{
     CalledMethod, MiningCounts, RequestRefusal, SubmissionOutcome,
 };
+use starknet_pq_ledger_core::GasAmount;
 use starknet_pq_metrics::histogram::Histogram;
 use starknet_pq_net::message_stats::{MessageKindStats, NUM_MESSAGE_KINDS, SEND_WAIT_BOUNDS_MS};
 use starknet_pq_net::proof_check_stats::ProofCheckCounts;
@@ -23,6 +24,7 @@ use starknet_pq_p2p::node::NodeMetrics;
 use starknet_pq_p2p::pool::PoolLimits;
 use starknet_pq_p2p::refusal_counts::RefusalReason;
 use starknet_pq_p2p::scheme_set::SchemeSet;
+use starknet_pq_p2p::signature_type::{SignatureType, SignatureTypeTotals, TypeTotals};
 use starknet_pq_p2p::units::NetworkId;
 use starknet_pq_pow::work::Work;
 use starknet_pq_producer::runner::Status;
@@ -83,6 +85,8 @@ pub struct ProcessInfo {
     pub difficulty: u64,
     /// The network's block interval, in seconds.
     pub block_interval_secs: u64,
+    /// The most gas the transactions of a block use. Delayed releases have a budget of their own.
+    pub block_gas_limit: GasAmount,
     /// The most the node's pool holds.
     pub pool_limits: PoolLimits,
     /// When the process started, in seconds since the Unix epoch.
@@ -260,6 +264,35 @@ impl Exposition {
             }
         }
     }
+}
+
+/// The transactions, gas and fees of the blocks that joined the chain, by signature type.
+fn signature_type_totals(out: &mut Exposition, totals: &SignatureTypeTotals) {
+    let mut per_type = |name, help, value: fn(&TypeTotals) -> u128| {
+        out.open(name, "counter", help);
+        for (signature_type, type_totals) in SignatureType::ALL.into_iter().zip(&totals.0) {
+            let labels = format!("signature_type=\"{}\"", signature_type.label());
+            out.sample(name, &labels, value(type_totals));
+        }
+    };
+    per_type(
+        "spq_chain_signature_type_txs_total",
+        "Transactions of the blocks that joined the chain, by the scheme of their signatures; \
+         mixed is more than one scheme.",
+        |totals| totals.num_txs.into(),
+    );
+    per_type(
+        "spq_chain_signature_type_gas_total",
+        "Gas of the transactions of the blocks that joined the chain, by the scheme of their \
+         signatures.",
+        |totals| totals.gas.0.into(),
+    );
+    per_type(
+        "spq_chain_signature_type_fees_total",
+        "Fees of the transactions of the blocks that joined the chain, in base units (10^-18 \
+         STRK), by the scheme of their signatures.",
+        |totals| totals.fees.0,
+    );
 }
 
 /// The figures of the JSON-RPC API, for a process that serves it.
@@ -455,6 +488,11 @@ pub fn render(info: &ProcessInfo, snapshot: &MetricsSnapshot) -> String {
         snapshot.chain_gas,
     );
     out.gauge(
+        "spq_block_gas_limit",
+        "The most gas the transactions of a block use; delayed releases have a budget of their own.",
+        info.block_gas_limit.0,
+    );
+    out.gauge(
         "spq_chain_blocks_with_txs",
         "Main-chain blocks with at least one transaction.",
         status.blocks_with_txs,
@@ -607,6 +645,7 @@ pub fn render(info: &ProcessInfo, snapshot: &MetricsSnapshot) -> String {
         "Transactions of the blocks that joined the chain.",
         node.txs_connected,
     );
+    signature_type_totals(&mut out, &node.connected_by_signature_type);
     out.counter(
         "spq_chain_txs_disconnected_total",
         "Transactions of the blocks reverted off the chain.",

@@ -203,6 +203,10 @@ fn a_new_node_syncs_a_proven_interval_without_a_signature_and_ends_in_the_same_s
     assert_eq!(syncer.metrics().signatures_verified, 0);
     assert_eq!(syncer.metrics().blocks_connected, 6);
     assert_eq!(syncer.metrics().txs_connected, 5);
+    // The lister connected the same blocks one by one: what they came to is counted alike.
+    let totals = lister.metrics().connected_by_signature_type;
+    assert_eq!(totals.0.map(|totals| totals.num_txs), [0, 5, 0, 0, 0]);
+    assert_eq!(syncer.metrics().connected_by_signature_type, totals);
     // Its proven chain is the lister's, row for row, so it can serve the same sync.
     assert_eq!(syncer.proven_head(), lister.proven_head());
     assert_eq!(syncer.storage.chain_proof(), lister.storage.chain_proof());

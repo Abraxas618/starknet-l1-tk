@@ -29,6 +29,7 @@ use crate::hash::{Address, Digest, TxHash};
 use crate::release_outcome::{ReleaseListEntry, outcomes_of, release_commitment};
 use crate::release_phase::run_release_phase;
 use crate::rules::ConsensusRules;
+use crate::signature_type::SignatureTypeTotals;
 use crate::storage::{AccountRecord, BlockUndo, StateRow, StateStorage, WriteOp};
 use crate::transaction::{Amount, TxBody};
 use crate::transfer_status::TransferStatusEntry;
@@ -92,6 +93,8 @@ pub struct AppliedBlock {
     /// Every hash and local effect in examination order, including reschedules.
     /// Only final outcomes enter the header commitment.
     pub releases: Vec<ReleaseListEntry>,
+    /// What its transactions came to, by what signed them.
+    pub signature_type_totals: SignatureTypeTotals,
 }
 
 /// A transaction body and the signer keys committed by its block entry.
@@ -156,6 +159,7 @@ impl Executor {
             block_totals,
             signers,
             delayed_requests,
+            signature_type_totals,
         } = execute_transactions(&mut state, params, header.timestamp, transactions)?;
         close_block(&mut state, rules, block_gas_limit, header, block_totals)?;
         let (rows, rows_before) = state.into_rows();
@@ -189,6 +193,7 @@ impl Executor {
             writes,
             signers,
             releases,
+            signature_type_totals,
         })
     }
 
@@ -360,12 +365,13 @@ struct BlockTotals {
     fees: Amount,
 }
 
-/// What the transactions of a block came to: their totals, the keys that signed each, and
-/// each transfer that waits, with its hash, in block order.
+/// What the transactions of a block came to: their totals, also by signature type, the keys
+/// that signed each, and each transfer that waits, with its hash, in block order.
 struct ExecutedTransactions {
     block_totals: BlockTotals,
     signers: Vec<ResolvedSigners>,
     delayed_requests: Vec<(TxHash, u64)>,
+    signature_type_totals: SignatureTypeTotals,
 }
 
 /// Executes `transactions` in order against `state`, in a block stamped `now`,
@@ -380,6 +386,7 @@ fn execute_transactions(
     let mut fees = Amount(0);
     let mut signers = Vec::with_capacity(transactions.len());
     let mut delayed_requests = Vec::new();
+    let mut signature_type_totals = SignatureTypeTotals::default();
     for (index, transaction) in transactions.iter().enumerate() {
         let (outcome, tx_signers) =
             execute_signed_tx(state, params, now, transaction.body, transaction.signers)
@@ -390,6 +397,7 @@ fn execute_transactions(
         fees = fees
             .checked_add(outcome.fee)
             .ok_or(StateFailure::Overflow { index })?;
+        signature_type_totals.add_tx(transaction.signers, outcome.gas, outcome.fee);
         signers.push(tx_signers);
         if let Some(release_time) = outcome.release_time {
             delayed_requests.push((transaction.body.tx_hash(params.network), release_time));
@@ -404,6 +412,7 @@ fn execute_transactions(
         block_totals,
         signers,
         delayed_requests,
+        signature_type_totals,
     })
 }
 
