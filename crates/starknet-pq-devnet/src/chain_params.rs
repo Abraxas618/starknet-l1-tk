@@ -47,10 +47,10 @@ pub(crate) const DEFAULT_DELAY_PARAMS: DelayParams = match DelayParams::new(BLOC
 pub const DEFAULT_BLOCK_INTERVAL_SECS: u64 = 20;
 /// The longest block interval a network can have, in seconds: a day.
 pub const MAX_BLOCK_INTERVAL_SECS: u64 = 86_400;
-/// How far ahead of a node's clock a block's timestamp may be, in seconds. A placeholder: it
-/// must cover the clock disagreement between honest producers, which is not measured yet, and
-/// every delay measured in block timestamps must be well above it.
-pub const MAX_FUTURE_TIMESTAMP_SECS: u64 = 60;
+/// How far ahead of a node's clock a block's timestamp may be, in seconds. It must cover the
+/// clock disagreement between honest producers, which is not measured yet, and every delay
+/// measured in block timestamps must be well above it.
+pub const MAX_FUTURE_TIMESTAMP_SECS: u64 = 30;
 /// The devnets' slot in a miner's aux Merkle tree ("SP"). No other merge-mined chain is known
 /// to use it.
 pub const CHAIN_ID: ChainId = ChainId(0x5350);

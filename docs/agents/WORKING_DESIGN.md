@@ -254,7 +254,7 @@ through them (`Executor::apply_block`, item 34):
     need rules. A header's timestamp is greater than its parent's, where Bitcoin
     asks for more than the median of the previous 11, and at most `MAX_BLOCK_TIMESTAMP`, so that no time a
     rule computes from it overflows; and a node does not accept a block stamped more than `F`
-    ahead of its clock, 60 seconds as a placeholder where Bitcoin has two hours.
+    ahead of its clock, 30 seconds where Bitcoin has two hours.
 33. **Bounds on a transaction** (item 30 has an action's gas).
     Besides the Gas rule of block validity, the encoding bounds a transaction's
     size. A transaction body holds up to 16 transfers, a policy change or an alert, and its optional
@@ -2217,9 +2217,10 @@ block timestamps is only as long as those timestamps are honest.
   and its sender is not penalized: an announced block is dropped, and a header sync stops at such a header without
   holding the peer to the work it claimed. The node learns the block again from the next announcement it cannot
   link. The chain's time is thus at most `F` ahead of real time, as long as honest nodes hold the bound.
-- `F` is 60 seconds on the devnet, **a placeholder**: Ethereum's proof-of-work chain used 15, Bitcoin uses two
-  hours. It must cover the disagreement between honest clocks, and every delay measured in block timestamps must be
-  well above it, since one producer can shorten such a delay by up to `F`.
+- `F` is 30 seconds on the devnet: Ethereum's proof-of-work chain used 15, Bitcoin uses two hours. A block
+  stamped that far ahead makes the next target at most 1.8% easier, at a half-life of 20 minutes. `F` must cover
+  the disagreement between honest clocks, and every delay measured in block timestamps must be well above it, since
+  one producer can shorten such a delay by up to `F`.
 - The producer stamps `max(now, parent timestamp + 1)`: after a parent stamped ahead of its clock, its blocks carry
   the parent's time plus a second until the clock catches up. It builds no block stamped past `F` ahead of its own
   clock, which no node would accept yet, and waits for the clock instead.

@@ -357,7 +357,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
             "schemes": ["slh_blake2s_128s"],
             "tx_versions": [1],
             "block_interval_seconds": "10",
-            "max_future_timestamp_seconds": "60",
+            "max_future_timestamp_seconds": "30",
             "funded_accounts": "2",
             "node_commit": NODE_COMMIT.filter(|commit| !commit.is_empty()),
             "fee_params":{"min_price":"100000000000","max_price":"1300000000000000"},
