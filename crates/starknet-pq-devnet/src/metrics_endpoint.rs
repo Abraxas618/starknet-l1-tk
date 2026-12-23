@@ -13,10 +13,11 @@ use starknet_pq_api::api_counters::{ApiCounts, ApiMethod, SubmitAnswer};
 use starknet_pq_api::mining_counters::{
     CalledMethod, MiningCounts, RequestRefusal, SubmissionOutcome,
 };
-use starknet_pq_ledger_core::GasAmount;
+use starknet_pq_ledger_core::{GasAmount, SignatureScheme};
 use starknet_pq_metrics::histogram::Histogram;
 use starknet_pq_net::message_stats::{MessageKindStats, NUM_MESSAGE_KINDS, SEND_WAIT_BOUNDS_MS};
 use starknet_pq_net::proof_check_stats::ProofCheckCounts;
+use starknet_pq_net::verification_stats::SchemeVerification;
 use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::message::Message;
@@ -109,6 +110,8 @@ pub struct MetricsSnapshot {
     /// What the connections carried and what handling it cost, at each kind's
     /// [`Message::kind`].
     pub messages: [MessageKindStats; NUM_MESSAGE_KINDS],
+    /// What verifying the signatures peers sent cost, in the order of [`SignatureScheme::ALL`].
+    pub scheme_verifications: [SchemeVerification; SignatureScheme::ALL.len()],
     /// The authorization proofs verified for the node, and the time that took.
     pub proof_checks: ProofCheckCounts,
     /// Size of the database file; `None` for a process that keeps its chain in memory, or if
@@ -696,6 +699,38 @@ pub fn render(info: &ProcessInfo, snapshot: &MetricsSnapshot) -> String {
         |stats| seconds_from_nanos(stats.handling_nanos),
         None,
     );
+    let scheme_verifications = || {
+        SignatureScheme::ALL
+            .iter()
+            .zip(&snapshot.scheme_verifications)
+    };
+    let name = "spq_scheme_signatures_verified_total";
+    out.open(
+        name,
+        "counter",
+        "Signatures verified that came in messages whose signatures are all of one scheme, by \
+         scheme.",
+    );
+    for (scheme, verification) in scheme_verifications() {
+        out.sample(
+            name,
+            &format!("scheme=\"{}\"", scheme.name()),
+            verification.num_signatures_verified,
+        );
+    }
+    let name = "spq_scheme_message_handling_seconds_total";
+    out.open(
+        name,
+        "counter",
+        "Time the node took to handle the messages those signatures came in, by scheme.",
+    );
+    for (scheme, verification) in scheme_verifications() {
+        out.sample(
+            name,
+            &format!("scheme=\"{}\"", scheme.name()),
+            seconds_from_nanos(verification.handling_nanos),
+        );
+    }
     out.send_waits(
         "spq_message_send_wait_seconds",
         "Time the messages written to peers took from being queued to a peer to being \

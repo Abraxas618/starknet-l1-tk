@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use starknet_pq_authorization_proof::ProofVerifier;
+use starknet_pq_ledger_core::SignatureScheme;
 use starknet_pq_p2p::authorization_record::SignerKeys;
 use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::chain::{ChainIndex, ForkRange, Forks};
@@ -47,6 +48,9 @@ use crate::peer_manager::{PeerManager, PeerManagerConfig};
 use crate::proof_check_stats::{ProofCheckCounts, ProofCheckStats};
 use crate::transport::{PeerLink, SessionAuthenticator, accept_peer, accept_stream, dial};
 use crate::unix_clock::now_secs;
+use crate::verification_stats::{
+    HandlingSnapshot, SchemeVerification, VerificationStats, num_signatures_verified, sole_scheme,
+};
 
 /// Messages queued to a peer before it is considered stalled, and dropped.
 const SEND_QUEUE: usize = 256;
@@ -348,6 +352,7 @@ pub struct NodeHandle {
     local_addr: Option<SocketAddr>,
     message_stats: Arc<MessageStats>,
     proof_check_stats: Arc<ProofCheckStats>,
+    verification_stats: Arc<VerificationStats>,
 }
 
 impl NodeHandle {
@@ -366,6 +371,12 @@ impl NodeHandle {
     /// each kind's [`Message::kind`].
     pub fn message_stats(&self) -> [MessageKindStats; NUM_MESSAGE_KINDS] {
         self.message_stats.snapshot()
+    }
+
+    /// What verifying the signatures peers sent cost since the service started, in the order
+    /// of [`SignatureScheme::ALL`].
+    pub fn scheme_verifications(&self) -> [SchemeVerification; SignatureScheme::ALL.len()] {
+        self.verification_stats.snapshot()
     }
 
     /// The address peers can dial, if the service listens.
@@ -890,6 +901,7 @@ where
     let (links_tx, links_rx) = mpsc::channel(64);
     let message_stats = Arc::new(MessageStats::default());
     let proof_check_stats = Arc::new(ProofCheckStats::default());
+    let verification_stats = Arc::new(VerificationStats::default());
     // The node loaded its bans from storage; the manager, which chooses whom to dial and whom
     // to let in, starts with none and hears of a ban only when it is made.
     let mut manager = PeerManager::new(config.peer_manager);
@@ -914,6 +926,7 @@ where
         message_stats: Arc::clone(&message_stats),
         delayed_tx_requests: BinaryHeap::new(),
         proof_check_stats: Arc::clone(&proof_check_stats),
+        verification_stats: Arc::clone(&verification_stats),
         proof_checks: JoinSet::new(),
         listing_replies: HashMap::new(),
     };
@@ -924,6 +937,7 @@ where
         local_addr,
         message_stats,
         proof_check_stats,
+        verification_stats,
     };
     Ok((service, handle))
 }
@@ -947,6 +961,7 @@ struct Service<S, R, A> {
     /// the earliest first.
     delayed_tx_requests: BinaryHeap<Reverse<(tokio::time::Instant, u64)>>,
     proof_check_stats: Arc<ProofCheckStats>,
+    verification_stats: Arc<VerificationStats>,
     /// The proofs being verified for the node ([`Action::VerifyProof`]), each on a blocking
     /// thread: verifying one takes about half a second under the standard format (design §8.1),
     /// which the service task does not spend. The node asks for few at a time, so this starts few
@@ -973,10 +988,7 @@ where
             let being_handled = tokio::select! {
                 Some(inbound) = self.inbound_rx.recv() => match inbound {
                     Inbound::Message(peer, message, being_handled) => {
-                        let kind = message.kind();
-                        let started = Instant::now();
-                        self.node.handle_message(peer, *message, now_secs());
-                        self.message_stats.record_handling(kind, started.elapsed());
+                        self.handle_message(peer, *message);
                         being_handled
                     }
                     Inbound::Gone(peer) => {
@@ -1025,6 +1037,24 @@ where
             peer.close();
         }
         info!(target: "net::service", "stopped");
+    }
+
+    /// Hands the node a message `peer` sent, and counts what handling it cost.
+    fn handle_message(&mut self, peer: PeerId, message: Message) {
+        let kind = message.kind();
+        let sole_scheme = sole_scheme(&message);
+        let before = HandlingSnapshot::of(&self.node);
+        let started = Instant::now();
+        self.node.handle_message(peer, message, now_secs());
+        let elapsed = started.elapsed();
+        self.message_stats.record_handling(kind, elapsed);
+        if let Some(scheme) = sole_scheme
+            && let Some(num_signatures_verified) =
+                num_signatures_verified(before, HandlingSnapshot::of(&self.node))
+        {
+            self.verification_stats
+                .record(scheme, num_signatures_verified, elapsed);
+        }
     }
 
     /// The account at `address` as the node holds it now.

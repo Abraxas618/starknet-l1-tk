@@ -10,6 +10,7 @@
 //! - [`proof_check_stats`]: the authorization proofs the service verified for its node, off
 //!   its own task.
 //! - [`service`]: the loop that runs a node on its peers, and the handle to it.
+//! - [`verification_stats`]: what verifying the signatures peers sent cost, per scheme.
 //! - [`unix_clock`]: the wall clock every process of a node reads the time from.
 //!
 //! Not here yet:
@@ -26,3 +27,4 @@ pub mod proof_check_stats;
 pub mod service;
 pub mod transport;
 pub mod unix_clock;
+pub mod verification_stats;

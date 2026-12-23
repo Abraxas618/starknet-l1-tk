@@ -5360,8 +5360,11 @@ fn a_competing_block_is_stored_unvalidated_and_adopted_when_its_branch_is_heavie
     let rival_tx = transaction(1, 0, 2, 3, 500);
     let rival = block_on(genesis, &[&rival_tx], 2);
     announce(&mut node, second, &rival);
+    assert_eq!(node.pending().len(), 1);
     node.handle_message(second, txs_reply(&[&rival_tx]), NOW);
     let actions = node.drain_actions();
+    // The service tells by this count that the message cost more than its signature.
+    assert!(node.pending().is_empty());
     // Stored, not forwarded, and its state not looked at: the head and the state stay.
     assert!(node.chain().contains(rival.hash()));
     assert!(messages_to(&actions, first).is_empty());

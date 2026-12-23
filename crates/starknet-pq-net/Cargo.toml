@@ -25,4 +25,6 @@ tracing = { version = "0.1.0", default-features = false, features = ["attributes
 socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
+# Signed transactions of each scheme, for tests alone.
+starknet-pq-test-utils = { path = "../starknet-pq-test-utils" }
 tokio = { version = "1.52.3", default-features = false, features = ["rt-multi-thread", "macros", "test-util"] }

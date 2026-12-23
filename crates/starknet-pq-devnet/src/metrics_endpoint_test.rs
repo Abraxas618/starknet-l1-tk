@@ -88,6 +88,13 @@ fn snapshot(head_header: Option<BlockHeader>) -> MetricsSnapshot {
         head_header,
         block_intervals: block_intervals(),
         messages: messages(),
+        scheme_verifications: array::from_fn(|index| {
+            let index = u64::try_from(index).unwrap();
+            SchemeVerification {
+                num_signatures_verified: 401 + index,
+                handling_nanos: (501 + index) * 1_000_000_000,
+            }
+        }),
         proof_checks: ProofCheckCounts {
             num_verified: 5,
             num_rejected: 1,
@@ -196,6 +203,18 @@ fn message_samples() -> Vec<String> {
         };
         samples.push(format!(
             "spq_message_handling_seconds_total{{message=\"{kind_name}\"}} {seconds}"
+        ));
+    }
+    for (count, scheme) in (401..).zip(SignatureScheme::ALL) {
+        samples.push(format!(
+            "spq_scheme_signatures_verified_total{{scheme=\"{}\"}} {count}",
+            scheme.name()
+        ));
+    }
+    for (seconds, scheme) in (501..).zip(SignatureScheme::ALL) {
+        samples.push(format!(
+            "spq_scheme_message_handling_seconds_total{{scheme=\"{}\"}} {seconds}.000000000",
+            scheme.name()
         ));
     }
     for (kind, kind_name) in Message::KIND_NAMES.iter().enumerate() {
@@ -438,9 +457,9 @@ fn every_metric_has_a_help_and_a_type_line_before_its_samples() {
         assert!(index > first_sample, "{name} has no sample");
         num_metrics += 1;
     }
-    // 33 of every process, 8 new with the chain's and the messages', and 4 of the proofs and
+    // 33 of every process, 10 new with the chain's and the messages', and 4 of the proofs and
     // the interval syncs.
-    assert_eq!(num_metrics, 33 + 8 + 4);
+    assert_eq!(num_metrics, 33 + 10 + 4);
 }
 
 #[test]

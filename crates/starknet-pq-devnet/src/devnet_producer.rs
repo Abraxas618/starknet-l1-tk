@@ -148,6 +148,7 @@ impl DevnetProducer {
             head_header,
             block_intervals: chain_watch.block_intervals().clone(),
             messages: handle.message_stats(),
+            scheme_verifications: handle.scheme_verifications(),
             proof_checks: handle.proof_check_counts(),
             storage_file_bytes,
         })

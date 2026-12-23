@@ -28,6 +28,7 @@ use starknet_pq_net::service::{
     NodeEvent, NodeHandle, ServiceConfig, SyncState, TxStatus, start,
 };
 use starknet_pq_net::transport::{NoSessionAuth, dial};
+use starknet_pq_net::verification_stats::SchemeVerification;
 use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::candidate_book::{CandidateCap, CandidateRefreshSecs};
 use starknet_pq_p2p::config::{NodeConfig, ProducerConfig};
@@ -393,6 +394,16 @@ async fn transactions_and_blocks_relay_and_a_late_joiner_syncs() {
     assert_eq!((txs.num_received, txs.num_sent), (2, 0));
     // Handling a payload verifies its signature, which takes time.
     assert!(txs.handling_nanos > 0, "{txs:?}");
+    // Both signatures it verified are of the one scheme that signs here, SLH-BLAKE2s-128s.
+    let verifications = pool_node.scheme_verifications();
+    assert_eq!(
+        verifications.map(|verification| verification.num_signatures_verified),
+        [0, 2, 0, 0]
+    );
+    assert_eq!(
+        verifications.map(|verification| verification.handling_nanos > 0),
+        [false, true, false, false]
+    );
     // Every byte the pool node read of a kind, the producer wrote, to it or to another peer.
     let producer_stats = producer.message_stats();
     for (received, sent) in pool_node_stats.iter().zip(&producer_stats) {
@@ -403,6 +414,12 @@ async fn transactions_and_blocks_relay_and_a_late_joiner_syncs() {
     let observer_txs = observer.message_stats()[kind("Txs")];
     assert_eq!((observer_txs.num_received, observer_txs.num_sent), (1, 0));
     assert!(observer_txs.received_bytes < txs.received_bytes);
+    // Handling it executed the block, so its time is no measure of a signature.
+    assert_eq!(observer.metrics().await.unwrap().signatures_verified, 1);
+    assert_eq!(
+        observer.scheme_verifications(),
+        [SchemeVerification::default(); 4]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
