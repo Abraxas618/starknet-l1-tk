@@ -82,7 +82,7 @@ const network = {
   fee_params: { max_price: "10", min_price: "1" },
 };
 
-describe("parsers, on the shapes docs/DEVNET.md lists", () => {
+describe("response formats in docs/API.md", () => {
   it("read the network, with null for what a node does not know", () => {
     expect(parseNetwork(network)).toEqual({
       apiVersion: "0.2.0",

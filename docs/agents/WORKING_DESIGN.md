@@ -345,8 +345,8 @@ through them (`Executor::apply_block`, item 34):
       With checks on, the wallet waits for a pending change to activate before
       submitting outgoing transfers. After rollback the wallet reads the
       restored policy before selecting keys.
-    - **Signature schemes.** `spq_getNetwork.schemes` lists enabled numeric wire
-      IDs in strictly increasing order. Even a single scheme is a list. The
+    - **Signature schemes.** `spq_getNetwork.schemes` lists the enabled
+      scheme names in ascending wire order. Even a single scheme is a list. The
       network reports no preference or safety flags. Funded accounts cycle
       through the list, using their index within a scheme for key derivation.
     - **API.** `spq_getNetwork.tx_versions` lists accepted versions, currently
@@ -364,7 +364,7 @@ through them (`Executor::apply_block`, item 34):
       their maximum or zero for an empty list. Triplet `delay_level` and alert `level` use
       numeric wire tags throughout the API. Reading an unused address returns
       the initial policy with null `in_force` and creates no row.
-      See [the API](ACCOUNT_TX_DESIGN.md#44-the-api) and [RPC errors](../DEVNET.md).
+      See [the API](ACCOUNT_TX_DESIGN.md#44-the-api) and [RPC errors](../API.md#rpc-errors).
 
 35. **A block commits to the copy of each transaction it holds.** A transaction's
     hash covers the network ID and body. Each entry of a block's transaction list is the

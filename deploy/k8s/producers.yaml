@@ -1,7 +1,7 @@
 # The block producers: one StatefulSet, so each pod keeps its name (producer-0, producer-1, …)
 # and its volume across restarts, behind a headless Service that gives each pod a DNS name.
 # Each producer also serves the JSON-RPC API for wallets and explorers (POST /v0 and POST
-# /v0/submit, docs/DEVNET.md), and its pod has a second container, the miner that mines on it.
+# /v0/submit, docs/API.md), and its pod has a second container, the miner that mines on it.
 apiVersion: v1
 kind: Service
 metadata:

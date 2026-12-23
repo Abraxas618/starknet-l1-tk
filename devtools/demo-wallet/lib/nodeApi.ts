@@ -1,12 +1,10 @@
 /**
  * The node API as the wallet calls it: JSON-RPC 2.0 at `POST /v0`, and a submission alone at
- * `POST /v0/submit`, straight from the browser, with params by name. These are the methods `docs/DEVNET.md` lists under "The JSON-RPC API",
- * with the shapes and error codes given there: this file is the only place that knows the wire
- * format, with `networkSchemes.mjs` for the scheme names, which the devnet script shares. Fields
- * are snake_case on the wire. The node names a scheme, writes a logical key as a pair and gives
- * delay levels as numbers. The wallet holds a key's scheme, a
- * triplet's delay and an alert's level as their wire tags, the network's schemes as display
- * names, and a logical key as its slots.
+ * `POST /v0/submit`, straight from the browser, with params by name. See `docs/API.md` for
+ * request and response formats and error codes. The devnet script shares the scheme
+ * names in `networkSchemes.mjs`. Fields use snake_case. The node sends scheme names, logical
+ * key pairs and numeric delay levels. The wallet uses tags for each key's scheme, triplet
+ * delay and alert level, display names for network schemes and slots for logical keys.
  */
 
 import { CHAIN_WINDOW } from "./chain";

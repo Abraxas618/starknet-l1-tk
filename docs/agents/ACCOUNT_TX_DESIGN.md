@@ -619,7 +619,7 @@ including 0 for idle watchers. Both fields are otherwise absent.
 Alert levels and triplet `delay_level` fields are numeric
 [delay tags](#triplet-encoding), including in decoded block bodies.
 
-See the [RPC reference](../DEVNET.md) for request parameters, response fields
+See the [RPC reference](../API.md) for request parameters, response fields
 and admission errors.
 ### Configurable policy replacement in the pool
 

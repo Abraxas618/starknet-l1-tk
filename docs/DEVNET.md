@@ -17,12 +17,9 @@ given `--devnet`. Only with `--devnet` does it take the flags that set the netwo
 and can peer with it. Choose a distinct `--network` ID to isolate a devnet.
 `scripts/devnet.sh` passes `--devnet`.
 
-Testnet nodes using the previous gas limits need fresh data directories. The block
-limits and price bounds are part of genesis.
-
-Genesis funds a demo faucet and a simulator source. The transaction simulator
-(`spq-tx-simulator`, its own binary in its own crate, which the node does not link) funds its
-own workers from that source, signs their payments and tracks their balances and nonces. It
+Genesis funds the demo faucet (account 0) and simulator source (account 1) with 10 billion
+STRK each. The [transaction simulator](#simulator-workload) (`spq-tx-simulator`) funds its
+workers from that source, signs their payments and tracks their balances and nonces. It
 produces no blocks.
 
 The script also starts a late joiner and writes logs in `devnet-logs/`.
@@ -31,6 +28,7 @@ storage format and network settings when opening its database. Start each new
 chain with a fresh directory on every node. The run that starts a chain stamps the genesis
 block with its own time (`--genesis-timestamp`), which `DATA_DIR` keeps in the file
 `genesis-timestamp` for the runs that continue it.
+Use matching node and wallet builds. Block limits and price bounds are part of genesis.
 
 If startup reports `inconsistent stored chain`, stop the affected node and preserve its
 data directory for diagnosis. Restart only that node with an empty `--data-dir`, the same
@@ -95,8 +93,8 @@ writes when it restarts; until then its calls fail.
 
 It prints what it mines on, then a status line every `--status-secs`:
 `miner: hashes … | proofs accepted … refused … failed … | polls failed …`. With
-`--metrics-listen ADDR` it answers `GET /metrics` with the same figures ("Metrics", below). A
-producer with a data directory or a mining flag serves the two calls (below).
+`--metrics-listen ADDR` it answers `GET /metrics` with the same figures ("Metrics", below). See
+[the mining RPC reference](API.md#mining-rpc) for request and response formats.
 
 `scripts/devnet.sh 3` runs the network with such miners: every producer serves the mining calls
 on a port of its own (`BASE_PORT+40+i`) and writes its cookie to
@@ -144,11 +142,9 @@ rows reuse the space.
 
 ## The mining calls' port
 
-A `run` process with a data directory serves the mining calls for pool software on
-`127.0.0.1:9550` with no flag, as Bitcoin Core and Dogecoin Core serve their RPC on localhost,
-and `--mining-listen ADDR` moves them to `ADDR`; a process without `--data-dir` serves them only
-when a mining flag is given (design section 6.8). They are JSON-RPC at `POST /`, on a port of
-their own, behind HTTP basic authentication. A caller presents one of:
+With `--data-dir`, a node serves mining RPC on `127.0.0.1:9550` by default.
+Set `--mining-listen ADDR` to change the address. Without a data directory, supply a
+mining flag to enable the port. HTTP Basic authentication supports three options.
 
 - the cookie: the process writes `__cookie__:PASSWORD` to a file readable by its owner alone,
   with a password new at every start, and removes the file when it stops. Pool software on the
@@ -168,358 +164,23 @@ no credential, no cookie path and no data directory does not start. `spq-prover 
 these flags on to its node, which then serves the port as well; with none of them its node serves
 no mining calls, even with a data directory.
 
-The port serves the two mining calls, in Namecoin's fields, byte orders and error codes, and beside them `help` and `getnetworkinfo`. A request is one
-JSON object with `method`, positional `params` and `id`; its `jsonrpc` member may be `"2.0"`,
-`"1.0"`, anything else or absent, and a batch is refused. The answer always has `result`, `error` and `id`.
-
-- `createauxblock(address)`: a block candidate that pays `address`, written `0x` and 64
-  lowercase hex digits. On a stable head the producer refreshes its template on
-  request after one second, or sooner if a selected transaction leaves the pool.
-  A miner may still receive its previous candidate (design section 6.8).
-  The result has `hash`, `chainid`, `previousblockhash`, `coinbasevalue`,
-  `bits`, `height` and `target`, and `coinbasevaluebaseunits`, a field of this port's own. A
-  hash is the hex of its bytes in reversed order and `target`
-  the hex of the full target, least significant byte first, both without a prefix.
-  `coinbasevalue` is what the candidate credits its address in units of 10^-8 STRK, rounded
-  down, a whole number, which is the unit and the type pool software expects of the field;
-  `coinbasevaluebaseunits` is the same credit exactly, in base units, as a string of decimal
-  digits. One STRK is 10^18 base units. A block paying only the 1,000,000-base-unit
-  subsidy rounds down to zero in `coinbasevalue`. Read the string for the exact credit. With
-  `--mining-target-name _target` the target is answered under the name `_target` in place of
-  `target`: Namecoin Core answers that name and some pool software reads no other (Dogecoin
-  Core answers `target` by default, as this port does). Errors: -5
-  for a string that is no address, -10 when the node has no candidate (it is syncing, produces
-  no blocks or has stopped producing), -32603 for a credit that `coinbasevalue` cannot say in 64 bits, which is
-  a broken invariant: it takes about 1.8 x 10^11 STRK, and a network's parameters keep its
-  supply below that.
-- `submitauxblock(hash, auxpow)`: the proof of work for the candidate `hash`, as the hex of
-  Namecoin's `CAuxPow` serialization, read as loosely as Namecoin reads it in two things:
-  whatever the parent block hash is, and with the coinbase serialized with or without its
-  witness. A coinbase index other than 0 is refused, as Dogecoin refuses it, and so is a
-  part over its cap. The node stores and
-  relays the proof in one encoding of that layout, with the hash of the parent header there
-  and the coinbase without its witness. `true` when the block joins the chain, as the
-  new head; `false` when the proof fails its check, or passes and the block does not join the
-  chain (the node logs why). A candidate extends the head: once the head changes its hash is unknown. Errors: -10 while
-  the node is syncing, -8 for a hash that is not 64 hex digits or is of no candidate the node
-  holds, -22 for a proof that is not hex, is longer than 32,768 bytes or does not decode.
-
-- `help` or `help(command)`: the methods the port serves, as text, for pool software that asks
-  a node which calls it has. Without a command (or with an empty one) the usage line of every
-  method, one per line, under a `== Category ==` line as Bitcoin Core lists its own; with a
-  method's name, its usage line, an empty line and a sentence on what it does; with any other
-  name the text `help: unknown command: ` and the name, which is no error (Bitcoin Core's
-  answer). Errors: -1 for more than one parameter, -3 for a parameter that is not a string.
-- `getnetworkinfo`: the node's build and its connections, which pool software asks before it
-  takes work and refuses a node with none. Six fields of Bitcoin Core's answer: `version`
-  (the build's version as one number, `10000 * major + 100 * minor + patch`), `subversion`
-  (`/starknet-pq-devnet:MAJOR.MINOR.PATCH/`, in the form of Bitcoin's user agent; a node sends
-  it to no peer), `protocolversion` (the version of the peer protocol the node speaks),
-  `connections` (the connections to peers that are open, one whose handshake is not done
-  included, as Bitcoin Core counts its own), and `connections_in` and `connections_out`
-  (those the peers opened and those the node opened, which add up to `connections`). The
-  other fields of Bitcoin Core's answer are left out: the node has no value for them, and
-  `localrelay` is not published. Errors: -1 for
-  a call with a parameter, -32603 by a node that is stopping.
-
-The two mining calls are answered -1 with their usage for another number of parameters, -3 for
-a parameter that is not a string and -32603 by a node that is stopping; a method the port
-does not serve is answered -32601. A request body over 256 KiB is answered 413 without a body.
-The port closes connections beyond the 256 served at once without an HTTP response.
-At shutdown, active calls share a 30-second grace period. Losing the response does not undo a submitted block.
-A connection is closed without an answer when a request's head has not
-come within 30 seconds of its opening or of the answer before, or the body within 30 seconds
-of the head, so pool software that keeps a connection open and calls less often than that
-connects again. The port speaks HTTP/1.1. An error's HTTP status is
-Bitcoin Core's (404 for an unknown method, 400 for a batch or an object that is no call, 500 otherwise),
-and 200 for the error of a call that says it is JSON-RPC 2.0, whose answer also has `"jsonrpc":"2.0"`.
-
-```bash
-curl --user "$(cat DATA_DIR/.cookie)" --data-binary \
-  '{"id":1,"method":"createauxblock","params":["0x<64 hex digits>"]}' http://127.0.0.1:PORT/
-```
+See the [mining RPC reference](API.md#mining-rpc) for requests, responses and errors.
+The server accepts 256 connections at once. It closes excess connections and connections
+that take over 30 seconds to send the next request headers or another 30 seconds to send
+the body. Active calls share a 30-second shutdown grace period. A submitted block can
+take effect even if the connection closes before the response arrives.
 
 ## The JSON-RPC API
 
-With `--api-listen ADDR` a process serves the node's API for wallets and explorers on `ADDR`
-(`crates/starknet-pq-api`; its design is the "RPC API" part of the implementation design, which
-is not published).
-`API_PORT=9545 scripts/devnet.sh` gives it to the first producer. It is JSON-RPC 2.0 with
-parameters by name on two paths. `POST /v0/submit` takes `spq_submitTransaction`, one call per
-request and never in a batch (`SUBMISSION_BATCH`, 35, even for a batch of one). `POST /v0` takes
-every other method, alone or in batches of up to 50 calls. A method sent on the other path is
-refused with `WRONG_PATH` (34), whose `path` names the one that serves it. Submissions have a
-path of their own because each costs a signature check: a load balancer in front can limit them
-per client apart from the reads, and one request is one submission. The default 1 MiB HTTP limit
-covers the entire request, including a batch. Larger requests receive HTTP 413. Each hex
-transaction must also fit the protocol byte limit or the call returns `-32602`.
+Run `API_PORT=9545 scripts/devnet.sh` to serve the [node API](API.md) on the first
+producer at `http://127.0.0.1:9545/v0`. For a single node, use `--api-listen ADDR`.
+Check [readiness](API.md#health) at `GET /health`.
 
-The default 4 MiB response limit also covers the entire batch. If several
-`spq_getBlock` calls together exceed it (`-32011`), split the batch. If a single
-response is too large (`-32008`), request fewer optional fields.
+The API accepts unauthenticated requests and allows browser requests from any origin.
+For public access, terminate TLS at a load balancer and rate-limit reads and submissions
+separately.
 
-`GET /health` reports readiness for load balancers. It returns 200 (`ok`) when the node is
-synced, its head is the best block it stores and at least one connected peer has opted into
-transaction relay in its handshake. Otherwise it returns 503 with the first applicable
-`status` in that order (`syncing`, `head_behind`, `no_pool_peer`). The response includes
-`head_height` as a decimal string and `peers` counting all connections. A stopped node
-returns 503 with just `{"status":"stopped"}`. A standalone node still serves `POST /v0`.
-
-The API is not authenticated, and it answers a browser's CORS preflight for any
-origin, so a web page can call it: give it a public address only behind a load balancer that
-ends TLS and limits clients.
-
-```
-curl -s -H 'Content-Type: application/json' http://127.0.0.1:9545/v0 \
-    -d '{"jsonrpc":"2.0","id":1,"method":"spq_getHead"}'
-```
-
-Hashes and addresses are `0x` and 64 lowercase hex digits, and byte strings are `0x` and
-lowercase hex. An integer wider than 32 bits is a decimal string with no sign and no leading
-zero, since a JSON number is exact only up to 2^53 in most clients: amounts and prices, which
-are 128 bits, and heights, times, counts of seconds, nonces, gas and the network ID, which are
-64 bits. An integer of 32 bits or fewer is a JSON number: a version, a threshold, a position,
-an index or a delay level. A signature scheme is a name in snake case. A
-parameter takes the form a result gives, so a height in `block_id` is a decimal string.
-For `spq_getHead` and `spq_getNetwork`, omit `params` or send `{}` or `[]`. Nonempty parameters return `-32602`.
-
-`spq_getHead` answers the head itself. `spq_getAccount` and `spq_getTransactionStatus` name the
-head they were made at, and take an optional `at`, a block hash: they fail with `HEAD_MOVED` if
-the head is another block. `spq_getNetwork` and `spq_getBlock` name no head and take no `at`.
-
-| Method | Parameters | Result |
-|---|---|---|
-| `spq_getNetwork` | none | `api_version`, `network_id`, `genesis_hash`, `schemes`, `tx_versions`, `block_interval_seconds`, `max_future_timestamp_seconds`, `funded_accounts`, `node_commit`, `fee_params` and `delay_params` |
-| `spq_getHead` | none | `hash`, `height`, `timestamp` |
-| `spq_getForks` | optional pair `from_height`, `to_height` | `head`, `current`, `blocks`, `older_height`, `newer_height`, `truncated` |
-| `spq_getAccount` | `address`, optional `at` and `include_watcher_delay_level` | `head`, `address`, `exists`, `balance`, `nonce`, `policy_state`, `alert` and optional `watcher_delay_level` and `watcher_alert_levels` |
-| `spq_submitTransaction` | `transaction`: the canonical encoding, as hex | `hash`, and `status`: `pool` or `included` |
-| `spq_getTransactionStatus` | `hash`, `at` | `head` and `inclusion`. A transaction outside the current chain returns `inclusion: null` and no other fields besides `head`. An inclusion gives `hash`, `height`, zero-based `position` and `depth`. The separate `delayed` field is null unless this transaction requested a delayed transfer. Otherwise it gives `release_at`, `outcome`, `reason` and `release_block` as described below. |
-| `spq_getBlock` | `block_id`, a string (hash, height in decimal or `"latest"`), optional `bodies`, `releases` and `raw` flags | `hash`, `height`, `parent_hash`, `timestamp`, `gas_used`, `reward_address`, `difficulty_target` (compact target as eight hex digits prefixed with `0x`), `tx_list_commitment`, `release_commitment` and `tx_entries`. An unknown block returns `null`. |
-
-**Forks.** Supply both heights as decimal strings for an inclusive range of 1 to 256
-heights, for example `{"from_height":"200","to_height":"300"}`. A missing bound, reversed
-range or larger request returns `-32602` (`Invalid params`) with the reason in `error.data`.
-Omit both for the latest 20 heights (or back to genesis), including taller competing
-branches. An explicit range applies to both chains and may extend above the head.
-
-One read returns the head hash and height, the current chain in ascending height order
-(`current`) and up to 64 stored competing blocks in ascending height then hash order
-(`blocks`). Both lists contain only `height`, `hash` and `parent_hash`. Known-invalid
-blocks are excluded. Competing blocks may still await state validation. `truncated` is
-true if more competing blocks matched. The nearest heights with competing blocks below
-and above the requested interval are `older_height` and `newer_height`, each null if
-there is none. These refer to the whole interval even when the result is truncated.
-
-Match the head hash before combining reads. The competing blocks can change even at the
-same head. Use `spq_getBlock` by hash for details. This snapshot covers only this node's
-view and cannot establish which branch was previously current.
-
-**Network.** `schemes` and `tx_versions` give what is enabled in ascending wire order.
-Version 1 is supported. The schemes are `slh_dsa_sha2_128s`, `slh_blake2s_128s`,
-`slh_blake2s_128f` and `slh_dsa_sha2_128f`, in that order. With `k` schemes, index `i` of
-scheme position `j` is funded when `i * k + j < funded_accounts`. Devnet genesis
-funds the demo faucet at position 0 and the simulator source at 1 with 10 billion STRK each.
-`node_commit` is
-null unless built with `SPQ_NODE_COMMIT`. `fee_params` gives `min_price` and `max_price`
-as decimal strings in base units per gas. Both presets default to `100000000000` and
-`1300000000000000` (0.0000001 and 0.0013 STRK per gas). Alerts have no maximum.
-Each block has 4,096 transaction slots and 450,000,000 inclusion gas. Releases use
-no slots and have a separate 450,000,000 gas budget in `delay_params.block_release_gas_limit`.
-See [gas pricing](agents/GAS_PRICING.md).
-
-**Delay levels.** Policies in force and proposals, including those decoded by
-`spq_getBlock`, use the numeric [delay tag](agents/ACCOUNT_TX_DESIGN.md#triplet-encoding)
-in each triplet's `delay_level`. Transfer rows allow 0–8 and policy change rows allow 0–11.
-An `alert` action sets `level` to 3–9 or clears it with 0. For example, `{"level":3}`
-indicates a two-hour alert.
-
-| Level | Duration |
-|---|---|
-| 0 | No delay |
-| 1, 2 | 10, 30 minutes |
-| 3, 4 | 2, 6 hours |
-| 5, 6, 7 | 1, 2, 4 days |
-| 8, 9, 10, 11 | 1, 2, 4, 8 weeks |
-
-**Account.** The `policy_state` object always includes `in_force`,
-`pending_change` and `history_watchers`. When resolving a change requires history,
-`history_watchers` lists all watchers of this account's stored authorizing
-policy in policy order, including idle ones. Otherwise it is empty. After a
-change takes effect, this list can still refer to the previous policy.
-
-To estimate gas, start with the sender's `history_watchers`. If a guardian
-signs, include the guardian account's own `policy_state.history_watchers`.
-For transfers and policy changes, also include the sender's `in_force.watchers`
-for current delay checks. Count each address once across all these lists and apply the
-[per-watcher charge](agents/GAS_PRICING.md#inclusion-gas).
-
-`in_force` is null while the account is on the network's initial policy,
-which no row stores: one key, the one whose hash is the address, signs transfers and policy
-changes alone with no delay; the account has no guardian or watchers, can act as a guardian
-with that key's signature, and cannot publish an alert. A stored policy contains `keys`,
-`transfer_triplets`, `change_policy_triplets`, `guardian`, `watchers`,
-`threshold_as_guardian` and `threshold_as_watcher`. Each logical key is a pair: its first
-public key, then its second or null for none; a public key has `scheme` and `public_key`. A triplet
-contains `guardian_required`, `owner_threshold` and `delay_level`. A null role threshold disables
-that role.
-
-A pending change blocks outgoing transfers. It has `triplet_index`, `proposed_policy`,
-`requested_at`, `own_due_at` and `expected_activation_at`. The last field
-includes eligible watcher raises known at this head. Once active, the proposal
-appears in `in_force` and `pending_change` is null. The account's own `alert` is
-null when cleared or inactive. Otherwise it contains the numeric `level` and `level_set_at`.
-
-Set `include_watcher_delay_level` to `true` for two fields at the same head as the account.
-
-- `watcher_alert_levels` lists the current levels in `policy_state.in_force.watchers`
-  order, with 0 for each idle watcher and `[]` for a policy without watchers.
-- `watcher_delay_level` is the maximum of those levels, or 0 if none is active.
-
-For example, `[0, 4, 3]` gives a watcher delay level of 4 (six hours). The account's
-own alert counts only if it watches itself. Omitting the flag or setting it to
-`false` omits both fields and avoids extra watcher reads.
-
-**Block.** A known block with no stored transaction list returns an internal error
-(`-32603`). The header's `gas_used` sums transaction gas. Releases use a separate budget.
-A block with only releases has an empty `tx_entries` list and zero `gas_used`.
-Total fees depend on each transaction's gas and signed `price`. The response omits per-transaction gas.
-
-By default each entry gives `tx_hash` and `signer_keys_hash`.
-These two 32-byte values let a client reconstruct `tx_list_commitment`
-([working design, item 35](agents/WORKING_DESIGN.md)). With `bodies=true` or
-`raw=true`, the ordered arrays `sender_signers` and `guardian_signers` replace
-`signer_keys_hash`. Both arrays appear even when one is empty or the body
-is missing. Each signer has `scheme` and `public_key`. The `releases`
-flag is independent.
-
-- `bodies` adds `body` per entry. It includes `version`, `sender`, `nonce`, `price`,
-  nullable `metadata` and `action`, the action's name. A `transfer` adds
-  `triplet_index` and `transfers`. A `change_policy` adds `triplet_index` and
-  `proposed_policy`, a policy as the account gives it. An `alert` adds `level`. An
-  unavailable body is `null`.
-  For a known transfer on the canonical chain, `effect` appears beside `body`.
-  It is `paid` for immediate payment or `delayed` for a queued transfer, even
-  after release. Other entries omit it. Only transaction status gives the schedule.
-- `releases` returns final `tx_hash` and `outcome` pairs in commitment order.
-  A reschedule updates status only. The list is empty at genesis and null off chain.
-- `raw` adds `raw_header`, `raw_bodies` in transaction order and `raw_aux_pow`
-  (null at genesis). An unavailable body has a null slot. The signing hash
-  uses the little-endian network ID followed by the encoded body under
-  `SNPQ/TX/v0`. Submission also needs the two authorization lists.
-
-`pool` means local admission. A peer may disconnect before it fetches the signed bytes.
-Keep those bytes until the transaction is included, you replace it or the nonce is spent.
-Retry the same bytes through another healthy endpoint when possible. An exact retry on a
-node that still has the transaction in its pool returns `pool` without announcing it again.
-The transaction hash covers the body alone.
-If the authorization changes for a pooled transaction, the node checks
-the new copy and replaces a stale one when the new copy is valid and fits.
-If submission completes a block that joins the current chain, it returns `included`.
-
-A replacement may reuse its sender's pool slot and bytes. It cannot evict another
-sender. The pool counts the full signed transaction and accepts an exact fit.
-If the replacement exceeds the byte limit, the node returns `POOL_FULL` (24)
-and keeps the original transaction. After a successful replacement, the node
-does not restore the old transaction if the replacement later fails. Resubmitting
-the old transaction subjects it to the usual admission and replacement rules.
-
-A transaction refusal carries a code, a symbolic message and any details in the table below.
-An invalid transaction parameter, including malformed or oversized hex, gives `-32602`
-(`Invalid params`) without `data`. Decoding valid hex can identify a duplicate
-signer (3), incorrect signature order (4) or an invalid account policy (18).
-Other decoding failures give code 1 without `data`.
-Internal failures, including shutdowns and inconsistent node
-state, give `-32603` (`Internal error`) without `data`. The node logs the cause. A wallet
-should check for inclusion after a submission returns an internal error.
-
-| Code | Name | `data` |
-|---|---|---|
-| 1 | `MALFORMED_TRANSACTION` |  |
-| 2 | `INVALID_SIGNATURE` | `role`, `signature_index` |
-| 3 | `DUPLICATE_SIGNER` | `role`, `signature_index` |
-| 4 | `INVALID_SIGNATURE_ORDER` | `role`, `signature_index` |
-| 5 | `SIGNATURE_COUNT_MISMATCH` | `role`, `expected`, `actual` |
-| 6 | `UNAUTHORIZED_KEY` | `role`, `signature_index` |
-| 7 | `WRONG_SIGNATURE_SCHEME` | `role`, `signature_index` |
-| 8 | `ROLE_DISABLED` | `role` |
-| 9 | `INVALID_TRIPLET_INDEX` |  |
-| 10 | `NONCE_TOO_LOW` | `expected_nonce` |
-| 11 | `NONCE_TOO_HIGH` | `expected_nonce` |
-| 12 | `INSUFFICIENT_FUNDS` |  |
-| 13 | `PRICE_ABOVE_MAXIMUM` |  |
-| 14 | `ARITHMETIC_OVERFLOW` |  |
-| 16 | `ZERO_TRANSFER_AMOUNT` |  |
-| 17 | `TRANSFER_BLOCKED` |  |
-| 18 | `INVALID_ACCOUNT_POLICY` |  |
-| 19 | `CHANGE_DELAY_LONGER_THAN_PENDING` |  |
-| 20 | `CHANGE_REPLACEMENT_TOO_EARLY` | `replacement_allowed_at` |
-| 21 | `INVALID_ALERT_LEVEL` |  |
-| 22 | `ALERT_LEVEL_UNCHANGED` |  |
-| 23 | `ALERT_LOWERING_TOO_EARLY` | `lowering_allowed_at` |
-| 24 | `POOL_FULL` |  |
-| 26 | `REPLACEMENT_UNDERPRICED` | `pool_tx_hash` |
-| 27 | `REPLACEMENT_NOT_ALLOWED` | `pool_tx_hash` |
-| 28 | `HEAD_MOVED` | `head` |
-| 29 | `SELF_TRANSFER` |  |
-| 30 | `DUPLICATE_RECIPIENT` |  |
-| 31 | `INVALID_RECIPIENT_ORDER` |  |
-| 33 | `PRICE_BELOW_MINIMUM` |  |
-| 34 | `WRONG_PATH` | `path` |
-| 35 | `SUBMISSION_BATCH` |  |
-
-A transfer accepts zero to 16 recipients. Sign an empty list to advance the nonce
-without paying anyone. Inclusion still charges the fee and a delayed transfer still
-enters the queue. For payments, combine amounts for the same address and sort by
-address bytes before signing. The node checks for zero amounts (16), then the sender
-anywhere in the list (29), then the first adjacent pair that is equal (30) or descending (31).
-
-An empty data column means the error omits `data`. Roles are `owner`, `guardian`
-or `watcher`. Signature indices are zero-based within a role. Both
-`replacement_allowed_at` and `lowering_allowed_at` are inclusive Unix timestamps.
-Code 19 compares base delays on chain. Codes 26 and 27 always include
-`pool_tx_hash`, the hash of the sender's transaction in the local pool at refusal.
-
-All bids must meet the minimum. Transfers and policy changes must also stay at or below the maximum. Either price error (13 or 33) takes
-precedence over signature and replacement errors. A disabled scheme takes
-precedence over an invalid signature. Signing for a different network
-changes the hash and fails signature verification.
-
-Submission reports placement at that moment. An absent inclusion cannot
-tell a client whether the node still holds the transaction.
-
-For delayed transfers, `release_at` is the last scheduled time in Unix seconds. While pending,
-`outcome`, `reason` and `release_block` are null. After processing, `outcome` is `released`
-for payment or `dropped` with reason `canceled` or `insufficient_funds`. Only a dropped
-transfer has a non-null reason. The final `release_block` contains `hash`, `height` and
-`depth`. Both depths count from the named block through the same head, inclusive.
-
-To reconstruct `release_commitment`, use the ordered `releases` array. Each leaf payload
-is the original 32-byte `tx_hash` followed by one byte, `0x00` for `released` or `0x01`
-for `dropped`. Both drop reasons have the same tag. Use the transaction tree shape
-with the `SNPQ/RELEASE-LIST/{LEAF,NODE,EMPTY}/v0` tags. With no final outcome, including
-a block that only reschedules payments, the root is the empty-list hash.
-
-The local `block_releases` row keeps every examined hash and its effect so a disconnect
-can undo status changes. Each entry takes 33 bytes, or 41 with a rescheduled deadline.
-The queue holds the sender and cancel count while a transfer waits. The
-`transfer_status` request uses nine bytes for the tag and initial deadline.
-A policy change prevents payment immediately. The delayed outcome stays
-`null` until a release block records the cancellation. Then `outcome` is
-`dropped`, `reason` is `canceled` and `release_block` identifies that block.
-
-**Use fresh data directories on all nodes.** The unreleased storage format stays at
-version 1. An older database can pass the startup check and then fail when
-reading release or status entries or disconnecting a block. Start with a fresh
-development chain for this layout.
-
-Genesis funds addresses derived from the original public keys. The initial
-policy permits immediate owner-only transfers and changes. Its guardian
-threshold is one and watcher authority starts disabled. All deadlines use
-exact seconds. An account may opt into issuing alerts, follow up to six
-watchers and set separate triplets for transfers and changes.
-The node accepts transaction version 1, speaks peer protocol 1 and uses storage
-format 1. Run matching builds of the nodes and wallets.
+## Simulator workload
 
 Worker indices are local to each simulator. In the default mixed workload, even workers pay immediately.
 The simulator installs a policy on odd workers
@@ -545,12 +206,6 @@ can cover its inclusion fee. At release, the first payment settles and the overd
 fails for insufficient funds (`spq_releases_total{effect="dropped_insufficient_funds"}`).
 The simulator resumes sending from the account once both requests leave the queue.
 
-To issue an alert, install a policy with a positive `threshold_as_watcher`.
-A follower must name this address in its own `watchers`. Upload an alert
-with a level from 3 through 9. It persists until the watcher changes it.
-A decrease or clear (level 0) requires waiting the current level's duration
-from `level_set_at`. Any strict increase takes effect immediately.
-
 ### Configure a simulator
 
 Give each concurrent simulator on a network a unique, stable `--simulator-id`
@@ -558,7 +213,7 @@ Give each concurrent simulator on a network a unique, stable `--simulator-id`
 same source key, or none, reuses the same addresses. The
 shared genesis source pays 16 distributors per instance 1,000,000 STRK each. Each
 funds up to 16 missing workers per batch with 1,000 STRK per worker. Workers start at nonce zero. They never
-spend from the demo faucet. Use a fresh chain when switching to this genesis.
+spend from the demo faucet.
 
 Anyone can derive the keys of the source, the distributors and the workers from public values.
 With `--source-key-file FILE` the simulator reads the source's private key from a file, as

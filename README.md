@@ -86,7 +86,8 @@ take several minutes on a laptop:
 cd prover && cargo nextest run --workspace --all-targets --locked --run-ignored all
 ```
 
-See [`docs/DEVNET.md`](docs/DEVNET.md) for more on running a devnet.
+See the [devnet guide](docs/DEVNET.md) for setup and the [node API reference](docs/API.md)
+for wallet, explorer and mining calls.
 
 ## Repository layout
 

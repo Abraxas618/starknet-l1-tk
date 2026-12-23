@@ -1,7 +1,7 @@
 /**
  * Faults the wallet can put in a transfer on purpose, with its checks off, to see how the node
  * answers a transaction it must not take, and the answer the node's admission rules give for
- * each (`docs/DEVNET.md`, the API's errors).
+ * each (`docs/API.md`, the API's errors).
  *
  * The RPC checks the encoding, body and signatures. Admission checks the nonce,
  * selected policy row, pending changes, balance and any competing submission.

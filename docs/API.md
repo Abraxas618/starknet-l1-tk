@@ -1,0 +1,286 @@
+# Node API
+
+| Endpoint | Request |
+|---|---|
+| `POST /v0` | One JSON-RPC 2.0 read or a batch of up to 50 reads |
+| `POST /v0/submit` | One `spq_submitTransaction` call, outside a batch |
+| `GET /health` | [Node readiness](#health) |
+| `POST /` on the mining port | One [mining RPC](#mining-rpc) call, authenticated by default |
+
+## Wallet and explorer RPC
+
+Send named parameters and `Content-Type: application/json`. No authentication is required.
+To read the head of a [local node](DEVNET.md#the-json-rpc-api), run
+
+```sh
+curl -s http://127.0.0.1:9545/v0 -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"spq_getHead"}'
+```
+
+| Method | Required parameters | Optional parameters |
+|---|---|---|
+| [`spq_getNetwork`](#spq_getnetwork) | — | — |
+| [`spq_getHead`](#spq_gethead) | — | — |
+| [`spq_getAccount`](#spq_getaccount) | `address` | `at`, `include_watcher_delay_level` |
+| [`spq_submitTransaction`](#spq_submittransaction) | `transaction` | — |
+| [`spq_getTransactionStatus`](#spq_gettransactionstatus) | `hash` | `at` |
+| [`spq_getBlock`](#spq_getblock) | `block_id` | `bodies`, `releases`, `raw` |
+| [`spq_getForks`](#spq_getforks) | — | `from_height` and `to_height` together |
+
+For `spq_getNetwork` and `spq_getHead`, omit `params` or send `{}` or `[]`. Boolean flags default
+to `false`. Error 34 names the correct path. Error 35 rejects even a one-item submission batch.
+The default size limits are 1 MiB per request and 4 MiB per response, including the entire batch.
+An oversized request returns HTTP 413. Split a batch on `-32011` or request fewer fields on `-32008`.
+
+| Value | JSON encoding |
+|---|---|
+| Hash or address | `0x` followed by 64 lowercase hex digits |
+| Bytes | `0x` followed by lowercase hex pairs |
+| Amount, price, gas, height, depth, nonce, time, duration, network ID | Unsigned decimal string without leading zeros. Timestamps use Unix seconds. One STRK is 10¹⁸ base units. |
+| Transaction version, threshold, position, index, delay level | JSON integer. Positions and indices start at zero. |
+
+### spq_getNetwork
+
+Identify the chain by `network_id` and `genesis_hash`. Other fields describe the build and network rules.
+
+| Fields | Meaning |
+|---|---|
+| `api_version`, `node_commit` | API version string and build commit (null if unavailable) |
+| `schemes`, `tx_versions` | Enabled signature schemes in wire order and accepted transaction versions (`[1]`) |
+| `block_interval_seconds`, `max_future_timestamp_seconds` | Target block interval and maximum timestamp lead over the node's clock |
+| `funded_accounts` | Count of funded genesis accounts as a decimal string, or null when unavailable |
+| `fee_params.min_price`, `fee_params.max_price` | Inclusive bounds in base units per gas. Alerts have no upper bound. |
+| `delay_params.block_release_gas_limit` | Separate gas budget for processing delayed transfers in each block |
+
+Scheme order is `slh_dsa_sha2_128s`, `slh_blake2s_128s`, `slh_blake2s_128f`, `slh_dsa_sha2_128f`.
+With `k` enabled schemes, index `i` of scheme `j` in the returned list is funded when
+`i * k + j < funded_accounts`. See [gas pricing](agents/GAS_PRICING.md) for block limits and fees.
+
+### spq_getHead
+
+Returns the current block's `hash`, `height` and `timestamp`. To read several accounts or
+transaction statuses at one head, pass its hash as `at` on each call. These reads return
+`head` with `hash` and `height`. On `HEAD_MOVED` (28), restart the reads at the new head.
+
+### spq_getAccount
+
+Returns `head`, `address`, `exists`, `balance`, `nonce`, `policy_state` and `alert`.
+An address without a record has `exists: false`, zero balance and zero nonce.
+
+| Field | Meaning |
+|---|---|
+| `policy_state.in_force` | Active policy, or null for the initial policy. The initial key can transfer, change policy and act as a guardian immediately. It cannot publish alerts. |
+| `policy_state.pending_change` | Null or a proposal with `triplet_index`, `proposed_policy`, `requested_at`, `own_due_at` and `expected_activation_at`. `own_due_at` uses the selected row's delay. `expected_activation_at` includes eligible watcher increases. A pending change blocks outgoing transfers. |
+| `policy_state.history_watchers` | All watchers of the authorizing policy in order, including idle ones, when a change requires history. Otherwise `[]`. These can differ from the active watchers. |
+| `alert` | This account's own alert, `{level, level_set_at}`, or null when inactive. |
+
+A policy has `keys`, `transfer_triplets`, `change_policy_triplets`, `guardian`, up to six `watchers`,
+`threshold_as_guardian` and `threshold_as_watcher`. Each key is a pair of public keys
+(`scheme` and `public_key`) with a nullable second entry. Each triplet specifies
+`guardian_required`, `owner_threshold` and `delay_level`. A null role threshold disables that role.
+
+Set `include_watcher_delay_level` to `true` for two extra fields at the same head.
+By default the node omits both and skips these watcher reads.
+
+| Field | Example | Meaning |
+|---|---|---|
+| `watcher_alert_levels` | `[0, 4, 3]` | One level per `in_force.watchers` entry in policy order, including idle watchers. Empty without watchers. |
+| `watcher_delay_level` | `4` | Highest of these levels, or 0 for an empty list. Here the minimum wait is six hours. |
+
+The account's own alert counts only if it watches itself. For a transfer, use the higher
+of the selected triplet's `delay_level` and `watcher_delay_level` to estimate the wait at inclusion.
+
+For [watcher gas](agents/GAS_PRICING.md#inclusion-gas), count distinct addresses across
+the sender's `history_watchers`, the signing guardian's `history_watchers` and, for transfers
+and policy changes, the sender's active `watchers`. Include idle watchers.
+
+#### Delay levels
+
+| Level | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Wait | None | 10 min | 30 min | 2 h | 6 h | 1 d | 2 d | 4 d | 1 wk | 2 wk | 4 wk | 8 wk |
+
+Transfers allow levels 0–8 and policy changes 0–11. Set an alert with `level` 3–9 or clear
+it with 0. Increases apply immediately. Lowering or clearing requires the current level's
+duration to have elapsed since `level_set_at`. Alerts persist until changed.
+
+### spq_submitTransaction
+
+Send `transaction` as the [encoded transaction](agents/ACCOUNT_TX_DESIGN.md#policy-transaction-encoding)
+in hex, including both authorization lists. The signing hash covers the little-endian
+network ID followed by the encoded body under `SNPQ/TX/v0`. The same hash identifies
+the transaction across different authorizations.
+
+A transfer accepts 0–16 recipients. Combine payments by address, exclude the sender and
+sort by ascending address bytes. Amounts must be positive. An empty transfer advances
+the nonce, pays the fee and follows the same delay rules.
+
+Returns `hash` and `status`. `included` means the transaction is on the current chain.
+`pool` means local admission. Keep the signed bytes until inclusion, replacement or nonce
+consumption. A node that already holds the same bytes returns `pool` without reannouncing
+them. You can retry through another node.
+
+A replacement can reuse only its sender's pool slot and bytes. A `POOL_FULL` refusal leaves
+the original in place. If an accepted replacement later fails, resubmit the original
+if needed. An updated authorization for the same hash must pass verification and fit.
+
+### spq_getTransactionStatus
+
+Returns `head` and `inclusion`. A null `inclusion` means the transaction is outside the
+current chain. Pool membership is unknown and `delayed` is omitted.
+
+An inclusion contains the block's `hash`, `height`, `depth` and the transaction's `position`.
+For an included transaction, `delayed` is null unless the transfer entered the queue.
+A queued transfer reports `release_at` (the latest scheduled timestamp) and these fields.
+
+| State | `outcome` | `reason` | `release_block` |
+|---|---|---|---|
+| Waiting | null | null | null |
+| Paid | `released` | null | `hash`, `height`, `depth` |
+| Dropped | `dropped` | `canceled` or `insufficient_funds` | `hash`, `height`, `depth` |
+
+Depth counts blocks from the named block through the returned head, inclusive.
+A policy change prevents payment immediately. Cancellation appears when a release
+block processes the transfer.
+
+### spq_getBlock
+
+Pass a block hash, decimal height string or `"latest"` as `block_id`. An unknown block
+returns null. The result contains `hash`, `height`, `parent_hash`, `timestamp`, `gas_used`,
+`reward_address`, `difficulty_target` (`0x` and eight hex digits), `tx_list_commitment`,
+`release_commitment` and `tx_entries`. `gas_used` excludes releases.
+A known block with a missing transaction list returns `-32603`.
+
+Each entry has `tx_hash` and `signer_keys_hash`. Either `bodies` or `raw` replaces
+`signer_keys_hash` with ordered `sender_signers` and `guardian_signers` arrays of public keys.
+
+| Flag | Additional fields |
+|---|---|
+| `bodies` | Each entry gets `body` (null if unavailable). A canonical transfer also has `effect` of `paid` or `delayed` at inclusion, even after release. |
+| `releases` | Final `tx_hash` and `outcome` pairs in [commitment order](agents/ACCOUNT_TX_DESIGN.md#43-the-header-and-the-block-hash). Excludes reschedules. Empty at genesis and null off the current chain. |
+| `raw` | `raw_header`, ordered `raw_bodies` with null slots for unavailable bodies, and `raw_aux_pow` (null at genesis). |
+
+To verify `release_commitment`, use the transaction tree shape with
+`SNPQ/RELEASE-LIST/{LEAF,NODE,EMPTY}/v0` tags. Each leaf contains the original 32-byte
+`tx_hash` followed by `0x00` for `released` or `0x01` for `dropped`.
+
+A decoded body has `version`, `sender`, `nonce`, `price`, nullable `metadata` and `action`.
+A `transfer` adds `triplet_index` and `transfers` (each with `recipient` and `amount`).
+A `change_policy` adds `triplet_index` and `proposed_policy`. An `alert` adds `level`.
+
+### spq_getForks
+
+Omit both bounds for the latest 20 heights, including taller competing branches.
+An explicit inclusive range covers 1–256 heights on all branches and may extend above the head.
+
+Returns `head`, the current chain in ascending order (`current`) and up to 64 competing
+blocks sorted by height then hash (`blocks`). Both lists contain `height`, `hash` and
+`parent_hash`. Known-invalid blocks are excluded. Competitors may still await validation
+and can change at the same head.
+
+A missing bound, reversed range or range above 256 heights returns `-32602` with the
+reason in `error.data`. `truncated` indicates more matches. `older_height` and `newer_height`
+give the nearest competing heights outside the interval, or null on either side with none.
+
+## RPC errors
+
+Use `error.code` to handle failures. `error.message` names the error. A blank cell
+means `error.data` is absent. Signature indices start at zero within each `role`
+(`owner`, `guardian` or `watcher`). Retry timestamps are inclusive.
+
+Malformed or oversized transaction hex returns `-32602` without `data`. Invalid transaction
+bytes return 1, 3, 4 or 18. After `-32603` (internal error) on submission, check inclusion
+before retrying. Price errors precede signature and replacement errors. Code 19 compares
+base delays. Codes 26 and 27 identify the competing transaction in the local pool.
+
+| Code | Message | `data` |
+|---|---|---|
+| 1 | `MALFORMED_TRANSACTION` |  |
+| 2 | `INVALID_SIGNATURE` | `role`, `signature_index` |
+| 3 | `DUPLICATE_SIGNER` | `role`, `signature_index` |
+| 4 | `INVALID_SIGNATURE_ORDER` | `role`, `signature_index` |
+| 5 | `SIGNATURE_COUNT_MISMATCH` | `role`, `expected`, `actual` |
+| 6 | `UNAUTHORIZED_KEY` | `role`, `signature_index` |
+| 7 | `WRONG_SIGNATURE_SCHEME` | `role`, `signature_index` |
+| 8 | `ROLE_DISABLED` | `role` |
+| 9 | `INVALID_TRIPLET_INDEX` |  |
+| 10 | `NONCE_TOO_LOW` | `expected_nonce` |
+| 11 | `NONCE_TOO_HIGH` | `expected_nonce` |
+| 12 | `INSUFFICIENT_FUNDS` |  |
+| 13 | `PRICE_ABOVE_MAXIMUM` |  |
+| 14 | `ARITHMETIC_OVERFLOW` |  |
+| 16 | `ZERO_TRANSFER_AMOUNT` |  |
+| 17 | `TRANSFER_BLOCKED` |  |
+| 18 | `INVALID_ACCOUNT_POLICY` |  |
+| 19 | `CHANGE_DELAY_LONGER_THAN_PENDING` |  |
+| 20 | `CHANGE_REPLACEMENT_TOO_EARLY` | `replacement_allowed_at` |
+| 21 | `INVALID_ALERT_LEVEL` |  |
+| 22 | `ALERT_LEVEL_UNCHANGED` |  |
+| 23 | `ALERT_LOWERING_TOO_EARLY` | `lowering_allowed_at` |
+| 24 | `POOL_FULL` |  |
+| 26 | `REPLACEMENT_UNDERPRICED` | `pool_tx_hash` |
+| 27 | `REPLACEMENT_NOT_ALLOWED` | `pool_tx_hash` |
+| 28 | `HEAD_MOVED` | `head` |
+| 29 | `SELF_TRANSFER` |  |
+| 30 | `DUPLICATE_RECIPIENT` |  |
+| 31 | `INVALID_RECIPIENT_ORDER` |  |
+| 33 | `PRICE_BELOW_MINIMUM` |  |
+| 34 | `WRONG_PATH` | `path` |
+| 35 | `SUBMISSION_BATCH` |  |
+
+## Health
+
+`GET /health` returns `status`, `head_height` and `peers`. HTTP 200 (`ok`) means the
+node is synced, has its best stored block as head and has a peer accepting transaction
+announcements. HTTP 503 reports the first unmet condition in that order as `syncing`,
+`head_behind` or `no_pool_peer`. A stopped service returns only `{"status":"stopped"}`
+with HTTP 503. A standalone node can still serve reads.
+
+## Mining RPC
+
+Send one HTTP/1.1 `POST /` to the [mining port](DEVNET.md#the-mining-calls-port) with
+positional `params` and an `id`. The response has `id`, `result` and `error`. Calls with
+`"jsonrpc":"2.0"` echo it and return HTTP 200 even for RPC errors.
+
+By default the node requires HTTP Basic authentication and returns 401 for missing or
+invalid credentials. `--mining-no-auth` disables this check. For cookie authentication,
+set `DATA_DIR` to the node's data directory.
+
+```sh
+curl -s --user "$(cat "$DATA_DIR/.cookie")" http://127.0.0.1:9550/ \
+  -d '{"id":1,"method":"getnetworkinfo","params":[]}'
+```
+
+| Method | Result |
+|---|---|
+| `createauxblock(address)` | A candidate paying the supplied address (`0x` and 64 lowercase hex digits). |
+| `submitauxblock(hash, auxpow)` | `true` if the candidate becomes the new head. `false` if verification fails or the block does not become the head. |
+| `getnetworkinfo()` | `version`, `subversion`, `protocolversion`, `connections`, `connections_in` and `connections_out`. Counts include handshakes in progress. `version` is `10000 × major + 100 × minor + patch`. |
+| `help([command])` | Usage for one command or a list of methods. An unknown command returns help text. |
+
+When the node is synced and the head is stable, `createauxblock` refreshes the template
+on request after one second, or sooner if a selected transaction leaves the pool.
+Even after a refresh, the same payout address can receive its previous candidate.
+
+`createauxblock` returns `chainid`, numeric `height`, `bits` (eight hex digits),
+`hash` and `previousblockhash` (reversed bytes, unprefixed hex), and the full
+little-endian `target` (or `_target` with `--mining-target-name _target`).
+`coinbasevalue` is rounded down in units of 10⁻⁸ STRK. Use the decimal string
+`coinbasevaluebaseunits` for the exact amount in base units.
+
+Pass the returned `hash` unchanged to `submitauxblock`. A head change invalidates
+the candidate. Supply `auxpow` as unprefixed hex of a serialized `CAuxPow`, at most
+32,768 bytes, with coinbase index zero. Coinbase witness data is optional.
+
+| Code | Meaning |
+|---|---|
+| -1, -3 | Wrong parameter count or type, respectively |
+| -5 | Invalid payout address |
+| -8 | Candidate hash is malformed (expected 64 hex digits) or unknown to this node |
+| -10 | No candidate available or node syncing |
+| -22 | Invalid proof encoding or size |
+| -32601, -32603 | Unknown method or internal failure, respectively |
+
+Without `"jsonrpc":"2.0"`, RPC errors use HTTP 404 for an unknown method and 500
+for other method errors. Batches and invalid request objects return 400.
+Bodies over 256 KiB return 413.

@@ -43,9 +43,8 @@ payment to all producers.
 
 ## The API
 
-Every producer serves the JSON-RPC API for wallets and explorers on port 9545 (`POST /v0`, and
-`POST /v0/submit` for a submission; the methods are in [`docs/DEVNET.md`](../../docs/DEVNET.md)),
-and relays the transactions it is sent to the other producers. Inside the cluster it is
+Every producer serves the [wallet and explorer RPC](../../docs/API.md#wallet-and-explorer-rpc)
+on port 9545 and relays submitted transactions to the other producers. Inside the cluster it is
 `http://api:9545/v0`, a Service that sends each request to a producer that is ready. The
 producers are each at their own head, a block apart at times, so two reads in a row may differ
 by the newest block. From a laptop:
@@ -674,11 +673,9 @@ until then a node at genesis takes the whole proven chain in one interval.
 
 ## The miner
 
-A producer does no proof of work. It serves the mining calls, `createauxblock` and
-`submitauxblock`, on `127.0.0.1:9550` ([`docs/DEVNET.md`](../../docs/DEVNET.md), "The mining
-calls' port"), and its pod has a second container, `miner`, that works through them as pool
-software does: a process that is no node, asks the producer for work, hashes it and hands the
-proofs in.
+Each producer serves the [mining RPC](../../docs/API.md#mining-rpc) on `127.0.0.1:9550`.
+The pod's `miner` container requests work with `createauxblock` and submits proofs
+with `submitauxblock`.
 
 The calls are behind the cookie the producer writes to its data directory at every start,
 `/data/.cookie`. The miner mounts the producer's volume read-only and reads the cookie before

@@ -207,10 +207,9 @@ refuses it when it is submitted, so the refusal is what there is to see.
 
 ## The node API
 
-The browser calls the node's JSON-RPC API directly, at `NEXT_PUBLIC_SPQ_RPC_URL` (`POST /v0`,
-params by name, with a submission alone at that URL's `/submit`): the methods listed in
-[`docs/DEVNET.md`](../../docs/DEVNET.md#the-json-rpc-api). `lib/nodeApi.ts` is the one file that knows
-the wire format: its request and answer shapes and its error codes. The app is a static site: no
+The browser calls the [node API](../../docs/API.md#wallet-and-explorer-rpc) directly.
+Set `NEXT_PUBLIC_SPQ_RPC_URL` to the read endpoint ending in `/v0`. The wallet appends
+`/submit` for transactions. `lib/nodeApi.ts` handles the wire format and error codes. The app is a static site: no
 server route, no token. A deployment's endpoint may answer only some networks; the wallet says so
 when it gets a 403.
 
