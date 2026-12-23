@@ -8,6 +8,7 @@
     reason = "a helper of a flow test fails the test by panicking"
 )]
 
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use starknet_pq_api::aux_calls::TargetName;
 use starknet_pq_devnet::chain_params::{
-    BLOCK_REWARD, CHAIN_ID, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
+    BLOCK_REWARD, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
 };
 use starknet_pq_devnet::devnet_producer::{DevnetConfig, launch, run};
 use starknet_pq_devnet::mining_rpc_config::MiningRpcConfig;
@@ -262,7 +263,11 @@ async fn a_miner_on_the_mining_port_mines_blocks_a_second_node_accepts_and_is_pa
         }
         let aux_pow = aux_pow.expect("every block but genesis has an AuxPoW");
         assert_eq!(
-            aux_pow.check(&block_hash, CHAIN_ID, stored.header.difficulty_target),
+            aux_pow.check(
+                &block_hash,
+                AUX_POW_CHAIN_ID,
+                stored.header.difficulty_target
+            ),
             Ok(()),
             "the AuxPoW of the block at height {}",
             stored.height.0

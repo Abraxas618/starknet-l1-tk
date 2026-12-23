@@ -8,8 +8,8 @@ use crate::aux_pow::aux_pow_test::{
     coinbase_with_script, dogecoin_aux_pow, dogecoin_block_hash, hash_from_display, hex,
 };
 use crate::aux_pow::{
-    AuxPowError, ChainId, MAX_AUX_BRANCH_LEN, MAX_COINBASE_BRANCH_LEN, MAX_COINBASE_TX_BYTES,
-    WRONG_PARENT_BLOCK_HASH, aux_commitment, expected_slot,
+    AUX_POW_CHAIN_ID, AuxPowChainId, AuxPowError, MAX_AUX_BRANCH_LEN, MAX_COINBASE_BRANCH_LEN,
+    MAX_COINBASE_TX_BYTES, WRONG_PARENT_BLOCK_HASH, aux_commitment, expected_slot,
 };
 use crate::bitcoin_job::BitcoinJob;
 use crate::compact_target::CompactTarget;
@@ -170,7 +170,7 @@ fn a_real_dogecoin_auxpow_reads_as_the_aux_pow_of_its_block() {
 // Namecoin node gives a block's header with its proof with `getblockheader <hash> false`; a
 // current one writes zeros for the parent block's hash, where the two mainnet vectors hold
 // the hash of the parent header.
-const NAMECOIN_CHAIN_ID: ChainId = ChainId(1);
+const NAMECOIN_CHAIN_ID: AuxPowChainId = AuxPowChainId(1);
 
 /// Namecoin block 37,174 (hash 65ef89dc…8b39, bits 1a242a4a): a proof with the magic bytes,
 /// in a tree of 16 slots.
@@ -360,8 +360,11 @@ fn the_proof_of_namecoin_cores_test_helper_reads_and_commits_to_its_block() {
     block_hash_bytes.reverse();
     let block_hash = BlockHash::from(block_hash_bytes);
     // A tree of one leaf has the same slot for every chain.
-    for chain_id in [NAMECOIN_CHAIN_ID, DOGECOIN_CHAIN_ID, ChainId(0x5350)] {
-        assert_eq!(aux_pow.check_commitment(&block_hash, chain_id), Ok(()));
+    for aux_pow_chain_id in [NAMECOIN_CHAIN_ID, DOGECOIN_CHAIN_ID, AUX_POW_CHAIN_ID] {
+        assert_eq!(
+            aux_pow.check_commitment(&block_hash, aux_pow_chain_id),
+            Ok(())
+        );
     }
     assert_eq!(
         aux_pow.check_commitment(&BlockHash::from([0x20; 32]), NAMECOIN_CHAIN_ID),
@@ -766,7 +769,7 @@ fn the_aux_pow_of_a_mining_job_is_encoded_with_empty_branches_and_reads_back() {
     assert_eq!(aux_pow.encode(), written.serialize());
     let read = read_submitted_aux_pow(&aux_pow.encode()).unwrap();
     assert_eq!(read, aux_pow);
-    assert_eq!(read.check_commitment(&block_hash, ChainId(0x5350)), Ok(()));
+    assert_eq!(read.check_commitment(&block_hash, AUX_POW_CHAIN_ID), Ok(()));
 }
 
 #[test]

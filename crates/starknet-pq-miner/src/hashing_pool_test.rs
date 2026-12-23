@@ -1,13 +1,12 @@
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::time::Duration;
 
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::bitcoin_job::{BitcoinJob, BitcoinJobError};
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_primitives::{BlockHash, Digest};
 
 use super::*;
 
-const CHAIN_ID: ChainId = ChainId(0x5350);
 const PROCESS_START: u64 = 0x0123_4567_89ab_cdef;
 /// One header in 16 meets it on average.
 fn one_in_16() -> CompactTarget {
@@ -96,7 +95,9 @@ async fn every_thread_finds_the_first_proof_of_its_own_extra_nonces() {
         let proof = next_proof(&mut found).await.unwrap();
         assert_eq!(proof.work, work);
         assert_eq!(
-            proof.aux_pow.check(&work.block_hash, CHAIN_ID, work.target),
+            proof
+                .aux_pow
+                .check(&work.block_hash, AUX_POW_CHAIN_ID, work.target),
             Ok(())
         );
         expected_proofs.retain(|expected| *expected != proof);
@@ -133,7 +134,7 @@ async fn other_work_replaces_the_work_the_threads_are_on() {
     assert_eq!(
         proof
             .aux_pow
-            .check(&other_work.block_hash, CHAIN_ID, other_work.target),
+            .check(&other_work.block_hash, AUX_POW_CHAIN_ID, other_work.target),
         Ok(())
     );
 }

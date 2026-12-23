@@ -21,7 +21,6 @@ fn target(bits: u32) -> CompactTarget {
 
 fn rules(difficulty_adjustment: Option<DifficultyAdjustment>) -> DevnetRules {
     DevnetRules {
-        chain_id: ChainId(0x5350),
         start_target: target(START_BITS),
         difficulty_adjustment,
         reward: Amount(1_000_000),

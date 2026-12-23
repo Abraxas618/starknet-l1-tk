@@ -20,7 +20,6 @@ use starknet_pq_net::transport::NoSessionAuth;
 use starknet_pq_p2p::node::Node;
 use starknet_pq_p2p::rules::FixedTargetRules;
 use starknet_pq_p2p::storage::{MemoryStorage, Storage, WriteOp};
-use starknet_pq_pow::aux_pow::ChainId;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 
@@ -58,7 +57,6 @@ async fn start_listening_with_localhost_scored(
         score,
     }]);
     let rules = FixedTargetRules {
-        chain_id: ChainId(0x5350),
         target: CompactTarget::EASIEST,
         reward: Amount(1),
     };

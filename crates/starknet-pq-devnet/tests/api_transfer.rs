@@ -18,8 +18,7 @@ use serde_json::{Value, json};
 use starknet_pq_api::api_counters::{ApiMethod, SubmitAnswer};
 use starknet_pq_api::hex_param::from_hex;
 use starknet_pq_devnet::chain_params::{
-    CHAIN_ID, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, FUNDED_BALANCE, FundedAccounts,
-    reward_address,
+    ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, FUNDED_BALANCE, FundedAccounts, reward_address,
 };
 use starknet_pq_devnet::devnet_producer::{DevnetConfig, NODE_COMMIT, launch, run};
 use starknet_pq_devnet::local_miner::LocalMiner;
@@ -39,7 +38,7 @@ use starknet_pq_p2p::transaction::{
     Action, Amount, Nonce, SignatureScheme, Transaction, Transfer, Transfers, TxBody,
 };
 use starknet_pq_p2p::units::NetworkId;
-use starknet_pq_pow::aux_pow::AuxPow;
+use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 use starknet_pq_producer::runner::RunError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -789,7 +788,11 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
     // the block hash and meets the target the raw header names.
     let raw_aux_pow: AuxPow = decode_exact(&bytes_of_hex(&raw["raw_aux_pow"])).unwrap();
     assert_eq!(
-        raw_aux_pow.check(&raw_header.hash(), CHAIN_ID, raw_header.difficulty_target),
+        raw_aux_pow.check(
+            &raw_header.hash(),
+            AUX_POW_CHAIN_ID,
+            raw_header.difficulty_target
+        ),
         Ok(())
     );
     // Genesis has none.

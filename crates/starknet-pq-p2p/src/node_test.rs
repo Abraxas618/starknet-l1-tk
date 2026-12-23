@@ -31,7 +31,7 @@ use crate::release_outcome::{
     FinalRelease, ReleaseEffect, ReleaseListEntry, ReleaseOutcome, release_commitment,
 };
 use crate::rules::FixedTargetRules;
-use crate::rules::test_support::{TEST_CHAIN_ID, rules};
+use crate::rules::test_support::rules;
 use crate::scheme_set::SchemeSet;
 use crate::signature_type::{SignatureTypeTotals, TypeTotals};
 use crate::storage::{
@@ -50,7 +50,9 @@ use crate::transfer_status::{
 use crate::tx_list_entry::test_support::{entry_of_hash, keys};
 use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
 use starknet_pq_pow::aux_pow::AuxPow;
-use starknet_pq_pow::aux_pow::{BITCOIN_HEADER_BYTES, ChainId, CoinbaseError, Sha256dHash};
+use starknet_pq_pow::aux_pow::{
+    AUX_POW_CHAIN_ID, BITCOIN_HEADER_BYTES, CoinbaseError, Sha256dHash,
+};
 use starknet_pq_pow::compact_target::CompactTarget;
 
 pub(super) type TestNode = Node<MemoryStorage, FixedTargetRules>;
@@ -7623,7 +7625,7 @@ fn bad_aux_pows(block: &RelayedBlock) -> Vec<AuxPow> {
         ..(*block.aux_pow).clone()
     };
     assert_eq!(
-        in_another_slot.check_commitment(&block.header.hash(), TEST_CHAIN_ID),
+        in_another_slot.check_commitment(&block.header.hash(), AUX_POW_CHAIN_ID),
         Err(AuxPowError::WrongChainIndex)
     );
     vec![of_another_block, with_another_merkle_root, in_another_slot]
@@ -7993,10 +7995,6 @@ fn a_long_chain_of_pending_blocks_is_stored_when_its_first_block_completes() {
 struct ReadsTheParentsParent(FixedTargetRules);
 
 impl ConsensusRules for ReadsTheParentsParent {
-    fn chain_id(&self) -> ChainId {
-        self.0.chain_id()
-    }
-
     fn next_target(
         &self,
         parent: &StoredHeader,
@@ -8155,10 +8153,6 @@ fn a_header_whose_target_is_unknown_is_still_refused_for_its_aux_pow() {
 struct KnowsNoTarget(FixedTargetRules);
 
 impl ConsensusRules for KnowsNoTarget {
-    fn chain_id(&self) -> ChainId {
-        self.0.chain_id()
-    }
-
     fn next_target(
         &self,
         _parent: &StoredHeader,

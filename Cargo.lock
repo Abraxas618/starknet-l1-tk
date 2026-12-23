@@ -2877,6 +2877,7 @@ dependencies = [
  "starknet-pq-metrics",
  "starknet-pq-net",
  "starknet-pq-p2p",
+ "starknet-pq-pow",
  "starknet-pq-producer",
  "starknet-pq-proof-verifier",
  "tempfile",

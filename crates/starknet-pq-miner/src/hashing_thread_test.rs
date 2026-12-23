@@ -1,11 +1,10 @@
 use proptest::prelude::*;
-use starknet_pq_pow::aux_pow::ChainId;
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_primitives::Digest;
 
 use super::*;
 
-const CHAIN_ID: ChainId = ChainId(0x5350);
 const BATCH_SIZE: NonZeroU32 = NonZeroU32::new(4_096).unwrap();
 const PROCESS_START: u64 = 0x0123_4567_89ab_cdef;
 /// Little-endian, this extra nonce is the magic followed by four zero bytes.
@@ -85,7 +84,7 @@ fn an_easy_target_gives_a_proof_that_passes_the_check() {
         unreachable!("asserted above");
     };
     assert_eq!(
-        aux_pow.check(&work.block_hash, CHAIN_ID, one_in_16()),
+        aux_pow.check(&work.block_hash, AUX_POW_CHAIN_ID, one_in_16()),
         Ok(())
     );
 

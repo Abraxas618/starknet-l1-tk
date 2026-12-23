@@ -5,7 +5,7 @@
 //! coinbase.
 //!
 //! The job commits to its block alone, in an aux Merkle tree of one leaf. Such a tree has a
-//! single slot, so the AuxPoW does not depend on the chain ID; only a miner that works on several
+//! single slot, so the AuxPoW does not depend on the AuxPoW chain ID; only a miner that works on several
 //! chains at once places each in its own slot.
 
 use core::fmt;

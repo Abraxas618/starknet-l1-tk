@@ -123,7 +123,10 @@ impl Decode for Sha256dHash {
 /// The ID that fixes a chain's slot in a miner's aux Merkle tree. Each merge-mined chain has
 /// its own, so that one coinbase can commit to a block of each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ChainId(pub u32);
+pub struct AuxPowChainId(pub u32);
+
+/// The merged-mining identifier shared by all Starknet L1 networks (design §6.1).
+pub const AUX_POW_CHAIN_ID: AuxPowChainId = AuxPowChainId(39);
 
 /// Why a coinbase transaction was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +207,7 @@ pub enum AuxPowError {
     /// the coinbase: the AuxPoW is for another block or another chain.
     WrongAuxRoot,
     /// The AuxPoW names another slot of the aux tree for this chain than the one its coinbase
-    /// and the chain ID fix (Namecoin's "Aux POW wrong index").
+    /// and the AuxPoW chain ID fix (Namecoin's "Aux POW wrong index").
     WrongChainIndex,
     /// The transaction of a proof as it was handed in is no coinbase transaction an AuxPoW
     /// holds. An [`AuxPow`] holds one, so no check of an AuxPoW answers this: the node does, for
@@ -415,8 +418,8 @@ impl AuxPow {
     }
 
     /// Checks that this AuxPoW is `target`'s worth of work on the block `block_hash`, for the
-    /// chain `chain_id`: the Bitcoin header meets the target and commits, through its coinbase
-    /// transaction, to `block_hash` in the slot of `chain_id`, and to nothing else in that
+    /// chain `aux_pow_chain_id`: the Bitcoin header meets the target and commits, through its coinbase
+    /// transaction, to `block_hash` in the slot of `aux_pow_chain_id`, and to nothing else in that
     /// slot, which is the slot the AuxPoW names.
     ///
     /// # Errors
@@ -425,17 +428,17 @@ impl AuxPow {
     pub fn check(
         &self,
         block_hash: &BlockHash,
-        chain_id: ChainId,
+        aux_pow_chain_id: AuxPowChainId,
         target: CompactTarget,
     ) -> Result<(), AuxPowError> {
         if !target.full().is_met_by(&self.pow_digest()) {
             return Err(AuxPowError::WorkNotMet);
         }
-        self.check_commitment(block_hash, chain_id)
+        self.check_commitment(block_hash, aux_pow_chain_id)
     }
 
     /// The part of [`Self::check`] that reads no target: the Bitcoin header commits, through
-    /// its coinbase transaction, to `block_hash` in the slot of `chain_id`, and to nothing
+    /// its coinbase transaction, to `block_hash` in the slot of `aux_pow_chain_id`, and to nothing
     /// else in that slot, and [`Self::chain_index`] is that slot: the last check of Namecoin's
     /// and Dogecoin's `CAuxPow::check`, which refuse a proof that names another. It says
     /// nothing of the work.
@@ -446,7 +449,7 @@ impl AuxPow {
     pub fn check_commitment(
         &self,
         block_hash: &BlockHash,
-        chain_id: ChainId,
+        aux_pow_chain_id: AuxPowChainId,
     ) -> Result<(), AuxPowError> {
         let merkle_root =
             merkle_root_from_branch(&self.coinbase_tx.txid(), self.coinbase_branch.as_slice(), 0);
@@ -466,7 +469,7 @@ impl AuxPow {
         if tree_size != 1u32 << tree_height {
             return Err(AuxPowError::TreeSizeMismatch);
         }
-        let slot = expected_slot(slot_nonce, chain_id, tree_height);
+        let slot = expected_slot(slot_nonce, aux_pow_chain_id, tree_height);
         let leaf = Sha256dHash(*block_hash.as_bytes());
         let aux_root = merkle_root_from_branch(&leaf, self.aux_branch.as_slice(), slot);
         if aux_root.reversed() != aux_root_reversed {
@@ -581,7 +584,7 @@ pub(crate) struct AuxCommitment {
     pub(crate) aux_root_reversed: [u8; 32],
     /// The number of slots of the aux Merkle tree.
     pub(crate) tree_size: u32,
-    /// The miner's choice that, with a chain ID, fixes that chain's slot.
+    /// The miner's choice that, with an AuxPoW chain ID, fixes that chain's slot.
     pub(crate) slot_nonce: u32,
 }
 
@@ -606,17 +609,17 @@ pub(crate) fn aux_commitment(input_script: &[u8]) -> Result<AuxCommitment, AuxPo
     })
 }
 
-/// The slot of the chain `chain_id` in an aux Merkle tree of height `tree_height` whose miner
+/// The slot of the chain `aux_pow_chain_id` in an aux Merkle tree of height `tree_height` whose miner
 /// chose `slot_nonce`: Namecoin's `CAuxPow::getExpectedIndex`. Fixing the slot keeps a miner
 /// from committing to two blocks of one chain in one tree.
 ///
 /// `tree_height` is at most [`MAX_AUX_BRANCH_LEN`].
-pub fn expected_slot(slot_nonce: u32, chain_id: ChainId, tree_height: usize) -> u32 {
+pub fn expected_slot(slot_nonce: u32, aux_pow_chain_id: AuxPowChainId, tree_height: usize) -> u32 {
     const MULTIPLIER: u32 = 1_103_515_245;
     const INCREMENT: u32 = 12_345;
     let mut slot = slot_nonce;
     slot = slot.wrapping_mul(MULTIPLIER).wrapping_add(INCREMENT);
-    slot = slot.wrapping_add(chain_id.0);
+    slot = slot.wrapping_add(aux_pow_chain_id.0);
     slot = slot.wrapping_mul(MULTIPLIER).wrapping_add(INCREMENT);
     slot % (1u32 << tree_height)
 }

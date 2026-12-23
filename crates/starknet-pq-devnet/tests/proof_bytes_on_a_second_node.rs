@@ -18,7 +18,7 @@ use redb::{Database, ReadableDatabase as _, TableDefinition};
 use starknet_pq_api::aux_calls::TargetName;
 use starknet_pq_api::mining_credential::MiningAuth;
 use starknet_pq_devnet::chain_params::{
-    CHAIN_ID, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
+    ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
 };
 use starknet_pq_devnet::devnet_producer::{
     DevnetConfig, DevnetProducer, STORAGE_FILE_NAME, launch,
@@ -33,7 +33,7 @@ use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{Height, NetworkId};
-use starknet_pq_pow::aux_pow::AuxPow;
+use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 
@@ -186,7 +186,7 @@ async fn a_second_node_stores_the_one_encoding_of_a_proof_whatever_was_handed_in
 
     // Block 1: a proof handed in with a witness and a zero parent block hash.
     let first = client.create_aux_block(&pool_address).await.unwrap();
-    assert_eq!(first.chain_id, CHAIN_ID);
+    assert_eq!(first.aux_pow_chain_id, AUX_POW_CHAIN_ID);
     let first_aux_pow = aux_pow_for(&first);
     let first_canonical = first_aux_pow.encode();
     let first_handed_in = handed_in_with_a_witness_and_a_zero_hash(&first_aux_pow);

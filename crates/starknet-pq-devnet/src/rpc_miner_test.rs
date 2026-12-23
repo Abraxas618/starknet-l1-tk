@@ -109,7 +109,7 @@ async fn serve_one_call(
     let result = match call.method.as_str() {
         "createauxblock" => json!({
             "hash": "11".repeat(32),
-            "chainid": 0x5350,
+            "chainid": 39,
             "previousblockhash": "00".repeat(32),
             "coinbasevalue": 5_000_000_000_u64,
             "bits": bits.to_string(),

@@ -13,7 +13,7 @@ use crate::rules::ConsensusRules;
 use crate::storage::{BlockStatus, Storage, StoredHeader};
 use crate::tx_list_entry::TxListEntry;
 use crate::units::PeerId;
-use starknet_pq_pow::aux_pow::AuxPow;
+use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 
 use crate::node::{
     BlockOutcome, DisconnectReason, HeaderRefusal, Node, check_height, check_timestamp,
@@ -117,11 +117,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             return target_check;
         }
         if aux_pow
-            .check(
-                &header.hash(),
-                self.rules.chain_id(),
-                header.difficulty_target,
-            )
+            .check(&header.hash(), AUX_POW_CHAIN_ID, header.difficulty_target)
             .is_err()
         {
             return Err(HeaderRefusal::Violation(

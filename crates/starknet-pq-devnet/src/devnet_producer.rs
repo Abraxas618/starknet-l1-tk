@@ -35,7 +35,7 @@ use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::chain_params::{
-    CHAIN_ID, ChainParams, MAX_FUTURE_TIMESTAMP_SECS, POOL_LIMITS, PROTOCOL_VERSION, network_params,
+    ChainParams, MAX_FUTURE_TIMESTAMP_SECS, POOL_LIMITS, PROTOCOL_VERSION, network_params,
 };
 use crate::difficulty_adjustment::DifficultyAdjustment;
 use crate::metrics_endpoint::{
@@ -190,7 +190,6 @@ impl DevnetProducer {
             Arc::new(AuxCalls::new(
                 self.handle().clone(),
                 devnet_build(),
-                CHAIN_ID,
                 target_name,
                 Arc::clone(&counters),
             )),

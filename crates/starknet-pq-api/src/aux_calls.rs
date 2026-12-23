@@ -11,6 +11,7 @@
 //! read as the API writes one: `0x` and 64 lowercase hex digits. The hash and the proof are
 //! read in either case, as Bitcoin Core reads them.
 
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -18,7 +19,6 @@ use starknet_pq_ledger_core::UNIT_DECIMALS;
 use starknet_pq_net::service::NodeHandle;
 use starknet_pq_p2p::hash::{Address, BlockHash, DIGEST_BYTES, Digest};
 use starknet_pq_p2p::node::{AddressCandidate, AuxProofRefusal, CandidateRefusal};
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::mining_error_codes::{
     INVALID_ADDRESS, NO_WORK, TYPE_ERROR, UNDECODABLE_PROOF, UNKNOWN_BLOCK, WRONG_PARAMS,
 };
@@ -66,31 +66,27 @@ impl TargetName {
     }
 }
 
-/// What answers the port's calls: a node and its build, the chain ID the answer to
-/// `createauxblock` names, and the name that answer gives the full target.
+/// The node and settings for the mining RPC.
 pub struct AuxCalls {
     handle: NodeHandle,
     build: NodeBuild,
-    chain_id: ChainId,
     target_name: TargetName,
     counters: Arc<MiningCounters>,
 }
 
 impl AuxCalls {
-    /// The calls on the node of `handle`, a node of `build` whose rules have the chain ID `chain_id`, with
+    /// Mining calls on the node of `handle`, with
     /// the full target of a candidate under `target_name`, counted in `counters`: each by
     /// its method, and each `submitauxblock` by its outcome.
     pub const fn new(
         handle: NodeHandle,
         build: NodeBuild,
-        chain_id: ChainId,
         target_name: TargetName,
         counters: Arc<MiningCounters>,
     ) -> Self {
         Self {
             handle,
             build,
-            chain_id,
             target_name,
             counters,
         }
@@ -113,7 +109,7 @@ impl AuxCalls {
             .await
             .map_err(|_| service_stopped())?
             .map_err(candidate_refusal)?;
-        aux_block(&candidate, self.chain_id, self.target_name)
+        aux_block(&candidate, self.target_name)
     }
 
     /// What became of the proof `submitauxblock` is called with.
@@ -265,7 +261,7 @@ fn get_hex(digest: &Digest) -> String {
     Digest(reversed_bytes).to_string()
 }
 
-/// The answer to `createauxblock` for `candidate` on the chain of `chain_id`: Namecoin's
+/// The answer to `createauxblock` for `candidate`: Namecoin's
 /// seven fields, the full target under `target_name`, and one of this port's own. Its
 /// `coinbasevalue` is the candidate's credit in units of 10^-8 STRK, rounded down, a whole
 /// number as pool software reads the field; [`EXACT_CREDIT_FIELD`] is the credit itself, in
@@ -275,18 +271,14 @@ fn get_hex(digest: &Digest) -> String {
 ///
 /// [`INTERNAL_ERROR`] for a broken invariant, a credit that `coinbasevalue` cannot say in
 /// 64 bits ([`CreditPastCoinbaseValueError`]).
-fn aux_block(
-    candidate: &AddressCandidate,
-    chain_id: ChainId,
-    target_name: TargetName,
-) -> Result<Value, CallError> {
+fn aux_block(candidate: &AddressCandidate, target_name: TargetName) -> Result<Value, CallError> {
     let coinbase_value = coinbase_value(candidate.credit, UNIT_DECIMALS).map_err(
         |past: CreditPastCoinbaseValueError| CallError::new(INTERNAL_ERROR, past.to_string()),
     )?;
     let difficulty_target = candidate.header.difficulty_target;
     let mut answer = json!({
         "hash": get_hex(&candidate.block_hash.0),
-        "chainid": chain_id.0,
+        "chainid": AUX_POW_CHAIN_ID.0,
         "previousblockhash": get_hex(&candidate.header.parent_hash.0),
         "coinbasevalue": coinbase_value,
         EXACT_CREDIT_FIELD: candidate.credit.to_string(),

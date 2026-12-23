@@ -3,7 +3,6 @@ use super::*;
 use crate::block::test_support::header;
 use crate::storage::BlockStatus;
 use crate::units::Height;
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_pow::work::Work;
 
@@ -39,13 +38,4 @@ fn the_reward_is_constant() {
         rules.block_reward(&header(BlockHash::default(), 0)),
         Amount(1_000_000)
     );
-}
-
-#[test]
-fn fixed_target_rules_name_their_chain() {
-    let rules = FixedTargetRules {
-        chain_id: ChainId(7),
-        ..rules()
-    };
-    assert_eq!(rules.chain_id(), ChainId(7));
 }

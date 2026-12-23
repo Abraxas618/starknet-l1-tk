@@ -4,7 +4,6 @@ use starknet_pq_p2p::message::{BlockTxHashes, BlockTxHashesReply, TxsReply};
 use starknet_pq_p2p::release_outcome::release_commitment;
 use starknet_pq_p2p::rules::FixedTargetRules;
 use starknet_pq_p2p::storage::MemoryStorage;
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::CompactTarget;
 use tokio::io::AsyncWriteExt;
 
@@ -513,7 +512,6 @@ async fn a_peer_is_stalled_when_its_send_queue_is_full_not_when_its_writer_has_e
 #[tokio::test]
 async fn a_ban_made_while_dispatching_is_known_before_the_next_dials() {
     let rules = FixedTargetRules {
-        chain_id: ChainId(0x5350),
         target: CompactTarget::EASIEST,
         reward: Amount(1),
     };

@@ -2190,15 +2190,14 @@ An AuxPoW is the proof of work of a header when all of these hold, checked in th
    `bitcoin_header`.
 3. Its input script holds the magic bytes `fa be 6d 6d` exactly once, followed by the aux root, the tree size
    and a slot nonce. The tree size is two to the power of the length of `aux_branch`.
-4. The block hash, hashed up `aux_branch` from the slot that the slot nonce, the chain ID and the tree size fix,
+4. The block hash, hashed up `aux_branch` from the slot that the slot nonce, the AuxPoW chain ID and the tree size fix,
    is the aux root.
 5. `chain_index` is that slot, as Namecoin's and Dogecoin's `CAuxPow::check` ask last.
 
 Steps 2 to 4 leave one unit of work one block to commit to. Nothing else of the Bitcoin block is checked: not its
 previous block, its time or its other transactions, so it need not be a Bitcoin block at all. Byte orders and the
 slot formula are those of Namecoin's `CAuxPow::check`, so that existing merged-mining software produces a valid
-AuxPoW; magic bytes are required, where Namecoin still accepts a coinbase without them. The chain ID is a network
-parameter (`0x5350` on the devnets).
+AuxPoW; magic bytes are required, where Namecoin still accepts a coinbase without them. The AuxPoW chain ID is 39 on every Starknet L1 network.
 
 | Field | Source |
 |---|---|
@@ -2394,8 +2393,8 @@ genesis accounts as a `u32` count, then each address and its balance as a `u128`
 enabled signature schemes as a `u32` count, then each tag in tag order, the block gas limit,
 `min_price` and `max_price` as little-endian `u128` values, the block release gas limit,
 and the most transactions per block as a `u64`. Nodes that differ on any of those fields have
-different genesis hashes and no common block (3.3). The digest omits the chain ID,
-difficulty adjustment rule and block subsidy. The genesis header binds its timestamp and the starting target.
+different genesis hashes and no common block (3.3). The digest omits the difficulty adjustment rule
+and block subsidy. The genesis header binds its timestamp and the starting target.
 A devnet also binds the difficulty adjustment to its data directory.
 
 **The testnet preset.** A node of `starknet-pq-devnet`, or of a process built on it, joins the testnet unless it
@@ -2463,7 +2462,7 @@ on the producer:
 
 1. The pool calls `createauxblock(address)`, with the address it wants the reward at.
 2. The producer builds a candidate whose `reward_address` is that address, and answers with the candidate's
-   block hash, the chain ID and the target. The answer has the seven fields of Namecoin's: `hash`, `chainid`,
+   block hash, the AuxPoW chain ID and the target. The answer has the seven fields of Namecoin's: `hash`, `chainid`,
    `previousblockhash`, `coinbasevalue`, `bits`, `height`, and the full target, named `target` or `_target`;
    and one of its own, `coinbasevaluebaseunits`.
    A hash is written as Namecoin writes one, the hex of its bytes in reversed order; the full target as the
@@ -2506,8 +2505,7 @@ AuxPoW, with the hash of the parent header in the parent block hash and the coin
 **Network identity (requirement 7).** A proof commits to a block hash, and a block hash commits to its chain
 down to genesis. Two networks differ in their genesis block, so a proof for a block of one is a proof for no
 block of the other. A fork shares its blocks up to the fork point, and a proof for one of those is a proof for
-the same block on both sides. The chain ID separates this chain from the other chains in one pool's tree; it is
-not what separates this chain's networks.
+the same block on both sides. All Starknet L1 networks share AuxPoW chain ID 39, so a pool can include only one of them in a given aux tree.
 
 **In the code: the candidates of the calls.** The node's side of `createauxblock` is built
 (`Node::candidate_for`), and so is its side of `submitauxblock`, below. A process reaches both through its
@@ -2610,7 +2608,7 @@ candidates made for reward addresses on the current head, as Namecoin does: one 
 whatever the bytes are. The bytes are then
 read loosely into an AuxPoW (`submitted_aux_pow::read_submitted_aux_pow`), and the AuxPoW is checked
 against the candidate's hash and target (6.1), the chain index it names included: a proof that names
-another slot than the one the coinbase and the chain ID fix is refused. A proof that passes makes the candidate's block, as in 6.5 ("own block found"):
+another slot than the one the coinbase and the AuxPoW chain ID fix is refused. A proof that passes makes the candidate's block, as in 6.5 ("own block found"):
 it is stored with that AuxPoW, and when it joins the chain it becomes the head and is relayed, and the new head
 drops every candidate. A proof that does not decode or fails the check changes nothing and leaves the candidate
 held, since another proof may still complete it. The node says which of these happened, and also where a proof

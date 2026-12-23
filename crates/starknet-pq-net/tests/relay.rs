@@ -48,7 +48,7 @@ use starknet_pq_p2p::transaction::{
 };
 use starknet_pq_p2p::tx_list_entry::listed_tx_hashes;
 use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, ProtocolVersion};
-use starknet_pq_pow::aux_pow::{AuxPow, AuxPowError, ChainId};
+use starknet_pq_pow::aux_pow::{AuxPow, AuxPowError};
 use starknet_pq_pow::bitcoin_job::BitcoinJob;
 use starknet_pq_pow::work::Work;
 
@@ -86,7 +86,6 @@ fn node_config(relay_txs: bool, producer: bool) -> NodeConfig {
 
 fn rules() -> FixedTargetRules {
     FixedTargetRules {
-        chain_id: ChainId(0x5350),
         target: CompactTarget::EASIEST,
         reward: Amount(REWARD),
     }

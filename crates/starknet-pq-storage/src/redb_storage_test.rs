@@ -21,7 +21,6 @@ use starknet_pq_p2p::storage::{BlockStatus, MemoryStorage};
 use starknet_pq_p2p::transfer_status::{TransferEffect, TransferStatusEntry};
 use starknet_pq_p2p::tx_execution::{ExecutionParams, Signers};
 use starknet_pq_p2p::tx_list_entry::TxListEntry;
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::bitcoin_job::BitcoinJob;
 use starknet_pq_pow::work::Work;
 use tempfile::TempDir;
@@ -1555,7 +1554,6 @@ proptest::proptest! {
         ),
     ) {
         let rules = FixedTargetRules {
-            chain_id: ChainId(1),
             target: CompactTarget::EASIEST,
             reward: Amount(1_000),
         };

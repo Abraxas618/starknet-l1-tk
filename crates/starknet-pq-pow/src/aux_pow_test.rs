@@ -4,8 +4,6 @@ use starknet_pq_primitives::decode_exact;
 
 use super::*;
 
-const TEST_CHAIN_ID: ChainId = ChainId(0x5350);
-
 pub(crate) fn hex(digits: &str) -> Vec<u8> {
     assert_eq!(digits.len() % 2, 0, "an even number of hex digits");
     (0..digits.len())
@@ -80,10 +78,14 @@ fn aux_pow_from_parts(
 }
 
 /// A valid AuxPoW of [`block_hash`] in a tree with the siblings
-/// `aux_branch`, in the slot of `chain_id`.
-fn aux_pow_in_tree(chain_id: ChainId, aux_branch: Vec<Sha256dHash>, slot_nonce: u32) -> AuxPow {
+/// `aux_branch`, in the slot of `aux_pow_chain_id`.
+fn aux_pow_in_tree(
+    aux_pow_chain_id: AuxPowChainId,
+    aux_branch: Vec<Sha256dHash>,
+    slot_nonce: u32,
+) -> AuxPow {
     let leaf = Sha256dHash(*block_hash().as_bytes());
-    let slot = expected_slot(slot_nonce, chain_id, aux_branch.len());
+    let slot = expected_slot(slot_nonce, aux_pow_chain_id, aux_branch.len());
     let aux_root = merkle_root_from_branch(&leaf, &aux_branch, slot);
     let tree_size = 1u32 << aux_branch.len();
     AuxPow {
@@ -98,21 +100,21 @@ fn aux_pow_in_tree(chain_id: ChainId, aux_branch: Vec<Sha256dHash>, slot_nonce: 
 
 fn valid_aux_pow() -> AuxPow {
     aux_pow_in_tree(
-        TEST_CHAIN_ID,
+        AUX_POW_CHAIN_ID,
         vec![Sha256dHash([0xb1; 32]), Sha256dHash([0xb2; 32])],
-        7,
+        8,
     )
 }
 
 fn check(aux_pow: &AuxPow) -> Result<(), AuxPowError> {
-    aux_pow.check_commitment(&block_hash(), TEST_CHAIN_ID)
+    aux_pow.check_commitment(&block_hash(), AUX_POW_CHAIN_ID)
 }
 
 // Dogecoin block 5,000,000 (hash 5ae6eadf…e469), merge-mined on a Litecoin block: the `auxpow`
 // object of Dogecoin Core's `getblock <hash> 2`, fetched on 2026-11-19 from
 // https://api.blockchair.com/dogecoin/raw/block/5000000. Dogecoin's AuxPoW check is Namecoin's
-// code, with chain ID 0x62. Hashes are in display order, as the RPC prints them.
-pub(crate) const DOGECOIN_CHAIN_ID: ChainId = ChainId(0x62);
+// code, with AuxPoW chain ID 0x62. Hashes are in display order, as the RPC prints them.
+pub(crate) const DOGECOIN_CHAIN_ID: AuxPowChainId = AuxPowChainId(0x62);
 const DOGECOIN_BLOCK_HASH: &str =
     "5ae6eadfe5fd98fa7f388b671c4863db4b62e46eecc054465a276d419500e469";
 pub(crate) const DOGECOIN_CHAIN_INDEX: u32 = 56;
@@ -185,9 +187,9 @@ fn a_real_dogecoin_auxpow_commits_to_no_other_block_or_chain() {
         aux_pow.check_commitment(&next_block_hash, DOGECOIN_CHAIN_ID),
         Err(AuxPowError::WrongAuxRoot)
     );
-    // Namecoin's chain ID: another slot of the same tree.
+    // Namecoin's AuxPoW chain ID: another slot of the same tree.
     assert_eq!(
-        aux_pow.check_commitment(&dogecoin_block_hash(), ChainId(1)),
+        aux_pow.check_commitment(&dogecoin_block_hash(), AuxPowChainId(1)),
         Err(AuxPowError::WrongAuxRoot)
     );
 }
@@ -235,7 +237,7 @@ fn a_valid_aux_pow_passes() {
 #[test]
 fn an_aux_pow_alone_in_its_tree_passes() {
     assert_eq!(
-        check(&aux_pow_in_tree(TEST_CHAIN_ID, Vec::new(), 0)),
+        check(&aux_pow_in_tree(AUX_POW_CHAIN_ID, Vec::new(), 0)),
         Ok(())
     );
 }
@@ -254,25 +256,25 @@ fn work_above_the_target_is_refused_first() {
         .expect("about half of all nonces meet the easiest target");
     aux_pow.bitcoin_header[76..].copy_from_slice(&nonce.to_le_bytes());
     assert_eq!(
-        aux_pow.check(&block_hash(), TEST_CHAIN_ID, CompactTarget::EASIEST),
+        aux_pow.check(&block_hash(), AUX_POW_CHAIN_ID, CompactTarget::EASIEST),
         Ok(())
     );
     // The same AuxPoW against a target its hash is above: the work is what is refused, and
     // before the commitment is read.
     assert_eq!(
-        aux_pow.check(&block_hash(), TEST_CHAIN_ID, CompactTarget::HARDEST),
+        aux_pow.check(&block_hash(), AUX_POW_CHAIN_ID, CompactTarget::HARDEST),
         Err(AuxPowError::WorkNotMet)
     );
     assert_eq!(
         aux_pow.check(
             &BlockHash::from([0x12; 32]),
-            TEST_CHAIN_ID,
+            AUX_POW_CHAIN_ID,
             CompactTarget::HARDEST
         ),
         Err(AuxPowError::WorkNotMet)
     );
     assert_eq!(
-        aux_pow.check_commitment(&BlockHash::from([0x12; 32]), TEST_CHAIN_ID),
+        aux_pow.check_commitment(&BlockHash::from([0x12; 32]), AUX_POW_CHAIN_ID),
         Err(AuxPowError::WrongAuxRoot)
     );
 }
@@ -281,11 +283,11 @@ fn work_above_the_target_is_refused_first() {
 fn an_aux_pow_is_for_one_block_and_one_chain() {
     let aux_pow = valid_aux_pow();
     assert_eq!(
-        aux_pow.check_commitment(&BlockHash::from([0x12; 32]), TEST_CHAIN_ID),
+        aux_pow.check_commitment(&BlockHash::from([0x12; 32]), AUX_POW_CHAIN_ID),
         Err(AuxPowError::WrongAuxRoot)
     );
     assert_eq!(
-        aux_pow.check_commitment(&block_hash(), ChainId(TEST_CHAIN_ID.0 + 1)),
+        aux_pow.check_commitment(&block_hash(), AuxPowChainId(AUX_POW_CHAIN_ID.0 + 1)),
         Err(AuxPowError::WrongAuxRoot)
     );
 }
@@ -364,7 +366,7 @@ fn a_tree_size_that_disagrees_with_the_branch_is_refused() {
 fn a_leaf_in_another_slot_is_refused() {
     let aux_branch = vec![Sha256dHash([0xb1; 32]), Sha256dHash([0xb2; 32])];
     let slot_nonce = 7;
-    let slot = expected_slot(slot_nonce, TEST_CHAIN_ID, aux_branch.len());
+    let slot = expected_slot(slot_nonce, AUX_POW_CHAIN_ID, aux_branch.len());
     let other_slot = (slot + 1) % 4;
     let leaf = Sha256dHash(*block_hash().as_bytes());
     let aux_root = merkle_root_from_branch(&leaf, &aux_branch, other_slot);
@@ -378,9 +380,9 @@ fn a_leaf_in_another_slot_is_refused() {
 
 #[test]
 fn an_aux_pow_names_the_slot_of_its_chain_and_no_other() {
-    // A tree of four slots: the slot nonce 7 puts this chain in one of them.
+    // A tree of four slots: the slot nonce 8 puts this chain in one of them.
     let aux_pow = valid_aux_pow();
-    assert_eq!(expected_slot(7, TEST_CHAIN_ID, 2), 1);
+    assert_eq!(expected_slot(8, AUX_POW_CHAIN_ID, 2), 1);
     assert_eq!(aux_pow.chain_index, 1);
     assert_eq!(check(&aux_pow), Ok(()));
     for other in [0, 2, 3, 4, 5, u32::MAX] {
@@ -395,7 +397,7 @@ fn an_aux_pow_names_the_slot_of_its_chain_and_no_other() {
         );
     }
     // A tree of one leaf has the slot 0 alone.
-    let alone = aux_pow_in_tree(TEST_CHAIN_ID, vec![], 7);
+    let alone = aux_pow_in_tree(AUX_POW_CHAIN_ID, vec![], 7);
     assert_eq!(alone.chain_index, 0);
     assert_eq!(check(&alone), Ok(()));
     let alone_elsewhere = AuxPow {
@@ -429,7 +431,7 @@ fn a_commitment_to_another_block_is_refused_before_the_chain_index() {
         ..valid_aux_pow()
     };
     assert_eq!(
-        named_elsewhere.check_commitment(&BlockHash::from([0x12; 32]), TEST_CHAIN_ID),
+        named_elsewhere.check_commitment(&BlockHash::from([0x12; 32]), AUX_POW_CHAIN_ID),
         Err(AuxPowError::WrongAuxRoot)
     );
 }
@@ -441,9 +443,9 @@ fn expected_slot_follows_namecoin() {
     let slot = after_chain_id
         .wrapping_mul(1_103_515_245)
         .wrapping_add(12_345);
-    assert_eq!(expected_slot(0, ChainId(1), 30), slot % (1 << 30));
-    assert_eq!(expected_slot(0, ChainId(1), 0), 0);
-    assert_eq!(expected_slot(u32::MAX, ChainId(u32::MAX), 3) >> 3, 0);
+    assert_eq!(expected_slot(0, AuxPowChainId(1), 30), slot % (1 << 30));
+    assert_eq!(expected_slot(0, AuxPowChainId(1), 0), 0);
+    assert_eq!(expected_slot(u32::MAX, AuxPowChainId(u32::MAX), 3) >> 3, 0);
 }
 
 #[test]
@@ -1029,10 +1031,10 @@ proptest! {
     fn an_aux_pow_in_any_tree_passes(
         aux_branch in arbitrary_hashes(8),
         slot_nonce in any::<u32>(),
-        chain_id in any::<u32>(),
+        aux_pow_chain_id in any::<u32>(),
     ) {
-        let aux_pow = aux_pow_in_tree(ChainId(chain_id), aux_branch, slot_nonce);
-        prop_assert_eq!(aux_pow.check_commitment(&block_hash(), ChainId(chain_id)), Ok(()));
+        let aux_pow = aux_pow_in_tree(AuxPowChainId(aux_pow_chain_id), aux_branch, slot_nonce);
+        prop_assert_eq!(aux_pow.check_commitment(&block_hash(), AuxPowChainId(aux_pow_chain_id)), Ok(()));
     }
 }
 

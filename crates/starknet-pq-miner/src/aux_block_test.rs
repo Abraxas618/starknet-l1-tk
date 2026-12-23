@@ -1,5 +1,6 @@
 use proptest::prelude::*;
 use serde_json::json;
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 
 use super::*;
 
@@ -22,7 +23,7 @@ fn reversed(mut bytes: [u8; 32]) -> [u8; 32] {
 fn answer() -> Value {
     json!({
         "hash": HASH_HEX,
-        "chainid": 0x5350,
+        "chainid": 39,
         "previousblockhash": PREVIOUS_HASH_HEX,
         "coinbasevalue": 5_000_000_000u64,
         "bits": "1d00ffff",
@@ -37,7 +38,7 @@ fn aux_block() -> AuxBlock {
     full_target[5] = 0xff;
     AuxBlock {
         block_hash: BlockHash(Digest(reversed(counting_bytes(0x02)))),
-        chain_id: ChainId(0x5350),
+        aux_pow_chain_id: AUX_POW_CHAIN_ID,
         previous_block_hash: BlockHash(Digest(reversed(counting_bytes(0xa1)))),
         coinbase_value: 5_000_000_000,
         bits: CompactTarget::from_bits(0x1d00_ffff).unwrap(),
@@ -146,7 +147,7 @@ fn a_field_of_the_wrong_type_length_or_digits_is_refused() {
         ("bits", json!("1d00ffff0")),
         ("bits", json!("1D00FFFF")),
         // Numbers: a string, negative, a fraction, past the field's range.
-        ("chainid", json!("21328")),
+        ("chainid", json!("39")),
         ("chainid", json!(-1)),
         ("chainid", json!(u64::from(u32::MAX) + 1)),
         ("coinbasevalue", json!(-5)),
@@ -174,7 +175,7 @@ fn the_largest_numbers_of_each_field_are_accepted() {
     assert_eq!(
         AuxBlock::from_json(&answer),
         Ok(AuxBlock {
-            chain_id: ChainId(u32::MAX),
+            aux_pow_chain_id: AuxPowChainId(u32::MAX),
             coinbase_value: u64::MAX,
             height: Height(u64::MAX),
             ..aux_block()

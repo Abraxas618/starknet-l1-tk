@@ -1,3 +1,4 @@
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::collections::BTreeSet;
 
 use jsonrpsee::core::server::{MethodResponse, ResponsePayload};
@@ -20,7 +21,6 @@ use starknet_pq_p2p::storage::{BlockStatus, StoredHeader};
 use starknet_pq_p2p::transaction::{Action, Amount, Nonce, Transfer, Transfers, TxBody};
 use starknet_pq_p2p::transfer_status::DelayedStatusError;
 use starknet_pq_p2p::units::Height;
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::bitcoin_job::BitcoinJob;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_pow::work::Work;
@@ -43,9 +43,6 @@ fn head(height: u64) -> ChainHead {
         total_work: Work::from(1),
     }
 }
-
-/// The chain an AuxPoW of these tests is checked as.
-const CHAIN_ID: ChainId = ChainId(0x5350);
 
 fn header() -> BlockHeader {
     BlockHeader {
@@ -927,7 +924,7 @@ fn assert_raw_form_hashes_to_the_decoded_one(result: &Value) {
     );
     let aux_pow: AuxPow = decoded_hex(&result["raw_aux_pow"]);
     assert_eq!(
-        aux_pow.check_commitment(&BlockHash(block_hash), CHAIN_ID),
+        aux_pow.check_commitment(&BlockHash(block_hash), AUX_POW_CHAIN_ID),
         Ok(())
     );
     let hashes_of_raw_bodies: Vec<Value> = result["raw_bodies"]

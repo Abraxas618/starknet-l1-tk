@@ -21,7 +21,6 @@ use starknet_pq_p2p::pool::PoolLimits;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{NetworkId, ProtocolVersion};
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::{CompactTarget, FULL_TARGET_BYTES, FullTarget};
 
 use crate::devnet_rules::DevnetRules;
@@ -51,9 +50,6 @@ pub const MAX_BLOCK_INTERVAL_SECS: u64 = 86_400;
 /// clock disagreement between honest producers, which is not measured yet, and every delay
 /// measured in block timestamps must be well above it.
 pub const MAX_FUTURE_TIMESTAMP_SECS: u64 = 30;
-/// The devnets' slot in a miner's aux Merkle tree ("SP"). No other merge-mined chain is known
-/// to use it.
-pub const CHAIN_ID: ChainId = ChainId(0x5350);
 /// The least difficulty of a network, in expected hashes per block: about what the easiest
 /// target a header may hold takes, which just under half of all hashes meet.
 pub const MIN_DIFFICULTY: u64 = 2;
@@ -251,7 +247,6 @@ impl ChainParams {
 
     pub fn rules(&self) -> DevnetRules {
         DevnetRules {
-            chain_id: CHAIN_ID,
             start_target: self.target(),
             difficulty_adjustment: self.difficulty_adjustment(),
             reward: BLOCK_REWARD,

@@ -16,7 +16,7 @@ use crate::producer::{
 use crate::rules::ConsensusRules;
 use crate::storage::{BlockStatus, Storage, StoredHeader, WriteOp};
 use crate::tx_list_entry::TxListEntry;
-use starknet_pq_pow::aux_pow::{AuxPow, AuxPowError};
+use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow, AuxPowError};
 use starknet_pq_pow::submitted_aux_pow::{SubmittedAuxPowError, read_submitted_aux_pow};
 
 use crate::node::{
@@ -166,9 +166,12 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             }
             undecodable => AuxProofRefusal::Undecodable(undecodable),
         })?;
-        let chain_id = self.rules.chain_id();
         aux_pow
-            .check(&block_hash, chain_id, template.header.difficulty_target)
+            .check(
+                &block_hash,
+                AUX_POW_CHAIN_ID,
+                template.header.difficulty_target,
+            )
             .map_err(AuxProofRefusal::ProofFails)?;
         let stored = self
             .store_own_block(template, aux_pow, now)

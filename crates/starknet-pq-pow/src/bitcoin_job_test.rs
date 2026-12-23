@@ -2,9 +2,7 @@ use crate::compact_target::CompactTarget;
 use proptest::prelude::*;
 
 use super::*;
-use crate::aux_pow::{AuxPowError, ChainId};
-
-const TEST_CHAIN_ID: ChainId = ChainId(0x5350);
+use crate::aux_pow::{AUX_POW_CHAIN_ID, AuxPowChainId, AuxPowError};
 
 fn block_hash() -> BlockHash {
     BlockHash::from([0x11; 32])
@@ -18,13 +16,13 @@ fn job(extra_nonce: u64) -> BitcoinJob {
 fn an_aux_pow_is_for_its_block() {
     let aux_pow = job(0).aux_pow(9);
     assert_eq!(
-        aux_pow.check_commitment(&block_hash(), TEST_CHAIN_ID),
+        aux_pow.check_commitment(&block_hash(), AUX_POW_CHAIN_ID),
         Ok(())
     );
     assert_eq!(
         aux_pow.check(
             &BlockHash::from([0x12; 32]),
-            TEST_CHAIN_ID,
+            AUX_POW_CHAIN_ID,
             CompactTarget::EASIEST
         ),
         Err(AuxPowError::WrongAuxRoot)
@@ -35,9 +33,12 @@ fn an_aux_pow_is_for_its_block() {
 fn a_tree_of_one_leaf_has_the_same_slot_for_every_chain() {
     let aux_pow = job(0).aux_pow(0);
     assert!(aux_pow.aux_branch.is_empty());
-    assert_eq!(aux_pow.check_commitment(&block_hash(), ChainId(1)), Ok(()));
     assert_eq!(
-        aux_pow.check_commitment(&block_hash(), ChainId(u32::MAX)),
+        aux_pow.check_commitment(&block_hash(), AuxPowChainId(1)),
+        Ok(())
+    );
+    assert_eq!(
+        aux_pow.check_commitment(&block_hash(), AuxPowChainId(u32::MAX)),
         Ok(())
     );
 }
@@ -75,7 +76,7 @@ fn extra_nonces_give_different_headers_for_the_same_block() {
     let second = job(1).aux_pow(0);
     assert_ne!(first.bitcoin_header, second.bitcoin_header);
     assert_eq!(
-        second.check_commitment(&block_hash(), TEST_CHAIN_ID),
+        second.check_commitment(&block_hash(), AUX_POW_CHAIN_ID),
         Ok(())
     );
 }
@@ -112,7 +113,10 @@ fn grind_stops_at_the_first_nonce_that_meets_the_target() {
     );
     let aux_pow = result.aux_pow.unwrap();
     assert_eq!(aux_pow, job.aux_pow(expected_nonce));
-    assert_eq!(aux_pow.check(&block_hash(), TEST_CHAIN_ID, target), Ok(()));
+    assert_eq!(
+        aux_pow.check(&block_hash(), AUX_POW_CHAIN_ID, target),
+        Ok(())
+    );
 }
 
 #[test]
@@ -179,7 +183,7 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(
-            job.aux_pow(nonce).check_commitment(&block_hash, TEST_CHAIN_ID),
+            job.aux_pow(nonce).check_commitment(&block_hash, AUX_POW_CHAIN_ID),
             Ok(())
         );
     }

@@ -8,9 +8,9 @@
 //! the compact target. No hex string of the answer has a prefix.
 
 use core::fmt;
+use starknet_pq_pow::aux_pow::AuxPowChainId;
 
 use serde_json::{Map, Value};
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::{CompactTarget, CompactTargetError, FullTarget};
 use starknet_pq_primitives::{BlockHash, DIGEST_BYTES, Digest, Height, lower_hex_digit_value};
 
@@ -20,8 +20,8 @@ use starknet_pq_primitives::{BlockHash, DIGEST_BYTES, Digest, Height, lower_hex_
 pub struct AuxBlock {
     /// `hash`: the candidate's block hash, which the proof commits to.
     pub block_hash: BlockHash,
-    /// `chainid`: the chain ID that fixes this chain's slot in an aux Merkle tree.
-    pub chain_id: ChainId,
+    /// `chainid`: the AuxPoW chain ID that fixes this chain's slot in an aux Merkle tree.
+    pub aux_pow_chain_id: AuxPowChainId,
     /// `previousblockhash`: the block the candidate extends.
     pub previous_block_hash: BlockHash,
     /// `coinbasevalue`: what the candidate pays its reward address, in the unit the producer
@@ -52,11 +52,11 @@ impl AuxBlock {
         };
         let mut full_target = hex_field::<32>(fields, full_target_name)?;
         full_target.reverse();
-        let chain_id = number_field(fields, "chainid")?;
+        let aux_pow_chain_id = number_field(fields, "chainid")?;
         Ok(Self {
             block_hash: hash_field(fields, "hash")?,
-            chain_id: ChainId(
-                u32::try_from(chain_id)
+            aux_pow_chain_id: AuxPowChainId(
+                u32::try_from(aux_pow_chain_id)
                     .map_err(|_| AuxBlockError::InvalidField { name: "chainid" })?,
             ),
             previous_block_hash: hash_field(fields, "previousblockhash")?,

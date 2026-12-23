@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use starknet_pq_api::aux_calls::TargetName;
 use starknet_pq_devnet::chain_params::{
-    BLOCK_REWARD, CHAIN_ID, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
+    BLOCK_REWARD, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
 };
 use starknet_pq_devnet::devnet_producer::{DevnetConfig, launch, run};
 use starknet_pq_devnet::mining_rpc_config::MiningRpcConfig;
@@ -31,7 +31,7 @@ use starknet_pq_miner::hashing_thread::{AuxWork, ExtraNonceRun, HashingThread, S
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::NetworkId;
-use starknet_pq_pow::aux_pow::AuxPow;
+use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 use starknet_pq_producer::runner::RunError;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -266,7 +266,7 @@ async fn a_producer_hands_out_a_candidate_and_stores_the_block_of_its_proof() {
     // A candidate on genesis that pays the caller's address the block reward.
     let pool_address = reward_address(7);
     let first = client.create_aux_block(&pool_address).await.unwrap();
-    assert_eq!(first.chain_id, CHAIN_ID);
+    assert_eq!(first.aux_pow_chain_id, AUX_POW_CHAIN_ID);
     assert_eq!(first.height.0, 1);
     // The reward in units of 10^-8 STRK, rounded down: the devnet's is below one of them.
     assert_eq!(first.coinbase_value, 0);

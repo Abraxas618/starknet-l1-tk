@@ -454,7 +454,6 @@ fn the_rules_are_the_network_s_target_adjustment_and_reward() {
     assert_eq!(
         fixed.rules(),
         DevnetRules {
-            chain_id: ChainId(0x5350),
             start_target: compact(0x2019_9999),
             difficulty_adjustment: None,
             reward: BLOCK_REWARD,

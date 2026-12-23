@@ -1,18 +1,13 @@
-//! Difficulty, merge-mining chain identity and block subsidy.
+//! Difficulty and block subsidy.
 
 use crate::block::BlockHeader;
 use crate::hash::BlockHash;
 use crate::storage::StoredHeader;
 use starknet_pq_ledger_core::Amount;
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::CompactTarget;
 
 /// The consensus rules the peer protocol defers to.
 pub trait ConsensusRules {
-    /// The ID that fixes this chain's slot in a miner's aux Merkle tree: an AuxPoW is checked
-    /// against it ([`starknet_pq_pow::aux_pow::AuxPow::check`]).
-    fn chain_id(&self) -> ChainId;
-
     /// The target a child of `parent` must carry (the Work rule). `ancestor` resolves the
     /// parent's ancestors, for adjustments that look at several blocks. `None` when `ancestor`
     /// does not know a header the rule reads: the target is then unknown, and a header cannot
@@ -31,17 +26,12 @@ pub trait ConsensusRules {
 /// Constant difficulty target and block subsidy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixedTargetRules {
-    pub chain_id: ChainId,
     pub target: CompactTarget,
     /// The reward minted per block (design §6.4): constant.
     pub reward: Amount,
 }
 
 impl ConsensusRules for FixedTargetRules {
-    fn chain_id(&self) -> ChainId {
-        self.chain_id
-    }
-
     fn next_target(
         &self,
         _parent: &StoredHeader,

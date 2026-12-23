@@ -1,5 +1,5 @@
 //! Starknet L1 proof of work (design §6): Bitcoin merged mining in Namecoin's AuxPoW format.
-//! [`aux_pow`] is the proof a block carries and its check against a block hash, a chain ID and
+//! [`aux_pow`] is the proof a block carries and its check against a block hash, an AuxPoW chain ID and
 //! a target, in the one encoding a block stores and relays it in; [`submitted_aux_pow`] reads
 //! the looser bytes pool software hands in; [`compact_target`] is the target in Bitcoin's
 //! compact form and the full target it stands for, and [`work`] the work a target represents;

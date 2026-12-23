@@ -8,11 +8,12 @@
     reason = "a helper of a flow test fails the test by panicking"
 )]
 
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use starknet_pq_devnet::chain_params::{
-    BLOCK_REWARD, CHAIN_ID, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
+    BLOCK_REWARD, ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
 };
 use starknet_pq_devnet::devnet_producer::{DevnetConfig, DevnetProducer, launch};
 use starknet_pq_devnet::local_miner::LocalMiner;
@@ -193,7 +194,11 @@ async fn producers_make_blocks_only_with_miners_which_are_paid_for_them() {
         }
         let aux_pow = aux_pow.expect("every block but genesis has an AuxPoW");
         assert_eq!(
-            aux_pow.check(&block_hash, CHAIN_ID, stored.header.difficulty_target),
+            aux_pow.check(
+                &block_hash,
+                AUX_POW_CHAIN_ID,
+                stored.header.difficulty_target
+            ),
             Ok(())
         );
         let miner_index = miner_addresses

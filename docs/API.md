@@ -270,7 +270,7 @@ When the node is synced and the head is stable, `createauxblock` refreshes the t
 on request after one second, or sooner if a selected transaction leaves the pool.
 Even after a refresh, the same payout address can receive its previous candidate.
 
-`createauxblock` returns `chainid`, numeric `height`, `bits` (eight hex digits),
+`createauxblock` returns numeric `chainid` (39 on every network), numeric `height`, `bits` (eight hex digits),
 `hash` and `previousblockhash` (reversed bytes, unprefixed hex), and the full
 little-endian `target` (or `_target` with `--mining-target-name _target`).
 `coinbasevalue` is rounded down in units of 10⁻⁸ STRK. Use the decimal string

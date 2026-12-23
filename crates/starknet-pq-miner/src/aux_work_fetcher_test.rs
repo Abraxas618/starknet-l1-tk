@@ -1,8 +1,8 @@
 use core::num::{NonZeroU16, NonZeroU32};
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
-use starknet_pq_pow::aux_pow::ChainId;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_pow::submitted_aux_pow::read_submitted_aux_pow;
 use starknet_pq_primitives::{BlockHash, Digest};
@@ -15,7 +15,6 @@ use crate::aux_rpc_endpoint::AuxRpcEndpoint;
 use crate::hashing_pool::{HashingPoolConfig, HashingStats};
 use crate::http_test_support::read_request;
 
-const CHAIN_ID: ChainId = ChainId(0x5350);
 /// How long a test waits for the task before it fails.
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a test watches to see that nothing happens.
@@ -37,7 +36,7 @@ fn block_hash(hash_byte: u8) -> BlockHash {
 fn aux_block_answer(hash_byte: u8, bits: CompactTarget) -> Value {
     json!({
         "hash": block_hash_to_get_hex(&block_hash(hash_byte)),
-        "chainid": CHAIN_ID.0,
+        "chainid": AUX_POW_CHAIN_ID.0,
         "previousblockhash": "00".repeat(32),
         "coinbasevalue": 5_000_000_000_u64,
         "bits": bits.to_string(),
@@ -333,7 +332,7 @@ async fn a_proof_is_handed_in_as_aux_pow_bytes_and_work_is_asked_for_at_once() {
     let easiest_work =
         work_of(&AuxBlock::from_json(&aux_block_answer(1, CompactTarget::EASIEST)).unwrap());
     assert_eq!(
-        aux_pow.check(&block_hash(1), CHAIN_ID, easiest_work.target),
+        aux_pow.check(&block_hash(1), AUX_POW_CHAIN_ID, easiest_work.target),
         Ok(())
     );
 

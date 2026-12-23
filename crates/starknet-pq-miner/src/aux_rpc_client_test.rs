@@ -1,6 +1,6 @@
 use core::time::Duration;
 use serde_json::json;
-use starknet_pq_pow::aux_pow::ChainId;
+use starknet_pq_pow::aux_pow::AUX_POW_CHAIN_ID;
 use starknet_pq_primitives::{Digest, Height};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpListener;
@@ -107,7 +107,7 @@ fn block_hash() -> BlockHash {
 fn aux_block_answer() -> Value {
     json!({
         "hash": HASH_HEX,
-        "chainid": 0x5350,
+        "chainid": 39,
         "previousblockhash": PREVIOUS_HASH_HEX,
         "coinbasevalue": 5_000_000_000u64,
         "bits": "1d00ffff",
@@ -178,7 +178,7 @@ async fn create_aux_block_sends_the_call_and_parses_the_answer() {
         aux_block,
         AuxBlock {
             block_hash: block_hash(),
-            chain_id: ChainId(0x5350),
+            aux_pow_chain_id: AUX_POW_CHAIN_ID,
             previous_block_hash: BlockHash(Digest(previous_hash_bytes)),
             coinbase_value: 5_000_000_000,
             bits: CompactTarget::from_bits(0x1d00_ffff).unwrap(),

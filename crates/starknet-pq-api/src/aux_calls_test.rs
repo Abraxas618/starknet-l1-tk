@@ -51,14 +51,10 @@ fn the_answer_to_createauxblock_has_namecoins_seven_fields_and_the_exact_credit(
     // Bitcoin's genesis target, 0x1d00ffff: 0x00000000ffff followed by 26 zero bytes.
     let bitcoin_genesis = CompactTarget::from_bits(0x1d00_ffff).unwrap();
     assert_eq!(
-        aux_block(
-            &candidate(CREDIT, bitcoin_genesis),
-            ChainId(0x5350),
-            TargetName::Target
-        ),
+        aux_block(&candidate(CREDIT, bitcoin_genesis), TargetName::Target),
         Ok(json!({
             "hash": COUNTING_GET_HEX,
-            "chainid": 0x5350,
+            "chainid": 39,
             "previousblockhash": "ab".repeat(32),
             // 50.00000123 STRK in units of 10^-8, without what is below one unit.
             "coinbasevalue": 5_000_000_123_u64,
@@ -71,12 +67,7 @@ fn the_answer_to_createauxblock_has_namecoins_seven_fields_and_the_exact_credit(
         }))
     );
     // The easiest target, whose first byte is its most significant.
-    let answer = aux_block(
-        &candidate(0, CompactTarget::EASIEST),
-        ChainId(1),
-        TargetName::Target,
-    )
-    .unwrap();
+    let answer = aux_block(&candidate(0, CompactTarget::EASIEST), TargetName::Target).unwrap();
     assert_eq!(answer["bits"], "207fffff");
     assert_eq!(answer["target"], format!("{}ffff7f", "00".repeat(29)));
     assert_eq!(answer["coinbasevalue"], 0);
@@ -88,7 +79,6 @@ fn coinbasevalue_is_a_whole_number_of_hundred_millionths_and_the_exact_credit_a_
     let fields_of = |credit: u128| {
         let answer = aux_block(
             &candidate(credit, CompactTarget::EASIEST),
-            ChainId(1),
             TargetName::Target,
         )
         .unwrap();
@@ -127,7 +117,6 @@ fn coinbasevalue_is_a_whole_number_of_hundred_millionths_and_the_exact_credit_a_
     // The bytes of the two fields, for a credit of 123.456789012345678901 STRK.
     let answer = aux_block(
         &candidate(123_456_789_012_345_678_901, CompactTarget::EASIEST),
-        ChainId(1),
         TargetName::Target,
     )
     .unwrap();
@@ -143,16 +132,12 @@ fn coinbasevalue_is_a_whole_number_of_hundred_millionths_and_the_exact_credit_a_
 fn the_full_target_is_answered_under_the_name_the_port_is_given_and_no_other() {
     let bitcoin_genesis = CompactTarget::from_bits(0x1d00_ffff).unwrap();
     let answer_bytes = |target_name| {
-        let answer = aux_block(
-            &candidate(CREDIT, bitcoin_genesis),
-            ChainId(0x5350),
-            target_name,
-        );
+        let answer = aux_block(&candidate(CREDIT, bitcoin_genesis), target_name);
         serde_json::to_string(&answer.unwrap()).unwrap()
     };
     let full_target = format!("{}ffff00000000", "00".repeat(26));
     let other_fields = format!(
-        r#""bits":"1d00ffff","chainid":21328,"coinbasevalue":5000000123,"coinbasevaluebaseunits":"50000001230000004567","hash":"{COUNTING_GET_HEX}","height":812345,"previousblockhash":"{}""#,
+        r#""bits":"1d00ffff","chainid":39,"coinbasevalue":5000000123,"coinbasevaluebaseunits":"50000001230000004567","hash":"{COUNTING_GET_HEX}","height":812345,"previousblockhash":"{}""#,
         "ab".repeat(32)
     );
     // The answer's bytes: the same seven fields, and the target under one name.
@@ -185,11 +170,7 @@ fn a_credit_that_coinbasevalue_cannot_say_is_a_named_error_and_no_value() {
     // The first credit past the largest the field says: 2^64 units of 10^-8 STRK.
     let past = (u128::from(u64::MAX) + 1) * 10u128.pow(UNIT_DECIMALS - 8);
     assert_eq!(
-        aux_block(
-            &candidate(past, CompactTarget::EASIEST),
-            ChainId(1),
-            TargetName::Target
-        ),
+        aux_block(&candidate(past, CompactTarget::EASIEST), TargetName::Target),
         Err(CallError::new(
             INTERNAL_ERROR,
             format!(
