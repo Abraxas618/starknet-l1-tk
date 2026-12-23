@@ -13,8 +13,8 @@ browser's storage, and must never touch anything of value.
 - **Wallet and Explorer.** Switch tabs to keep a search open alongside your wallet session.
   Follow a transaction hash, block or account address into Explorer. The adjacent icon
   copies the value. Links in an open form use another tab so the draft stays in place.
-  The live block in the header always opens the latest block. Expand **Node** below
-  the watch list for connection details and the scheme for new accounts.
+  The live block in the header always opens the latest block. Expand **Node** in
+  the wallet footer for connection details and the scheme for new accounts.
 - **Appearance.** The wallet follows your device by default. Click the sun or moon to switch
   themes. Switching back to the device theme restores automatic changes.
 - **Activity.** In-progress transactions come first. **Awaiting block** means the
@@ -168,7 +168,8 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
   Only one mint can use the next nonce. A busy faucet retries in the next block, up to
   five attempts. The faucet and account 1 (the simulator source) each start with
   10 billion STRK at genesis.
-- **Watching.** Paste a full address (`0x` and 64 hex digits). You can watch your own accounts, including the active one.
+- **Watching.** The count stays visible when the list is closed. Expand it to add a full address
+  (`0x` and 64 hex digits). You can watch your own accounts, including the active one.
   The copy button beside a shortened address copies its full value.
 - **Rename an account.** Select the pencil beside its name, edit the name and select **Save**.
   This changes the label in this browser and future exports. The address stays the same.

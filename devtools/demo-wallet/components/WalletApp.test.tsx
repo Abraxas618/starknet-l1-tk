@@ -500,6 +500,7 @@ describe("WalletApp", () => {
     await screen.findByRole("button", { name: /Block 10/ });
     expect(node.accountReads).toBe(0);
 
+    fireEvent.click(screen.getByText("Watching", { selector: "summary" }));
     fireEvent.change(screen.getByLabelText("Account to watch"), { target: { value: watchedAddress } });
     fireEvent.click(screen.getByRole("button", { name: "Watch" }));
     await screen.findByText("Cannot read the node: Failed to fetch");
@@ -527,6 +528,7 @@ describe("WalletApp", () => {
     await screen.findByRole("button", { name: /Block 10/ });
     await waitFor(() => expect(create).toHaveProperty("disabled", false));
     expect(panel.queryByRole("button", { name: "Or open an existing account" })).toBeNull();
+    fireEvent.click(screen.getByText("Watching", { selector: "summary" }));
     expect(screen.getByLabelText("Account to watch")).toHaveProperty("placeholder", "Account address");
   });
 
@@ -1237,7 +1239,7 @@ describe("WalletApp", () => {
     render(<WalletApp />);
     await waitFor(() => expect(node.accountReads).toBeGreaterThan(0));
     // The network's schemes are offered for new accounts too: the scheme the wallet signs in is its fact's value.
-    const signingScheme = () => screen.getByText("Signature scheme").nextElementSibling?.textContent;
+    const signingScheme = () => screen.getByText("Active key scheme").nextElementSibling?.textContent;
     await waitFor(() => expect(signingScheme()).toBe("SLH-BLAKE2s-128s"));
 
     keysInForce = { [mine]: ["0x" + "0b".repeat(32)] };
@@ -1420,6 +1422,7 @@ describe("WalletApp", () => {
     render(<WalletApp />);
     await screen.findByRole("button", { name: /Block 10/ });
 
+    fireEvent.click(screen.getByText("Watching", { selector: "summary" }));
     const input = screen.getByLabelText("Account to watch");
     fireEvent.change(input, { target: { value: "503" } });
     fireEvent.click(screen.getByRole("button", { name: "Watch" }));
@@ -1466,7 +1469,8 @@ describe("WalletApp", () => {
     expect(explorer.getByRole("navigation", { name: "Recent blocks" })).toBeDefined();
     expect(explorer.getByRole("heading", { name: "Block 10" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Wallet" }));
-    expect(screen.queryByRole("button", { name: /^Stop watching/ })).toBeNull();
+    const watching = within(screen.getByRole("region", { name: "Watching" }));
+    expect(watching.getByText("0").closest("summary")).toBeTruthy();
   });
 
   it("looks up the same exact block again after returning to the wallet", async () => {
@@ -1607,6 +1611,7 @@ describe("WalletApp", () => {
     const { unmount } = render(<WalletApp />);
     await screen.findByTitle(first);
     const watching = within(screen.getByRole("region", { name: "Watching" }));
+    fireEvent.click(watching.getByText("Watching", { selector: "summary" }));
     expect(watching.queryByTitle(first)).toBeNull();
     expect(watching.queryByTitle(second)).toBeNull();
     const input = watching.getByLabelText("Account to watch");
@@ -1621,10 +1626,18 @@ describe("WalletApp", () => {
     unmount();
     render(<WalletApp />);
     const restored = within(await screen.findByRole("region", { name: "Watching" }));
+    expect(restored.getByRole("heading", { name: "Watching", level: 2 }).closest("details")).toBeNull();
+    const count = await restored.findByText("2");
+    expect(count.closest("summary")).toBeTruthy();
+    expect(count.closest("details")).toHaveProperty("open", false);
+    fireEvent.click(count);
+    expect(count.closest("details")).toHaveProperty("open", true);
     await restored.findByTitle(first);
     fireEvent.click(restored.getByRole("button", { name: "Stop watching My account 1" }));
     expect(restored.queryByTitle(first)).toBeNull();
     expect(restored.getByTitle(second)).toBeDefined();
+    fireEvent.click(restored.getByText("Watching", { selector: "summary" }));
+    expect(restored.getByText("1").closest("details")).toHaveProperty("open", false);
     const account = within(screen.getByRole("region", { name: "Account" }));
     expect(await account.findByTitle(first)).toHaveProperty("hash", "#account/" + first);
   });
@@ -1635,6 +1648,7 @@ describe("WalletApp", () => {
     render(<WalletApp />);
     await screen.findByRole("button", { name: /Block 10/ });
     const watching = within(screen.getByRole("region", { name: "Watching" }));
+    fireEvent.click(watching.getByText("Watching", { selector: "summary" }));
     const address = "0x" + (511).toString(16).padStart(64, "0");
     fireEvent.change(watching.getByLabelText("Account to watch"), { target: { value: address } });
     fireEvent.click(watching.getByRole("button", { name: "Watch" }));
@@ -1650,6 +1664,7 @@ describe("WalletApp", () => {
     render(<WalletApp />);
     await screen.findByRole("button", { name: /Block 10/ });
     const watching = within(screen.getByRole("region", { name: "Watching" }));
+    fireEvent.click(watching.getByText("Watching", { selector: "summary" }));
     const input = watching.getByLabelText("Account to watch");
     const add = (value: string) => {
       fireEvent.change(input, { target: { value } });
@@ -1756,6 +1771,10 @@ describe("WalletApp", () => {
     expect([...picker.options].map((option) => option.value)).toEqual(["SLH-BLAKE2s-128s", "SLH-BLAKE2s-128f"]);
     expect(picker.value).toBe("SLH-BLAKE2s-128s");
     fireEvent.change(picker, { target: { value: "SLH-BLAKE2s-128f" } });
+    const footer = screen.getByRole("contentinfo");
+    expect(screen.getByRole("main").contains(footer)).toBe(false);
+    fireEvent.click(within(footer).getByText("Node"));
+    expect(within(footer).getByText("New account scheme").nextElementSibling?.textContent).toBe(picker.value);
     fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
     await screen.findByText("My account 1");
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(`${network}:own-accounts`) ?? "[]")).toMatchObject([
@@ -1764,7 +1783,12 @@ describe("WalletApp", () => {
     // The signer made the key of that scheme: the first seed it loaded is the new account's.
     expect(seedSchemesLoaded[0]).toBe("SLH-BLAKE2s-128f");
     // The pick stays for the next account, and the Node section can change it.
-    expect((screen.getByLabelText("Scheme of new accounts") as HTMLSelectElement).value).toBe("SLH-BLAKE2s-128f");
+    expect(within(footer).getByText("60 s")).toBeDefined();
+    const nextScheme = within(footer).getByLabelText("Scheme of new accounts");
+    expect(nextScheme).toHaveProperty("value", "SLH-BLAKE2s-128f");
+    fireEvent.change(nextScheme, { target: { value: "SLH-BLAKE2s-128s" } });
+    expect(nextScheme).toHaveProperty("value", "SLH-BLAKE2s-128s");
+    expect(within(footer).getByText("Active key scheme").nextElementSibling?.textContent).toBe("SLH-BLAKE2s-128f");
   });
 
   it("clears a signer failure once the signer works again", async () => {

@@ -1244,65 +1244,23 @@ export function WalletApp() {
             />
           )}
           <aside className="side">
-            <section className="watching" aria-label="Watching">
-              <div className="card-head">
-                <h2>Watching</h2>
-                <span className="watch-count">{watched.length}</span>
-              </div>
-              <WatchList
-                watched={watched}
-                labelOf={labelOf}
-                tracked={tracked}
-                onAdd={addWatch}
-                onRemove={(address) => setWatched((previous) => previous.filter((entry) => entry.address !== address))}
-              />
-            </section>
-
-            <details className="node">
-              <summary>
-                <Icon name="layers" /> Node
-                <span>{NETWORK_LABEL}</span>
-                <Icon name="down" />
-              </summary>
-              <div className="facts-list">
-                <Fact label="Endpoint" value={NODE_API_URL.replace(/^https?:\/\//, "")} />
-                <Fact label="Network" value={network === undefined ? "…" : `${network.networkId} · ${NETWORK_LABEL}`} />
-                <Fact label="Signature scheme" value={activeScheme} />
-                {active?.sender !== undefined && <Fact label="Signing key" value="A replacement, made in this browser" />}
-                {active !== undefined && active.ownerKeys.length > 1 && (
-                  <Fact label="Owner keys" value={`${active.ownerKeys.length} in this browser`} />
-                )}
-                <Fact
-                  label="Target block time"
-                  value={network?.blockIntervalSeconds === undefined ? "–" : `${network.blockIntervalSeconds} s`}
+            <section className="watching" aria-labelledby="watching-title">
+              <h2 className="visually-hidden" id="watching-title">Watching</h2>
+              <details>
+                <summary>
+                  Watching
+                  <span className="watch-count">{watched.length}</span>
+                  <Icon name="down" size={16} />
+                </summary>
+                <WatchList
+                  watched={watched}
+                  labelOf={labelOf}
+                  tracked={tracked}
+                  onAdd={addWatch}
+                  onRemove={(address) => setWatched((previous) => previous.filter((entry) => entry.address !== address))}
                 />
-                <div>
-                  <span className="label large">
-                    Genesis
-                  </span>
-                  {network?.genesisHash === undefined ? (
-                    <span className="value">–</span>
-                  ) : (
-                    <CopyChip explore="block" value={network.genesisHash} what="genesis hash" />
-                  )}
-                </div>
-                <div>
-                  <span className="label large">
-                    Node commit
-                  </span>
-                  {network?.nodeCommit === undefined ? (
-                    <span className="value">not reported</span>
-                  ) : (
-                    <CopyChip value={network.nodeCommit} what="node commit" />
-                  )}
-                </div>
-              </div>
-              {/* Before an account is chosen, the picker beside Create an account sets the same scheme. */}
-              {choice !== undefined && network !== undefined && network.schemes.length > 1 && (
-                <SchemeSelect id="node-new-scheme" label="Scheme of new accounts" schemes={network.schemes}
-                  value={newKeyScheme} onChange={setPickedScheme} />
-              )}
-            </details>
+              </details>
+            </section>
 
             {current && guardians && (
               <button className="btn link" onClick={() => setSheet("approve")}>Approve as guardian</button>
@@ -1337,6 +1295,54 @@ export function WalletApp() {
           </aside>
         </div>
       </main>
+
+      <footer className="node-footer" hidden={view !== "Wallet"}>
+        <details className="node" onToggle={(event) => {
+          if (event.currentTarget.open) event.currentTarget.scrollIntoView?.({ block: "nearest" });
+        }}>
+          <summary>
+            <Icon name="layers" size={14} /> Node
+            <span>{NETWORK_LABEL}</span>
+            <Icon name="down" size={14} />
+          </summary>
+          <div className="facts-list">
+            <Fact label="Endpoint" value={NODE_API_URL.replace(/^https?:\/\//, "")} />
+            <Fact label="Network" value={network === undefined ? "…" : `${network.networkId} · ${NETWORK_LABEL}`} />
+            {active === undefined
+              ? <Fact label="New account scheme" value={network === undefined ? "…" : newKeyScheme} />
+              : <Fact label="Active key scheme" value={active.scheme} />}
+            {active?.sender !== undefined && <Fact label="Signing key" value="A replacement, made in this browser" />}
+            {active !== undefined && active.ownerKeys.length > 1 && (
+              <Fact label="Owner keys" value={`${active.ownerKeys.length} in this browser`} />
+            )}
+            <Fact
+              label="Target block time"
+              value={network?.blockIntervalSeconds === undefined ? "–" : `${network.blockIntervalSeconds} s`}
+            />
+            <div>
+              <span className="label">Genesis</span>
+              {network?.genesisHash === undefined ? (
+                <span className="value">–</span>
+              ) : (
+                <CopyChip explore="block" value={network.genesisHash} what="genesis hash" />
+              )}
+            </div>
+            <div>
+              <span className="label">Node commit</span>
+              {network?.nodeCommit === undefined ? (
+                <span className="value">not reported</span>
+              ) : (
+                <CopyChip value={network.nodeCommit} what="node commit" />
+              )}
+            </div>
+          </div>
+          {/* Before an account is chosen, the picker beside Create an account sets the same scheme. */}
+          {choice !== undefined && network !== undefined && network.schemes.length > 1 && (
+            <SchemeSelect id="node-new-scheme" label="Scheme of new accounts" schemes={network.schemes}
+              value={newKeyScheme} onChange={setPickedScheme} />
+          )}
+        </details>
+      </footer>
 
       <InWalletSheet.Provider value>
       {sheet === "approve" && current && guardians && (
@@ -1508,9 +1514,7 @@ function ThemeToggle() {
 function Fact(props: { label: string; value: string }) {
   return (
     <div>
-      <span className="label large">
-        {props.label}
-      </span>
+      <span className="label">{props.label}</span>
       <span className="value num">{props.value}</span>
     </div>
   );

@@ -63,6 +63,12 @@ body {
   line-height: 1.4;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
 button,
 input,
 select {
@@ -70,6 +76,8 @@ select {
   color: inherit;
 }
 
+.watching summary:focus-visible,
+.node summary:focus-visible,
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
@@ -91,10 +99,6 @@ input:focus-visible {
   font-size: 12px;
   line-height: 16px;
   color: var(--fg3);
-}
-/* A label beside a large figure or in a card's list of facts. */
-.label.large {
-  font-size: 13px;
 }
 .spacer {
   flex: 1 1 0;
@@ -430,6 +434,7 @@ input:focus-visible {
 }
 /* Keep the sidebar aligned with the activity feed even when a sheet is open. */
 .page {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
 }
@@ -477,6 +482,7 @@ input:focus-visible {
   gap: 9px;
 }
 .account-panel h2,
+.watching summary,
 .card-head h2 {
   margin: 0;
   font-size: 16px;
@@ -1256,13 +1262,29 @@ select:not(:disabled) {
 }
 
 /* Watching and the node */
-.watching .card-head,
+.watching summary,
 .node summary {
+  cursor: pointer;
+  list-style: none;
   display: flex;
   align-items: center;
   gap: 9px;
+}
+.watching summary::-webkit-details-marker,
+.node summary::-webkit-details-marker {
+  display: none;
+}
+.watching summary svg,
+.node summary svg:last-child {
+  margin-left: auto;
+}
+.watching details[open] summary svg,
+.node[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.watching summary {
   border-top: 1px solid var(--line);
-  min-height: 56px;
+  min-height: 48px;
 }
 .watch-count {
   color: var(--accent);
@@ -1300,43 +1322,44 @@ select:not(:disabled) {
   font-size: 13px;
   padding-inline: 9px;
 }
-.node summary {
-  cursor: pointer;
-  font-weight: 580;
-  min-height: 50px;
-  list-style: none;
+.node-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
 }
-.node summary::-webkit-details-marker {
-  display: none;
+.node {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding-inline: var(--gutter);
+  font-size: 12px;
+}
+.node summary {
+  min-height: 40px;
+  font-weight: 580;
 }
 .node summary span {
   color: var(--fg3);
-  margin-left: auto;
-  font-size: 12px;
   font-weight: 450;
+  overflow-wrap: anywhere;
 }
-.node[open] summary svg:last-child {
-  transform: rotate(180deg);
+.node .field {
+  max-width: 320px;
 }
 .facts-list {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 6px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding-block: 8px 16px;
 }
 .facts-list > div {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
 }
 .facts-list .value {
-  margin-left: auto;
-  font-size: 13px;
   font-weight: 500;
-  text-align: right;
   overflow-wrap: anywhere;
 }
 
@@ -1502,6 +1525,12 @@ select:not(:disabled) {
     letter-spacing: -0.045em;
   }
 }
+@media (720px < width <= 960px) {
+  .facts-list {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr;
+  }
+}
 @media (max-width: 900px) {
   .topbar-inner {
     gap: 12px;
@@ -1599,6 +1628,21 @@ select:not(:disabled) {
   }
   .activity h3 {
     padding-top: 16px;
+  }
+  .facts-list {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .facts-list > div {
+    flex-flow: row wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px 12px;
+    min-height: 26px;
+  }
+  .facts-list .value {
+    margin-left: auto;
+    text-align: right;
   }
   .watching .inline input {
     font-size: 16px;
