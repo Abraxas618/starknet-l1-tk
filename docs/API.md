@@ -31,6 +31,9 @@ For `spq_getNetwork` and `spq_getHead`, omit `params` or send `{}` or `[]`. Bool
 to `false`. Error 34 names the correct path. Error 35 rejects even a one-item submission batch.
 The default size limits are 1 MiB per request and 32 MiB per response, including the entire batch.
 An oversized request returns HTTP 413. Split a batch on `-32011` or request fewer fields on `-32008`.
+A request's body has 15 seconds to arrive, counted from the end of its head. A later one returns
+HTTP 408 and, over HTTP/1.1, closes the connection. The node works on 256 calls or batches at
+once, counted together for all clients, and returns HTTP 429 beyond them.
 
 | Value | JSON encoding |
 |---|---|

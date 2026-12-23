@@ -806,8 +806,9 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   them.
 - Give each concurrent simulator a distinct, stable ID. Reusing an ID makes two
   simulators sign competing orders for the same workers and nonces.
-- The API is not authenticated and not rate-limited beyond the size of a request and of a
-  batch, and it allows calls from any web page: whoever reaches it can read every account and
+- The API is not authenticated and not rate-limited per client: it limits the size of a request
+  and of a batch, the time a request's body takes to arrive, and the requests in progress of all
+  clients together. It allows calls from any web page: whoever reaches it can read every account and
   send transactions. Keep its Service inside the cluster, or put a load balancer that limits
   clients in front of it (a Cloud Armor policy with `api-ingress.yaml`, "The API").
 - The miner works on a simulated Bitcoin mining job inside the binary. No Bitcoin node or

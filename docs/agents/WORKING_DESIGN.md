@@ -463,6 +463,14 @@ batch, so a load balancer can limit submissions per client apart from the reads.
 that cannot pay, is answered without its signatures checked; a replacement the margin refuses is not,
 since that answer names the sender's pool transaction. One that passes them has its signatures
 checked off the loop, a few at a time, before the loop admits it. Reads take one turn of the loop.
+The API works on 256 JSON-RPC requests at once by default, counted together for all clients, and answers one beyond them
+429. A request counts from its head to its answer, so its body has 15 seconds to arrive whole (`body_deadline`):
+one that takes longer is answered 408 before any method is called, and over HTTP/1.1 its connection is closed (over HTTP/2, its stream alone).
+The limit is short
+so that an unfinished request holds its place briefly, and long enough for a transaction of the largest size, about
+620 KB as hex, at about 330 kbit/s. The time a
+method takes, such as a submission's wait for its signature check, is not limited. The API tells no client from
+another: behind a load balancer every connection is the balancer's, so limits per client belong there.
 Clients poll for blocks. For load balancers, `GET /health` requires a synced node at its best
 stored head with at least one connected pool peer (§2.1). Direct RPC calls remain available
 without peers.
@@ -2540,8 +2548,8 @@ that says it is JSON-RPC 2.0; a request that is no call gets 400 or 500 whatever
 than the limit (256 KiB by default) is answered 413. The port closes excess connections
 (above 256 by default) without an HTTP response and counts each refusal once. At shutdown, all
 active calls share one request timeout to finish. The port accepts its connections itself and serves each as HTTP/1.1 (`mining_server`), not through
-jsonrpsee as the API does, which limits the time a request takes to arrive for the first request of a
-connection alone (30 seconds), and for no request's body. A caller has 30 seconds to send a request's head, counted from when the
+jsonrpsee as the API does, which limits the time a request's head takes to arrive for the first request of a
+connection alone (30 seconds). A caller has 30 seconds to send a request's head, counted from when the
 connection opens or the answer before it is written, and then 30 seconds for its body; a connection whose head
 or body takes longer is closed without an answer, so one that is open and sends nothing is closed after 30
 seconds. The value is the default of Bitcoin Core's `-rpcservertimeout`, which there is the longest a connection

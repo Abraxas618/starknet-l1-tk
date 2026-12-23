@@ -1,5 +1,6 @@
 //! The API's server: the methods behind the HTTP layer, on a listener the process bound.
 
+use core::time::Duration;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use tokio::sync::Semaphore;
 use tracing::info;
 
 use crate::api_counters::{ApiCounters, ApiCounts};
+use crate::body_deadline::BodyDeadlineLayer;
 use crate::http_layer::ApiHttpLayer;
 use crate::network_info::NetworkInfo;
 use crate::path_rules::PathRulesLayer;
@@ -22,8 +24,12 @@ use crate::rpc_methods::rpc_module;
 /// node open to the internet without one needs limits per client, which are not here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ApiLimits {
-    /// Connections served at once; one beyond them is answered 429.
+    /// JSON-RPC requests in progress at once, each from its head to its answer; one beyond
+    /// them is answered 429. A connection without such a request counts for nothing.
     pub max_connections: u32,
+    /// How long a request's body has to arrive whole, counted from the end of its head. A
+    /// request whose body takes longer is answered 408 and is no longer in progress.
+    pub request_body_timeout: Duration,
     /// Maximum request bytes, counting the complete JSON-RPC envelope or batch.
     /// Each submitted transaction has its own limit after hex decoding.
     pub max_request_bytes: u32,
@@ -39,6 +45,7 @@ impl Default for ApiLimits {
     fn default() -> Self {
         Self {
             max_connections: 256,
+            request_body_timeout: Duration::from_secs(15),
             max_request_bytes: 1024 * 1024,
             max_response_bytes: 32 * 1024 * 1024,
             max_batch_calls: 50,
@@ -100,10 +107,13 @@ pub fn serve(
         .max_response_body_size(limits.max_response_bytes)
         .set_batch_request_config(BatchRequestConfig::Limit(limits.max_batch_calls))
         .build();
-    let http_layer = ApiHttpLayer::new(node);
+    // The HTTP layer is the outer one: it adds the CORS header to a late body's answer.
+    let http_middleware = tower::ServiceBuilder::new()
+        .layer(ApiHttpLayer::new(node))
+        .layer(BodyDeadlineLayer::new(limits.request_body_timeout));
     let server = Server::builder()
         .set_config(config)
-        .set_http_middleware(tower::ServiceBuilder::new().layer(http_layer))
+        .set_http_middleware(http_middleware)
         .set_rpc_middleware(RpcServiceBuilder::new().layer(PathRulesLayer))
         .build_from_tcp(listener.into_std()?)?;
     let server = server.start(methods);

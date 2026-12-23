@@ -24,6 +24,7 @@
 //! - [`api_error`]: the errors, one code per reason the node refuses a transaction.
 //! - [`network_info`]: what `spq_getNetwork` answers, which the process supplies.
 //! - [`http_layer`]: the paths, the health check and the CORS headers in front of the methods.
+//! - [`body_deadline`]: the time a request's body has to arrive.
 //! - [`path_rules`]: which methods each JSON-RPC path serves.
 //! - [`api_server`]: the server and its limits.
 //! - [`api_counters`]: the time its calls took, the outcomes of submissions and, with
@@ -51,6 +52,7 @@ pub mod api_counters;
 pub mod api_error;
 pub mod api_server;
 pub mod aux_calls;
+pub mod body_deadline;
 pub mod coinbase_value;
 pub mod decimal_u64;
 pub mod help_call;

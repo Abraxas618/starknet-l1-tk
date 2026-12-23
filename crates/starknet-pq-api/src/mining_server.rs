@@ -2,8 +2,8 @@
 //! behind [`crate::mining_http_layer`], which admits a caller, and
 //! [`crate::mining_call_service`], which answers its call. It accepts the connections
 //! itself and serves each as HTTP/1.1, so that it can close one whose request does not
-//! arrive: jsonrpsee, which serves the API, limits that time for the first request of a
-//! connection alone, and for no request's body.
+//! arrive: jsonrpsee, which serves the API, limits that time for the head of a connection's
+//! first request alone.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
