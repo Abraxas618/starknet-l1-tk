@@ -2721,7 +2721,11 @@ name = "starknet-pq-faucet"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "serde_json",
+ "starknet-pq-api",
+ "starknet-pq-json-rpc-client",
  "starknet-pq-ledger-core",
+ "tokio",
 ]
 
 [[package]]

@@ -5,13 +5,21 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "A faucet for a Starknet L1 test network: the queue that decides who gets a payout and the transactions that pay it"
+description = "A faucet for a Starknet L1 test network: the queue that decides who gets a payout, the transactions that pay it and the calls to a node that carries them"
 
 [lints]
 workspace = true
 
 [dependencies]
-starknet-pq-ledger-core = { path = "../starknet-pq-ledger-core" }
+# The names of the API's methods and paths, and how it writes a hash.
+starknet-pq-api = { path = "../starknet-pq-api" }
+# The HTTP exchange with the node.
+starknet-pq-json-rpc-client = { path = "../starknet-pq-json-rpc-client" }
+# With the JSON form of its values, in which the API takes a call's parameters.
+starknet-pq-ledger-core = { path = "../starknet-pq-ledger-core", features = ["serde"] }
+serde_json = { version = "1.0.140", default-features = false, features = ["std"] }
+tokio = { version = "1.52.3", default-features = false, features = ["time"] }
 
 [dev-dependencies]
 proptest.workspace = true
+tokio = { version = "1.52.3", default-features = false, features = ["rt", "macros", "net", "io-util", "test-util"] }
