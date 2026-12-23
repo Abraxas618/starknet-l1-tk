@@ -295,7 +295,7 @@ describe("Explorer search", () => {
     expect(screen.getByText("Delayed")).toBeDefined();
   });
 
-  const rule = { ownerThreshold: 1, guardianRequired: false, delay: 0 };
+  const rule = { ownerThreshold: 1, guardianRequired: false, delayLevel: 0 };
   const policy = {
     keys: [{ slots: [{ schemeType: 2, publicKey: hash }] }],
     guardian: null, thresholdAsGuardian: 1, thresholdAsWatcher: null,
@@ -440,7 +440,7 @@ describe("Explorer search", () => {
         historyWatchers: [], inForce: policy, pendingChange: {
           tripletIndex: 0, requestedAt: 10, ownDueAt: 600, expectedActivationAt: 660,
           proposedPolicy: {
-            ...policy, watchers: [], transferTriplets: [{ ...rule, delay: 1 }, { ...rule, delay: 2 }],
+            ...policy, watchers: [], transferTriplets: [{ ...rule, delayLevel: 1 }, { ...rule, delayLevel: 2 }],
             keys: [{ slots: [{ schemeType: 3, publicKey: recipient }] }],
           },
         },

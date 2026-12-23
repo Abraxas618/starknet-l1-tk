@@ -15,13 +15,13 @@ pub const MAX_LOGICAL_KEYS: u16 = 12;
 /// The containing policy checks that it has enough keys, a guardian if required, and a
 /// permitted delay for this action.
 ///
-/// As JSON, `guardian_required`, `owner_threshold` and `delay`, the delay by name
-/// (`"ten_minutes"`).
+/// As JSON, `guardian_required`, `owner_threshold` and the numeric `delay_level`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Triplet {
     guardian_required: bool,
     owner_threshold: u8,
+    #[cfg_attr(feature = "serde", serde(rename = "delay_level"))]
     delay: Delay,
 }
 

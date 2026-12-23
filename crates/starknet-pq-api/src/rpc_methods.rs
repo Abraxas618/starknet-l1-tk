@@ -157,7 +157,10 @@ async fn get_account(
     params: AccountParams,
 ) -> Result<AccountResult, ApiError> {
     let address = params.address.address();
-    let account = context.node.account_at_head(address).await?;
+    let account = context
+        .node
+        .account_at_head(address, params.include_watcher_delay_level)
+        .await?;
     check_pinned(params.at, account.head)?;
     Ok(AccountResult::new(address, &account))
 }

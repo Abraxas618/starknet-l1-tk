@@ -177,7 +177,7 @@ export function RecoverSheet(props: RecoverSheetProps) {
           numNewKeys: logicalKeys.length,
           keysLine: newKeysLine(choice.primary, logicalKeys.length, true, choice.backup),
           rule: row === undefined ? "none" : describeRule(row),
-          delaySeconds: DELAY_SECONDS[row?.delay ?? 0]!,
+          delaySeconds: DELAY_SECONDS[row?.delayLevel ?? 0]!,
           now,
           preview,
           predict: props.checksOff

@@ -22,7 +22,6 @@ import {
   pendingStop,
   tamperRaw,
 } from "@/lib/faults";
-import { followedAlertStep } from "@/lib/alerts";
 import {
   type AccountState,
   type FeeParams,
@@ -208,10 +207,7 @@ export function SendSheet(props: SendSheetProps) {
       // The sender read now, not at the last poll: a transfer that landed since would leave the
       // polled nonce behind, and the same transfer signed at it again is the one already sent.
       const guardian = props.me.guardian;
-      const accounts = await props.api.accounts([
-        props.me.address,
-        ...recipients,
-      ]);
+      const accounts = await props.api.accounts([props.me.address, ...recipients], undefined, props.me.address);
       const read = (address: string): AccountState => accountIn(accounts, address);
       const mine = read(props.me.address);
       if (recipients.some((address) => read(address).headHash !== mine.headHash)) {
@@ -263,7 +259,7 @@ export function SendSheet(props: SendSheetProps) {
       // An active alert of a watchtower the account follows makes its transfers wait, whatever
       // its transfer delay: the signer prices them so. Otherwise the signer reads whether they
       // wait from the policy in force.
-      const alertStepSeconds = await followedAlertStep(props.api, mine);
+      const alertStepSeconds = mine.watcherDelayLevel ? DELAY_SECONDS[mine.watcherDelayLevel] : undefined;
       const payment = paymentAction(request, signingMode, index);
       const action = signingMode === "guardian" ? { ...payment, sender: props.me.address } : withSender(props.me, payment);
       const plan = await prepareSigning(props, mine, action, {
@@ -288,7 +284,7 @@ export function SendSheet(props: SendSheetProps) {
           signingMode,
           plan,
           rule: rules.length > 1 ? describeRule(row) : undefined,
-          transferDelaySeconds: DELAY_SECONDS[row.delay],
+          transferDelaySeconds: DELAY_SECONDS[row.delayLevel],
           alertStepSeconds,
           preview,
           fault,

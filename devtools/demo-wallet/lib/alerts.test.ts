@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ALERT_FAULTS, type AlertContext, alertFaultUnavailable, applyAlertFault, brokenAlertRule, expectAlertAnswer,
-  levelText, longestActiveStep, loweringAllowedAt,
+  levelText, loweringAllowedAt,
 } from "./alerts";
 import type { AccountAlert } from "./nodeApi";
 
@@ -31,11 +31,6 @@ describe("alert rules", () => {
 
   it("checks supported levels", () => {
     expect(brokenAlertRule(2, context())?.refusal).toBe("INVALID_ALERT_LEVEL");
-  });
-
-  it("uses the longest active duration", () => {
-    expect(longestActiveStep([RAISED, { level: 4, levelSetAt: 0 }])).toBe(21600);
-    expect(longestActiveStep([undefined])).toBeUndefined();
   });
 
   it("distinguishes clearing from setting a duration", () => {

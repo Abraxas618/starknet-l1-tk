@@ -67,7 +67,12 @@ fn test_proposal_reports_the_entire_policy_including_cleared_fields() {
         value["in_force"]["watchers"],
         json!([to_prefixed_hex(&[4; 32])])
     );
-    let initial = json!([{"guardian_required":false,"owner_threshold":1,"delay":"zero"}]);
+    assert_eq!(value["in_force"]["transfer_triplets"][0]["delay_level"], 1);
+    assert_eq!(
+        value["in_force"]["change_policy_triplets"][0]["delay_level"],
+        5
+    );
+    let initial = json!([{"guardian_required":false,"owner_threshold":1,"delay_level":0}]);
     assert_eq!(
         value["pending_change"]["proposed_policy"],
         json!({

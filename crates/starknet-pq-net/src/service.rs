@@ -309,7 +309,7 @@ enum Command {
     PeerCounts(oneshot::Sender<PeerCounts>),
     HasTx(TxHash, oneshot::Sender<bool>),
     Account(Address, oneshot::Sender<AccountRecord>),
-    AccountAtHead(Address, oneshot::Sender<AccountAtHead>),
+    AccountAtHead(Address, bool, oneshot::Sender<AccountAtHead>),
     HeadWithHeader(oneshot::Sender<Option<HeadWithHeader>>),
     TxStatus(TxHash, oneshot::Sender<TxStatus>),
     TxStatuses(Vec<TxHash>, oneshot::Sender<Vec<TxStatus>>),
@@ -515,8 +515,12 @@ impl NodeHandle {
     }
 
     /// The account's record and policy state at one head.
-    pub async fn account_at_head(&self, address: Address) -> Result<AccountAtHead, ServiceStopped> {
-        self.ask(|reply| Command::AccountAtHead(address, reply))
+    pub async fn account_at_head(
+        &self,
+        address: Address,
+        include_watcher_delay_level: bool,
+    ) -> Result<AccountAtHead, ServiceStopped> {
+        self.ask(|reply| Command::AccountAtHead(address, include_watcher_delay_level, reply))
             .await
     }
 
@@ -1003,11 +1007,17 @@ where
     }
 
     /// The account at `address` as the node holds it now.
-    fn account_at_head(&self, address: Address) -> AccountAtHead {
+    fn account_at_head(
+        &self,
+        address: Address,
+        include_watcher_delay_level: bool,
+    ) -> AccountAtHead {
         AccountAtHead {
             head: self.node.head(),
             record: self.node.account(address),
-            policy_state: self.node.account_policy_state(address),
+            policy_state: self
+                .node
+                .account_policy_state(address, include_watcher_delay_level),
         }
     }
 
@@ -1104,8 +1114,8 @@ where
             Command::Account(address, reply) => {
                 let _ = reply.send(self.node.account(address));
             }
-            Command::AccountAtHead(address, reply) => {
-                let _ = reply.send(self.account_at_head(address));
+            Command::AccountAtHead(address, include_watcher_delay_level, reply) => {
+                let _ = reply.send(self.account_at_head(address, include_watcher_delay_level));
             }
             Command::HeadWithHeader(reply) => {
                 let head = self.node.head();

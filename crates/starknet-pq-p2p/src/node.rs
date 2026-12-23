@@ -14,7 +14,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use starknet_pq_ledger_core::{
-    AccountPolicy, MAX_BLOCK_TIMESTAMP, PendingPolicyChange, WatcherState,
+    AccountPolicy, Delay, MAX_BLOCK_TIMESTAMP, PendingPolicyChange, PolicyRef, WatcherState,
 };
 
 use crate::authorization_record::RecordSigners;
@@ -99,6 +99,8 @@ pub struct PolicyStateAtHead {
     pub history_watchers: Vec<Address>,
     /// Alerts this account has issued as a watcher.
     pub watcher: WatcherState,
+    /// Current levels in active policy order, zero for idle watchers and absent unless requested.
+    pub watcher_alert_levels: Option<Vec<Delay>>,
 }
 
 /// Why the node closed a connection (design §4.8).
@@ -799,7 +801,11 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     }
 
     /// Resolve the policy and any pending change at the canonical head.
-    pub fn account_policy_state(&self, address: Address) -> PolicyStateAtHead {
+    pub fn account_policy_state(
+        &self,
+        address: Address,
+        include_watcher_delay_level: bool,
+    ) -> PolicyStateAtHead {
         let now = self.chain.head_timestamp();
         let row = self.storage.account_policy_state(address);
         let mut watchers = HashMap::new();
@@ -815,14 +821,34 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 watchers[&id].history()
             })
         });
+        // A watcher may also be this account or have supplied activation history.
+        let mut read_watcher = |id| {
+            watchers
+                .remove(&id)
+                .unwrap_or_else(|| self.storage.watcher(id))
+        };
+        let watcher = read_watcher(address);
+        let watcher_alert_levels = include_watcher_delay_level.then(|| {
+            let active = view.map_or(PolicyRef::Initial, |view| PolicyRef::Stored(view.active));
+            active
+                .watchers()
+                .iter()
+                .map(|&id| {
+                    let alert = if id == address {
+                        watcher.current()
+                    } else {
+                        read_watcher(id).current()
+                    };
+                    alert.map_or(Delay::Zero, |alert| alert.level())
+                })
+                .collect()
+        });
         PolicyStateAtHead {
+            watcher_alert_levels,
             history_watchers,
             active: view.map(|v| v.active.clone()),
             pending: view.and_then(|v| v.pending.map(|(p, t)| (p.clone(), t))),
-            // If the account watches itself and we read its history, reuse that row.
-            watcher: watchers
-                .remove(&address)
-                .unwrap_or_else(|| self.storage.watcher(address)),
+            watcher,
         }
     }
 

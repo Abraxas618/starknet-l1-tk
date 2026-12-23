@@ -30,7 +30,7 @@ const PARAMS: FeeParams = {
 
 /** The watchtower as the node writes it, at timestamp 1,050, with `alert` the one it raised last. */
 function accountJson(alert: unknown = null) {
-  const row = { owner_threshold: 1, guardian_required: false, delay: "zero" };
+  const row = { owner_threshold: 1, guardian_required: false, delay_level: 0 };
   const policy = {
     keys: [[{ scheme: "slh_blake2s_128s", public_key: TOWER }, null]],
     transfer_triplets: [row], change_policy_triplets: [row],
@@ -177,7 +177,7 @@ describe("AlertSheet", () => {
   });
 
   it("blocks repeats and early lowering while allowing an increase", () => {
-    renderSheet({}, accountJson({ level: "six_hours", level_set_at: "1000" }));
+    renderSheet({}, accountJson({ level: 4, level_set_at: "1000" }));
     expect(screen.getByLabelText("Clear alert")).toHaveProperty("disabled", true);
     expect(screen.getByLabelText(/Level 3/)).toHaveProperty("disabled", true);
     expect(screen.getByLabelText(/Level 4/)).toHaveProperty("disabled", true);
@@ -185,14 +185,14 @@ describe("AlertSheet", () => {
   });
 
   it("offers no level when a new alert is already at the maximum", () => {
-    renderSheet({}, accountJson({ level: "two_weeks", level_set_at: "1000" }));
+    renderSheet({}, accountJson({ level: 9, level_set_at: "1000" }));
     expect(screen.getByRole("button", { name: "Review" })).toHaveProperty("disabled", true);
   });
 
   it("shows the rejection of an early clear when sending unchecked", async () => {
     const previewAction = vi.fn().mockResolvedValue(preview);
     const signAction = vi.fn().mockResolvedValue(signed);
-    renderSheet({ previewAction, signAction }, accountJson({ level: "two_hours", level_set_at: "1000" }), {
+    renderSheet({ previewAction, signAction }, accountJson({ level: 3, level_set_at: "1000" }), {
       checksOff: true, error: { code: 23, message: "ALERT_LOWERING_TOO_EARLY" },
     });
     fireEvent.click(screen.getByRole("radio", { name: "Clear alert" }));
@@ -204,7 +204,7 @@ describe("AlertSheet", () => {
   it("signs an explicit clear once the minimum duration has passed", async () => {
     const previewAction = vi.fn().mockResolvedValue(preview);
     const signAction = vi.fn().mockResolvedValue(signed);
-    const props = sheetProps({ previewAction, signAction }, accountJson({ level: "two_hours", level_set_at: "1000" }));
+    const props = sheetProps({ previewAction, signAction }, accountJson({ level: 3, level_set_at: "1000" }));
     const api = props.api;
     vi.spyOn(api, "head").mockResolvedValue({ hash: "0x" + "22".repeat(32), height: 119, timestamp: 8200 });
     render(<AlertSheet {...props} timestamp={8200} />);

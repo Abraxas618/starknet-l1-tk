@@ -233,7 +233,7 @@ async fn a_miner_on_the_mining_port_mines_blocks_a_second_node_accepts_and_is_pa
     // balance and the head it belongs to are read together, so no wait is needed.
     let at_head = second_node
         .handle()
-        .account_at_head(miner_address)
+        .account_at_head(miner_address, false)
         .await
         .unwrap();
     assert_eq!(

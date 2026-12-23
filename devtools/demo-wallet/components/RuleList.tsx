@@ -116,7 +116,7 @@ export function RuleList({
               (n) => ({ guardianRequired: !!n }),
               editing.item.ownerThreshold === 0 ? 0 : guardian === null ? 1 : -1,
             )}
-            {field("Delay", times, editing.item.delay, (delay) => ({ delay }))}
+            {field("Delay", times, editing.item.delayLevel, (delayLevel) => ({ delayLevel }))}
           </div>
           {duplicate ? (
             <p role="alert" className="error">
@@ -125,7 +125,7 @@ export function RuleList({
           ) : (
             <p className="hint" aria-live="polite">
               {checksOff && "Checks off · "}
-              {signature(editing.item)} · {delay(editing.item.delay)}
+              {signature(editing.item)} · {delay(editing.item.delayLevel)}
             </p>
           )}
           <div className="around">
@@ -167,7 +167,7 @@ export function RuleList({
                 <Icon name={item.guardianRequired ? "shield" : "key"} size={16} />
               </span>
               {signature(item)}
-              <span className="num">{delay(item.delay)}</span>
+              <span className="num">{delay(item.delayLevel)}</span>
               <Icon name="right" size={16} />
             </button>
           ))}
@@ -179,7 +179,7 @@ export function RuleList({
                 const next = times
                   .map((_, index) => ({
                     guardianRequired: false,
-                    delay: (index + 1) % times.length,
+                    delayLevel: (index + 1) % times.length,
                     ownerThreshold: 1,
                   }))
                   .find((candidate) => !list.some((item) => sameRule(candidate, item)))!;

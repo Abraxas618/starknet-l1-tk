@@ -602,7 +602,7 @@ block through the same head, inclusive.
 - No Merkle path is served. A client that does not trust its node computes one from the block's `releases`.
 
 **`spq_getAccount`** returns `policy_state.in_force` and
-`policy_state.pending_change` even for an unused address. Initial keys are null.
+`policy_state.pending_change` even for an unused address, where both are null.
 When resolving a change requires history, `policy_state.history_watchers`
 lists all watchers of this account's authorizing policy in policy order,
 including idle watchers. Otherwise it is empty. For guardian signatures,
@@ -611,6 +611,13 @@ A pending change reports its triplet index, full proposal, request timestamp,
 base deadline (`own_due_at`) and deadline including known watcher raises
 (`expected_activation_at`). Once active it disappears from the pending slot.
 The account's own `alert` is null or contains `level` and `level_set_at`.
+With `include_watcher_delay_level: true` the account result also gives
+`watcher_delay_level`, the maximum current alert level among the watchers
+of the policy in force at that head, or 0 if none is active. The accompanying
+`watcher_alert_levels` lists one level per watcher in that policy's order,
+including 0 for idle watchers. Both fields are otherwise absent.
+Alert levels and triplet `delay_level` fields are numeric
+[delay tags](#triplet-encoding), including in decoded block bodies.
 
 See the [RPC reference](../DEVNET.md) for request parameters, response fields
 and admission errors.

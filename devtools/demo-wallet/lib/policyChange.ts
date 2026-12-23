@@ -38,7 +38,7 @@ export function delayText(tag: number): string {
 }
 
 export function sameRule(a: Triplet, b: Triplet): boolean {
-  return a.delay === b.delay && a.ownerThreshold === b.ownerThreshold && a.guardianRequired === b.guardianRequired;
+  return a.delayLevel === b.delayLevel && a.ownerThreshold === b.ownerThreshold && a.guardianRequired === b.guardianRequired;
 }
 
 /** Match each item at most once, including duplicate entries in unchecked drafts. */
@@ -133,7 +133,7 @@ export function ruleSigners(rule: Triplet): string {
 }
 
 export function ruleDelay(rule: Triplet): string {
-  return rule.delay === 0 ? "immediate" : delayText(rule.delay);
+  return rule.delayLevel === 0 ? "immediate" : delayText(rule.delayLevel);
 }
 
 export function describeRule(rule: Triplet): string {
@@ -194,12 +194,12 @@ export function brokenReplacementRule(
   now: number,
 ): { refusal: string; text: string } | undefined {
   if (!pending) return undefined;
-  const delay = DELAY_SECONDS[row.delay]!;
-  const previous = pending.ownDueAt - pending.requestedAt;
-  if (delay > previous) {
+  const delaySeconds = DELAY_SECONDS[row.delayLevel]!;
+  const previousDelaySeconds = pending.ownDueAt - pending.requestedAt;
+  if (delaySeconds > previousDelaySeconds) {
     return { refusal: "CHANGE_DELAY_LONGER_THAN_PENDING", text: "A longer delay cannot replace the pending change." };
   }
-  if (delay === previous && now < pending.requestedAt + 300) {
+  if (delaySeconds === previousDelaySeconds && now < pending.requestedAt + 300) {
     return { refusal: "CHANGE_REPLACEMENT_TOO_EARLY", text: "Wait five minutes to replace a change with the same delay." };
   }
   return undefined;
@@ -248,7 +248,7 @@ function faultIndex(id: ChangeFaultId, context: ChangeContext): number | undefin
       return rows.findIndex((row) => row.guardianRequired && row.ownerThreshold === 1);
     case "longerDelay":
       return pending && rows.findIndex((row) =>
-        row.ownerThreshold === 1 && DELAY_SECONDS[row.delay]! > pending.ownDueAt - pending.requestedAt,
+        row.ownerThreshold === 1 && DELAY_SECONDS[row.delayLevel]! > pending.ownDueAt - pending.requestedAt,
       );
     case "insideSpacing":
       return pending && context.now < pending.requestedAt + 300 ? pending.tripletIndex : undefined;

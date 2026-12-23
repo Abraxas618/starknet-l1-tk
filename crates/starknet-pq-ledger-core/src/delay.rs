@@ -1,16 +1,14 @@
 //! One-byte durations for account triplets and watcher alerts (account design, part 1).
 
+#[cfg(feature = "serde")]
+use serde::{Serialize, Serializer};
+
 use crate::{Decode, DecodeError, Encode, Reader};
 
 /// Wire tags increase with duration. A change of policy permits every delay.
 ///
-/// As JSON, its name in snake case: `"two_hours"`, not its tag.
+/// JSON uses the numeric wire tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize),
-    serde(rename_all = "snake_case")
-)]
 #[repr(u8)]
 pub enum Delay {
     Zero = 0,
@@ -60,6 +58,13 @@ impl Delay {
     /// A positive level ranges from two hours to two weeks inclusive.
     pub fn is_alert_level(self) -> bool {
         self == Self::Zero || (Self::TwoHours..=Self::TwoWeeks).contains(&self)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl Serialize for Delay {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(self.tag())
     }
 }
 

@@ -358,8 +358,12 @@ through them (`Executor::apply_block`, item 34):
       A decoded canonical transfer has a sibling `effect` field, `paid` or
       `delayed` at inclusion. The release schedule is available through status.
       `spq_getAccount` returns the policy in force, optional
-      pending proposal and the account's own alert at the head. Reading an unused
-      address returns the initial policy with null keys and creates no row.
+      pending proposal and the account's own alert at the head. With
+      `include_watcher_delay_level: true`, it also returns `watcher_alert_levels`
+      in active policy order (zero for idle watchers) and `watcher_delay_level`,
+      their maximum or zero for an empty list. Triplet `delay_level` and alert `level` use
+      numeric wire tags throughout the API. Reading an unused address returns
+      the initial policy with null `in_force` and creates no row.
       See [the API](ACCOUNT_TX_DESIGN.md#44-the-api) and [RPC errors](../DEVNET.md).
 
 35. **A block commits to the copy of each transaction it holds.** A transaction's

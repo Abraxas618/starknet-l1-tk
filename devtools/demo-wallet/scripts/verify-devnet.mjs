@@ -315,8 +315,8 @@ check(
 );
 const pendingCancel = cancel.after.policy_state.pending_change;
 check(pendingCancel?.triplet_index === 0, "missing pending cancellation");
-const delay = oddIndex % 4 === 3 ? 1800 : 600;
-check(pendingCancel.own_due_at === cancel.block.timestamp + delay, "unexpected policy deadline");
+const delaySeconds = oddIndex % 4 === 3 ? 1800 : 600;
+check(pendingCancel.own_due_at === cancel.block.timestamp + delaySeconds, "unexpected policy deadline");
 
 /** The policy keys, one slot each, in the order the ledger requires. */
 const policyKeys = (keys) => keys
@@ -333,7 +333,7 @@ const owners = [own, freshKey(own.scheme), freshKey(own.scheme)];
 const follower = {
   ...JSON.parse(own.setupChange()),
   keys: policyKeys(owners),
-  transferTriplets: [{ guardianRequired: false, ownerThreshold: 3, delay: 0 }],
+  transferTriplets: [{ guardianRequired: false, ownerThreshold: 3, delayLevel: 0 }],
   watchers: [watcher.address],
 };
 const changed = await changePolicy("follow a watcher", network, own, follower);
@@ -353,13 +353,20 @@ const raised = await sendAction("raise the two-hour alert", watcher, {
   network: network.network_id, nonce: optedIn.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner", action: { kind: "alert", level: 3 },
 }, { balance: optedIn.after.balance });
-check(raised.after.alert?.level === "two_hours" && raised.after.alert.level_set_at === raised.block.timestamp, "incorrect alert");
+check(raised.after.alert?.level === 3 && raised.after.alert.level_set_at === raised.block.timestamp, "incorrect alert");
+
+const followerAccount = await call("spq_getAccount", { address: own.address, include_watcher_delay_level: true });
+check(followerAccount.watcher_delay_level === 3 && followerAccount.alert === null, "incorrect follower delay");
+check(followerAccount.watcher_alert_levels.length === 1 && followerAccount.watcher_alert_levels[0] === 3,
+  "incorrect watcher levels");
 
 const followed = await sendAction("pay under an active alert", own, {
   network: network.network_id, nonce: standard.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner",
   action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
-}, { policy: follower, waits: true, numWatchers: 1, balance: standard.after.balance }, owners);
+}, {
+  policy: follower, waits: followerAccount.watcher_delay_level > 0, numWatchers: 1, balance: followerAccount.balance,
+}, owners);
 const queued = followed.status.delayed;
 check(queued?.outcome === null && queued.release_at === followed.block.timestamp + 7200, "wrong follower release time");
 console.log("ok  fees match the signer preview and the follower waits exactly two hours");
@@ -370,11 +377,11 @@ console.log("ok  fees match the signer preview and the follower waits exactly tw
 const lost = freshKey();
 await pay("fund the account to recover", network, faucet, lost.address, funding);
 const initial = JSON.parse(lost.setupChange());
-const owner = { guardianRequired: false, ownerThreshold: 1, delay: 0 };
+const owner = { guardianRequired: false, ownerThreshold: 1, delayLevel: 0 };
 const guarded = {
   ...initial,
   transferTriplets: [owner],
-  changePolicyTriplets: [owner, { guardianRequired: true, ownerThreshold: 0, delay: 0 }],
+  changePolicyTriplets: [owner, { guardianRequired: true, ownerThreshold: 0, delayLevel: 0 }],
   guardian: account0.address,
 };
 const recoveryOn = await changePolicy("the account to recover takes account 0 as guardian, with recovery on", network, lost, guarded);
@@ -493,7 +500,7 @@ await pay("fund an account of twelve keys", network, faucet, multiKeyAccount.add
 const multiPolicy = {
   ...JSON.parse(multiKeyAccount.setupChange()),
   keys: policyKeys(multiKeys),
-  transferTriplets: [{ guardianRequired: true, ownerThreshold: MAX_OWNER_SIGNATURES, delay: 0 }],
+  transferTriplets: [{ guardianRequired: true, ownerThreshold: MAX_OWNER_SIGNATURES, delayLevel: 0 }],
   guardian: multiKeyGuardian.address,
 };
 const multiInForce = await changePolicy("the account takes twelve keys and the guardian of six", network, multiKeyAccount, multiPolicy);

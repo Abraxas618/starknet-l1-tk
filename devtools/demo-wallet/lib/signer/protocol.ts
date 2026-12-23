@@ -171,7 +171,8 @@ export interface KeySlot {
 export interface Triplet {
   guardianRequired: boolean;
   ownerThreshold: number;
-  delay: number;
+  /** Protocol delay level, with zero for immediate execution. */
+  delayLevel: number;
 }
 
 export interface PolicyView {

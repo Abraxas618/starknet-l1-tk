@@ -127,6 +127,12 @@ pub struct AccountResult {
     pub policy_state: PolicyStateResult,
     /// The alert issued by this account. Null when inactive.
     pub alert: Option<AlertResult>,
+    /// Maximum current level among followed watchers, zero if idle and omitted unless requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watcher_delay_level: Option<Delay>,
+    /// One level per active policy watcher, in policy order, including zero for idle watchers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watcher_alert_levels: Option<Vec<Delay>>,
 }
 
 impl AccountResult {
@@ -138,6 +144,12 @@ impl AccountResult {
             balance: account.record.balance,
             nonce: account.record.nonce,
             policy_state: PolicyStateResult::from(&account.policy_state),
+            watcher_delay_level: account
+                .policy_state
+                .watcher_alert_levels
+                .as_ref()
+                .map(|levels| levels.iter().copied().max().unwrap_or(Delay::Zero)),
+            watcher_alert_levels: account.policy_state.watcher_alert_levels.clone(),
             alert: account
                 .policy_state
                 .watcher

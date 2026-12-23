@@ -276,8 +276,8 @@ Hashes and addresses are `0x` and 64 lowercase hex digits, and byte strings are 
 lowercase hex. An integer wider than 32 bits is a decimal string with no sign and no leading
 zero, since a JSON number is exact only up to 2^53 in most clients: amounts and prices, which
 are 128 bits, and heights, times, counts of seconds, nonces, gas and the network ID, which are
-64 bits. An integer of 32 bits or fewer is a JSON number: a version, a threshold, a position
-or an index. A signature scheme and a delay are names in snake case, not their wire tags. A
+64 bits. An integer of 32 bits or fewer is a JSON number: a version, a threshold, a position,
+an index or a delay level. A signature scheme is a name in snake case. A
 parameter takes the form a result gives, so a height in `block_id` is a decimal string.
 For `spq_getHead` and `spq_getNetwork`, omit `params` or send `{}` or `[]`. Nonempty parameters return `-32602`.
 
@@ -290,7 +290,7 @@ the head is another block. `spq_getNetwork` and `spq_getBlock` name no head and 
 | `spq_getNetwork` | none | `api_version`, `network_id`, `genesis_hash`, `schemes`, `tx_versions`, `block_interval_seconds`, `max_future_timestamp_seconds`, `funded_accounts`, `node_commit`, `fee_params` and `delay_params` |
 | `spq_getHead` | none | `hash`, `height`, `timestamp` |
 | `spq_getForks` | optional pair `from_height`, `to_height` | `head`, `current`, `blocks`, `older_height`, `newer_height`, `truncated` |
-| `spq_getAccount` | `address`, optional `at` | `head`, `address`, `exists`, `balance`, `nonce`, `policy_state` and `alert` |
+| `spq_getAccount` | `address`, optional `at` and `include_watcher_delay_level` | `head`, `address`, `exists`, `balance`, `nonce`, `policy_state`, `alert` and optional `watcher_delay_level` and `watcher_alert_levels` |
 | `spq_submitTransaction` | `transaction`: the canonical encoding, as hex | `hash`, and `status`: `pool` or `included` |
 | `spq_getTransactionStatus` | `hash`, `at` | `head` and `inclusion`. A transaction outside the current chain returns `inclusion: null` and no other fields besides `head`. An inclusion gives `hash`, `height`, zero-based `position` and `depth`. The separate `delayed` field is null unless this transaction requested a delayed transfer. Otherwise it gives `release_at`, `outcome`, `reason` and `release_block` as described below. |
 | `spq_getBlock` | `block_id`, a string (hash, height in decimal or `"latest"`), optional `bodies`, `releases` and `raw` flags | `hash`, `height`, `parent_hash`, `timestamp`, `gas_used`, `reward_address`, `difficulty_target` (compact target as eight hex digits prefixed with `0x`), `tx_list_commitment`, `release_commitment` and `tx_entries`. An unknown block returns `null`. |
@@ -325,11 +325,20 @@ as decimal strings in base units per gas. Both presets default to `100000000000`
 Each block has 4,096 transaction slots and 450,000,000 inclusion gas. Releases use
 no slots and have a separate 450,000,000 gas budget in `delay_params.block_release_gas_limit`.
 See [gas pricing](agents/GAS_PRICING.md).
-Triplet `delay` and alert `level` name one of the [delays](agents/ACCOUNT_TX_DESIGN.md#triplet-encoding):
-`zero`, `ten_minutes`, `thirty_minutes`, `two_hours`, `six_hours`, `one_day`, `two_days`,
-`four_days`, `one_week`, `two_weeks`, `four_weeks` and `eight_weeks`. An alert sets
-`two_hours` through `two_weeks`, or clears with `zero`. A cleared alert appears as `null` on
-the account.
+
+**Delay levels.** Policies in force and proposals, including those decoded by
+`spq_getBlock`, use the numeric [delay tag](agents/ACCOUNT_TX_DESIGN.md#triplet-encoding)
+in each triplet's `delay_level`. Transfer rows allow 0–8 and policy change rows allow 0–11.
+An `alert` action sets `level` to 3–9 or clears it with 0. For example, `{"level":3}`
+indicates a two-hour alert.
+
+| Level | Duration |
+|---|---|
+| 0 | No delay |
+| 1, 2 | 10, 30 minutes |
+| 3, 4 | 2, 6 hours |
+| 5, 6, 7 | 1, 2, 4 days |
+| 8, 9, 10, 11 | 1, 2, 4, 8 weeks |
 
 **Account.** The `policy_state` object always includes `in_force`,
 `pending_change` and `history_watchers`. When resolving a change requires history,
@@ -350,14 +359,24 @@ with that key's signature, and cannot publish an alert. A stored policy contains
 `transfer_triplets`, `change_policy_triplets`, `guardian`, `watchers`,
 `threshold_as_guardian` and `threshold_as_watcher`. Each logical key is a pair: its first
 public key, then its second or null for none; a public key has `scheme` and `public_key`. A triplet
-contains `guardian_required`, `owner_threshold` and `delay`. A null role threshold disables
+contains `guardian_required`, `owner_threshold` and `delay_level`. A null role threshold disables
 that role.
 
 A pending change blocks outgoing transfers. It has `triplet_index`, `proposed_policy`,
 `requested_at`, `own_due_at` and `expected_activation_at`. The last field
 includes eligible watcher raises known at this head. Once active, the proposal
 appears in `in_force` and `pending_change` is null. The account's own `alert` is
-null or contains `level` and `level_set_at`.
+null when cleared or inactive. Otherwise it contains the numeric `level` and `level_set_at`.
+
+Set `include_watcher_delay_level` to `true` for two fields at the same head as the account.
+
+- `watcher_alert_levels` lists the current levels in `policy_state.in_force.watchers`
+  order, with 0 for each idle watcher and `[]` for a policy without watchers.
+- `watcher_delay_level` is the maximum of those levels, or 0 if none is active.
+
+For example, `[0, 4, 3]` gives a watcher delay level of 4 (six hours). The account's
+own alert counts only if it watches itself. Omitting the flag or setting it to
+`false` omits both fields and avoids extra watcher reads.
 
 **Block.** A known block with no stored transaction list returns an internal error
 (`-32603`). The header's `gas_used` sums transaction gas. Releases use a separate budget.

@@ -51,7 +51,7 @@ const FUNDED_450 = "0x9e9e145e840ca3d8bbade52673dad2a9d3c94d7fa82aa5f914acdc8fe3
 
 describe("the signer in WebAssembly", () => {
   it("checks draft rules and role counts without loading a key or signing", () => {
-    const row = { ownerThreshold: 1, guardianRequired: false, delay: 0 };
+    const row = { ownerThreshold: 1, guardianRequired: false, delayLevel: 0 };
     const policy = {
       keys: [{ slots: [{ schemeType: 2, publicKey: FUNDED_450 }] }],
       transferTriplets: [row], changePolicyTriplets: [row], guardian: null,
@@ -342,7 +342,7 @@ describe("the signer in WebAssembly", () => {
     expect(() => gas({ ...counted, numOwnerSignatures: 13 })).toThrow("13 owner signatures: a list that signs holds 1 to 12");
     expect(() => gas({ ...counted, numGuardianSignatures: 7 })).toThrow("7 guardian signatures: a list that signs holds 1 to 6");
     const policy = JSON.parse(odd.setupChange());
-    expect(policy).toMatchObject({ guardian: odd.guardian, transferTriplets: [{ delay: 2, guardianRequired: true }] });
+    expect(policy).toMatchObject({ guardian: odd.guardian, transferTriplets: [{ delayLevel: 2, guardianRequired: true }] });
     expect(gas({ policy, balance: "1000000" })).toBe(waits);
     odd.free();
   });
@@ -351,8 +351,8 @@ describe("the signer in WebAssembly", () => {
     const short = signer.WalletKey.funded(1n, 1, ["SLH-BLAKE2s-128s"]);
     const long = signer.WalletKey.funded(1n, 3, ["SLH-BLAKE2s-128s"]);
     expect(short.address).toBe("0x744da027e2d9fa49c926c03359a3d76fb7e436e98b929c8a9a6ab9d70d7c30cb");
-    expect(JSON.parse(short.setupChange()).transferTriplets[0].delay).toBe(1);
-    expect(JSON.parse(long.setupChange()).transferTriplets[0].delay).toBe(2);
+    expect(JSON.parse(short.setupChange()).transferTriplets[0].delayLevel).toBe(1);
+    expect(JSON.parse(long.setupChange()).transferTriplets[0].delayLevel).toBe(2);
     for (const key of [short, long]) key.free();
   });
 

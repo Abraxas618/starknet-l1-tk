@@ -44,7 +44,7 @@ const newKey: KeyInfo = {
 
 /** The guarded account's policy as the node writes it: a ten-minute owner rule, and a guardian-only one when `recovery`. */
 function accountJson(recovery: boolean) {
-  const owner = { guardian_required: false, owner_threshold: 1, delay: "ten_minutes" };
+  const owner = { guardian_required: false, owner_threshold: 1, delay_level: 1 };
   return {
     head: { hash: "0x" + "22".repeat(32), height: "119" },
     exists: true,
@@ -54,8 +54,8 @@ function accountJson(recovery: boolean) {
       history_watchers: [],
       in_force: {
         keys: [[{ scheme: "slh_blake2s_128s", public_key: ME }, null]],
-        transfer_triplets: [{ guardian_required: true, owner_threshold: 1, delay: "ten_minutes" }],
-        change_policy_triplets: recovery ? [owner, { guardian_required: true, owner_threshold: 0, delay: "ten_minutes" }] : [owner],
+        transfer_triplets: [{ guardian_required: true, owner_threshold: 1, delay_level: 1 }],
+        change_policy_triplets: recovery ? [owner, { guardian_required: true, owner_threshold: 0, delay_level: 1 }] : [owner],
         threshold_as_guardian: 1, threshold_as_watcher: null, watchers: [],
         guardian: GUARDIAN,
       },
@@ -67,7 +67,7 @@ function accountJson(recovery: boolean) {
 /** A policy in force of three keys whose transfer rule asks two and whose role thresholds are two and three. */
 const threeKeys = {
   keys: ["0d", "0e", "0f"].map((byte) => [{ scheme: "slh_blake2s_128s", public_key: "0x" + byte.repeat(32) }, null]),
-  transfer_triplets: [{ guardian_required: true, owner_threshold: 2, delay: "ten_minutes" }],
+  transfer_triplets: [{ guardian_required: true, owner_threshold: 2, delay_level: 1 }],
   threshold_as_guardian: 2,
   threshold_as_watcher: 3,
 };
@@ -125,7 +125,7 @@ function renderSheet(
   const nodeAccount = accountJson(recovery);
   Object.assign(nodeAccount.policy_state.in_force, options.inForce);
   if (options.secondRule) nodeAccount.policy_state.in_force.change_policy_triplets.push({
-    guardian_required: true, owner_threshold: 0, delay: "thirty_minutes",
+    guardian_required: true, owner_threshold: 0, delay_level: 2,
   });
   const previewAction = vi.fn<SignerClient["previewAction"]>(async () => preview);
   const signAction = vi.fn<SignerClient["signAction"]>(async () => signed);
@@ -209,10 +209,10 @@ describe("RecoverSheet", () => {
         tripletIndex: 1,
         proposedPolicy: {
           keys: [{ slots: [{ schemeType: 2, publicKey: NEW_PUBLIC_KEY }] }],
-          transferTriplets: [{ guardianRequired: true, ownerThreshold: 1, delay: 1 }],
+          transferTriplets: [{ guardianRequired: true, ownerThreshold: 1, delayLevel: 1 }],
           changePolicyTriplets: [
-            { guardianRequired: false, ownerThreshold: 1, delay: 1 },
-            { guardianRequired: true, ownerThreshold: 0, delay: 1 },
+            { guardianRequired: false, ownerThreshold: 1, delayLevel: 1 },
+            { guardianRequired: true, ownerThreshold: 0, delayLevel: 1 },
           ],
           guardian: GUARDIAN,
           watchers: [],
@@ -342,10 +342,10 @@ describe("RecoverSheet", () => {
       tripletIndex: 1,
       proposedPolicy: {
         keys: seeds.map(publicKeyOfSeed).sort().map((publicKey) => ({ slots: [{ schemeType: 2, publicKey }] })),
-        transferTriplets: [{ guardianRequired: true, ownerThreshold: 2, delay: 1 }],
+        transferTriplets: [{ guardianRequired: true, ownerThreshold: 2, delayLevel: 1 }],
         changePolicyTriplets: [
-          { guardianRequired: false, ownerThreshold: 1, delay: 1 },
-          { guardianRequired: true, ownerThreshold: 0, delay: 1 },
+          { guardianRequired: false, ownerThreshold: 1, delayLevel: 1 },
+          { guardianRequired: true, ownerThreshold: 0, delayLevel: 1 },
         ],
         guardian: GUARDIAN,
         watchers: [],

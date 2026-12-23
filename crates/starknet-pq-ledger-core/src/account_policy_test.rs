@@ -266,11 +266,11 @@ fn test_a_policy_writes_each_key_as_a_pair_and_every_field_by_name() {
             [{"scheme": "slh_dsa_sha2_128s", "public_key": hex(3)}, null]
         ],
         "transfer_triplets": [
-            {"guardian_required": true, "owner_threshold": 2, "delay": "ten_minutes"}
+            {"guardian_required": true, "owner_threshold": 2, "delay_level": 1}
         ],
         "change_policy_triplets": [
-            {"guardian_required": false, "owner_threshold": 1, "delay": "zero"},
-            {"guardian_required": false, "owner_threshold": 2, "delay": "one_week"}
+            {"guardian_required": false, "owner_threshold": 1, "delay_level": 0},
+            {"guardian_required": false, "owner_threshold": 2, "delay_level": 8}
         ],
         "guardian": hex(4),
         "watchers": [hex(5)],

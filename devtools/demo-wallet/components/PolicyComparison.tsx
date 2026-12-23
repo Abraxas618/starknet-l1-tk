@@ -252,7 +252,7 @@ export function RuleChange({ previous, next, movedFrom }: { previous?: Triplet; 
   const changes = (rule: Triplet) => [
     previous.ownerThreshold !== next.ownerThreshold && ownersText(rule.ownerThreshold),
     previous.guardianRequired !== next.guardianRequired && (rule.guardianRequired ? "Guardian required" : "No guardian required"),
-    previous.delay !== next.delay && ruleDelay(rule),
+    previous.delayLevel !== next.delayLevel && ruleDelay(rule),
   ].filter(Boolean).join(" · ");
   return <Change previous={changes(previous)} next={changes(next)} />;
 }

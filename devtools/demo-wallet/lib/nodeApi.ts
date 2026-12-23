@@ -3,13 +3,14 @@
  * `POST /v0/submit`, straight from the browser, with params by name. These are the methods `docs/DEVNET.md` lists under "The JSON-RPC API",
  * with the shapes and error codes given there: this file is the only place that knows the wire
  * format, with `networkSchemes.mjs` for the scheme names, which the devnet script shares. Fields
- * are snake_case on the wire; the parsers also take camelCase. The node names a scheme, a delay
- * and an alert level, and writes a logical key as a pair. The wallet holds a key's scheme, a
+ * are snake_case on the wire. The node names a scheme, writes a logical key as a pair and gives
+ * delay levels as numbers. The wallet holds a key's scheme, a
  * triplet's delay and an alert's level as their wire tags, the network's schemes as display
  * names, and a logical key as its slots.
  */
 
 import { CHAIN_WINDOW } from "./chain";
+import { DELAY_SECONDS } from "./duration";
 import { networkSchemes, schemeTag } from "./networkSchemes.mjs";
 import type { PolicyView, KeySlot, Triplet } from "./signer/protocol";
 
@@ -98,6 +99,10 @@ export interface AccountState {
   policyState: AccountPolicyState;
   /** The current alert, absent while idle or after a clear. */
   alert?: AccountAlert | undefined;
+  /** Highest current level among followed watchers. Zero when idle, absent unless requested. */
+  watcherDelayLevel?: number;
+  /** Current levels in policy order, including idle watchers, when requested. */
+  watcherAlertLevels?: number[];
 }
 
 /** An account's policy at the head, from spq_getAccount's `policy_state`. */
@@ -119,7 +124,7 @@ export type ActivePolicy = Omit<PolicyView, "keys"> & { keys: PolicyView["keys"]
  * account as a guardian; the account has no guardian or watchers and cannot publish an alert.
  */
 export function initialPolicy(): ActivePolicy {
-  const row: Triplet = { guardianRequired: false, ownerThreshold: 1, delay: 0 };
+  const row: Triplet = { guardianRequired: false, ownerThreshold: 1, delayLevel: 0 };
   return {
     keys: null, transferTriplets: [row], changePolicyTriplets: [{ ...row }],
     guardian: null, watchers: [], thresholdAsGuardian: 1, thresholdAsWatcher: null,
@@ -362,17 +367,22 @@ export class NodeApi {
   }
 
   /** The account at `address`. Throws a `NodeApiError` when the read fails. */
-  async account(address: string, at?: string): Promise<AccountState> {
-    return accountIn(await this.accounts([address], at), address);
+  async account(address: string, at?: string, includeWatcherDelayLevel = false): Promise<AccountState> {
+    return accountIn(await this.accounts([address], at, includeWatcherDelayLevel ? address : undefined), address);
   }
 
   /**
    * Every address's account, read in batches of at most `MAX_BATCH_CALLS`. A failed read maps to
-   * its error.
+   * its error. Only `watcherDelayFor` needs its watchers read, even in a batch with recipients.
    */
-  async accounts(addresses: string[], at?: string): Promise<Map<string, AccountState | NodeApiError>> {
+  async accounts(
+    addresses: string[], at?: string, watcherDelayFor?: string,
+  ): Promise<Map<string, AccountState | NodeApiError>> {
     const outcomes = await this.batch(
-      addresses.map((address) => ({ method: "spq_getAccount", params: { address, at } })),
+      addresses.map((address) => ({
+        method: "spq_getAccount",
+        params: { address, at, include_watcher_delay_level: address === watcherDelayFor || undefined },
+      })),
     );
     const accounts = new Map<string, AccountState | NodeApiError>();
     addresses.forEach((address, index) => {
@@ -384,7 +394,7 @@ export class NodeApi {
       } else {
         // A malformed result is that address's error, not the whole read's.
         try {
-          const account = parseAccount(address, outcome.result);
+          const account = parseAccount(address, outcome.result, address === watcherDelayFor);
           if (at !== undefined && account.headHash !== at) {
             throw new NodeApiError(-32603, "The head changed. Review again.", account.headHash);
           }
@@ -958,14 +968,14 @@ export function parseHead(value: unknown): Head {
   };
 }
 
-export function parseAccount(address: string, value: unknown): AccountState {
+export function parseAccount(address: string, value: unknown, includeWatcherDelayLevel = false): AccountState {
   const record = asRecord(value, "account");
   const head = asRecord(field(record, "head"), "account head");
   if (record.address !== undefined && asHex(record.address, "account address") !== address.toLowerCase()) {
     throw new NodeApiError(-32603, "The node returned a different account address.", value);
   }
   if (typeof record.exists !== "boolean") throw new NodeApiError(-32603, "Missing account existence flag.", value);
-  return {
+  const account: AccountState = {
     address,
     exists: record.exists,
     balance: asDecimal(field(record, "balance"), "balance"),
@@ -975,14 +985,29 @@ export function parseAccount(address: string, value: unknown): AccountState {
     policyState: parsePolicyState(field(record, "policy_state")),
     alert: parseAlert(field(record, "alert")),
   };
+  if (includeWatcherDelayLevel) {
+    const levels = cappedList(record.watcher_alert_levels, "watcher levels", MAX_WATCHERS, parseAlertLevel);
+    const maximum = parseAlertLevel(record.watcher_delay_level);
+    if (levels.length !== account.policyState.inForce.watchers.length || maximum !== Math.max(0, ...levels)) {
+      throw new NodeApiError(-32603, "inconsistent watcher levels", levels);
+    }
+    account.watcherAlertLevels = levels;
+    account.watcherDelayLevel = maximum;
+  }
+  return account;
+}
+
+function parseAlertLevel(value: unknown): number {
+  const level = asNumber(value, "alert level");
+  if (level !== 0 && (level < 3 || level > 9)) throw new NodeApiError(-32603, "invalid alert level", value);
+  return level;
 }
 
 function parseAlert(value: unknown): AccountAlert | undefined {
   if (value == null) return undefined;
   const record = asRecord(value, "alert");
-  const level = asDelayTag(record.level, "alert level");
-  // An alert lasts from two hours (tag 3) to two weeks (tag 9).
-  if (level < 3 || level > 9) throw new NodeApiError(-32603, "invalid alert level", record.level);
+  const level = parseAlertLevel(record.level);
+  if (level === 0) throw new NodeApiError(-32603, "invalid alert level", record.level);
   return { level, levelSetAt: asDecimalNumber(field(record, "levelSetAt"), "alert start") };
 }
 
@@ -1029,27 +1054,14 @@ function parseLogicalKey(value: unknown): PolicyView["keys"][number] {
   return { slots: second === null ? [firstSlot] : [firstSlot, parseKey(second)] };
 }
 
-/**
- * `starknet_pq_ledger_core::Delay` as the node names it, indexed by wire tag as `DELAY_SECONDS` is.
- */
-export const DELAY_NAMES = [
-  "zero", "ten_minutes", "thirty_minutes", "two_hours", "six_hours", "one_day",
-  "two_days", "four_days", "one_week", "two_weeks", "four_weeks", "eight_weeks",
-] as const;
-
-/** `value`, a delay as the node names it, as its wire tag. */
-function asDelayTag(value: unknown, what: string): number {
-  return DELAY_NAMES.indexOf(asName(value, DELAY_NAMES, what));
-}
-
 function parseTriplet(value: unknown): Triplet {
   const row = asRecord(value, "signing rule");
   const guardianRequired = field(row, "guardianRequired");
-  const delay = asDelayTag(row.delay, "delay");
-  if (typeof guardianRequired !== "boolean") {
+  const delayLevel = asNumber(row.delay_level, "delay level");
+  if (delayLevel >= DELAY_SECONDS.length || typeof guardianRequired !== "boolean") {
     throw new NodeApiError(-32603, "invalid signing rule", value);
   }
-  return { guardianRequired, delay, ownerThreshold: asNumber(field(row, "ownerThreshold"), "owner threshold") };
+  return { guardianRequired, delayLevel, ownerThreshold: asNumber(field(row, "ownerThreshold"), "owner threshold") };
 }
 
 /**
@@ -1062,7 +1074,7 @@ export function parsePolicy(value: unknown): PolicyView {
   const transferTriplets = cappedList(field(record, "transferTriplets"), "transfer rules", MAX_TRIPLETS, parseTriplet);
   const changePolicyTriplets = cappedList(field(record, "changePolicyTriplets"), "change rules", MAX_TRIPLETS, parseTriplet);
   if (!keys.length || !transferTriplets.length ||
-      transferTriplets.some((row) => row.delay > 8) || !changePolicyTriplets.length ||
+      transferTriplets.some((row) => row.delayLevel > 8) || !changePolicyTriplets.length ||
       [...transferTriplets, ...changePolicyTriplets].some((row) => row.ownerThreshold > keys.length)) {
     throw new NodeApiError(-32603, "invalid policy keys or signing rules", value);
   }

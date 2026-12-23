@@ -157,7 +157,7 @@ export function GuardianSettings(props: SettingsProps) {
             <Icon name="clock" />
             <span>
               Use Account 0 preset{" "}
-              <span className="hint">· Replaces rules with a {delayText(preset.transferTriplets[0]!.delay)} delay</span>
+              <span className="hint">· Replaces rules with a {delayText(preset.transferTriplets[0]!.delayLevel)} delay</span>
             </span>
           </button>
         )}

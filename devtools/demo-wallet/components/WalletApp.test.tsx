@@ -52,7 +52,7 @@ let pendingChange: Record<string, unknown> | null = null;
 /** The watchtowers every account's policy in force follows. */
 let followedTowers: string[] = [];
 /** Each account's alert, as `spq_getAccount` gives it, by address; `null` for none. */
-let alerts: Record<string, unknown> = {};
+let alerts: Record<string, { level: number; level_set_at: string }> = {};
 /** The addresses whose account reads the fake node answers with an error. */
 let failingAccounts = new Set<string>();
 /** Each signAction message `FundedKeysWorker` was sent, in order. */
@@ -61,7 +61,7 @@ const FEE_PARAMS = {
   min_price: "1",
   max_price: "10",
 };
-const row = { owner_threshold: 1, guardian_required: false, delay: "zero" };
+const row = { owner_threshold: 1, guardian_required: false, delay_level: 0 };
 const policy = {
   keys: [[{ scheme: "slh_blake2s_128s", public_key: sender }, null]],
   transfer_triplets: [row], change_policy_triplets: [row], threshold_as_guardian: 1,
@@ -219,8 +219,8 @@ class FundedKeysWorker extends SilentWorker {
       const address = "0x" + message.key.index.toString(16).padStart(64, "0");
       const guardian = message.key.index % 2 === 1 ? "0x" + "0".repeat(64) : null;
       const setup = guardian && {
-        guardian, transferTriplets: [{ delay: 1, ownerThreshold: 1, guardianRequired: true }],
-        changePolicyTriplets: [{ delay: 1, ownerThreshold: 1, guardianRequired: false }],
+        guardian, transferTriplets: [{ delayLevel: 1, ownerThreshold: 1, guardianRequired: true }],
+        changePolicyTriplets: [{ delayLevel: 1, ownerThreshold: 1, guardianRequired: false }],
       };
       return reply({
         id: message.id,
@@ -317,7 +317,8 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
       };
     case "spq_getHead":
       return { hash: headHash, height: String(chainHead), timestamp: String(Math.floor(Date.now() / 1_000)) };
-    case "spq_getAccount":
+    case "spq_getAccount": {
+      const levels = followedTowers.map(address => alerts[address]?.level ?? 0);
       return {
         head: { hash: headHash, height: String(chainHead) },
         address: params?.address,
@@ -325,6 +326,9 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
         balance: accountBalance,
         nonce: "0",
         alert: alerts[String(params?.address)] ?? null,
+        ...(params?.include_watcher_delay_level
+          ? { watcher_delay_level: Math.max(0, ...levels), watcher_alert_levels: levels }
+          : {}),
         policy_state: {
           pending_change: pendingChange,
           history_watchers: [],
@@ -339,6 +343,7 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
             watchers: followedTowers, threshold_as_watcher: towers.has(String(params?.address)) ? 1 : null },
         },
       };
+    }
     case "spq_getTransactionStatus":
       return delayedAt !== undefined && delayedStatus === "included" && params?.hash === delayedHash
         ? { head: { hash: headHash, height: String(chainHead) }, inclusion: { hash: blockHash(delayedAt), height: String(delayedAt), position: 0, depth: String(chainHead - delayedAt + 1) }, delayed: { release_at: "1000", release_block: { height: String(releaseHeight ?? chainHead), hash: blockHash(releaseHeight ?? chainHead), depth: "1" }, outcome: "released", reason: null } }
@@ -942,7 +947,7 @@ describe("WalletApp", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
   });
 
-  it("shows a followed watchtower's alert from the read that first shows the account follows it", async () => {
+  it("shows each active watcher and the maximum delay without requesting watcher accounts", async () => {
     window.localStorage.setItem(
       `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 502 }),
@@ -950,18 +955,27 @@ describe("WalletApp", () => {
     vi.stubGlobal("Worker", FundedKeysWorker);
     const { node, fetchImpl } = fakeNode();
     node.accountsDown = false;
-    vi.stubGlobal("fetch", fetchImpl);
+    const fetchSpy = vi.fn(fetchImpl);
+    vi.stubGlobal("fetch", fetchSpy);
     const tower = "0x" + "77".repeat(32);
-    followedTowers = [tower];
-    const now = Math.floor(Date.now() / 1_000);
-    alerts = { [tower]: { level: "two_hours", level_set_at: String(now) } };
+    const other = "0x" + "88".repeat(32);
+    followedTowers = ["0x" + "66".repeat(32), tower, other];
+    alerts = { [tower]: { level: 4, level_set_at: "1000" }, [other]: { level: 3, level_set_at: "1001" } };
     render(<WalletApp />);
     await screen.findByText("0.00000000000025");
-    // The head has not moved: one read of the account, and the watchtower's with it.
-    expect(await screen.findByText(/Level 3 · 2 h/)).toBeTruthy();
+    const note = await screen.findByText(/Transfers and policy changes wait at least 6 h/);
+    expect(note.textContent).toContain("Level 4 · 6 h");
+    expect(note.textContent).toContain("Level 3 · 2 h");
+    expect(within(note).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
+      `#account/${tower}`, `#account/${other}`,
+    ]);
+    const requests = fetchSpy.mock.calls.flatMap(([, init]) => [JSON.parse(String(init?.body))].flat());
+    expect(requests.filter(call => call.method === "spq_getAccount").map(call => call.params)).toEqual([
+      { address: "0x" + (502).toString(16).padStart(64, "0"), include_watcher_delay_level: true },
+    ]);
   });
 
-  it("keeps showing a followed watchtower's alert when a read of it fails", async () => {
+  it("keeps showing the last watcher alert when the active account read fails", async () => {
     window.localStorage.setItem(
       `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 502 }),
@@ -973,9 +987,9 @@ describe("WalletApp", () => {
     const tower = "0x" + "77".repeat(32);
     followedTowers = [tower];
     const now = Math.floor(Date.now() / 1_000);
-    alerts = { [tower]: { level: "two_hours", level_set_at: String(now) } };
+    alerts = { [tower]: { level: 3, level_set_at: String(now) } };
     render(<WalletApp />);
-    // A poll reads the account, which names the watchtower; the poll of the next head reads it.
+    // An unsuccessful poll must keep the alert with the last good sender state.
     await screen.findByText("0.00000000000025");
     const nextHead = async (height: number) => {
       chainHead = height;
@@ -985,7 +999,7 @@ describe("WalletApp", () => {
     };
     await nextHead(11);
     await screen.findByText(/Level 3 · 2 h/);
-    failingAccounts = new Set([tower]);
+    failingAccounts = new Set(["0x" + (502).toString(16).padStart(64, "0")]);
     const reads = node.accountReads;
     await nextHead(12);
     await waitFor(() => expect(node.accountReads).toBeGreaterThan(reads));

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActiveAccount } from "@/lib/accounts";
 import * as guardian from "@/lib/guardian";
-import { type AccountState, DELAY_NAMES, NodeApi, initialPolicy, parsePolicy } from "@/lib/nodeApi";
+import { type AccountState, NodeApi, initialPolicy, parsePolicy } from "@/lib/nodeApi";
 import type { SentTransaction } from "@/lib/sentLog";
 import { type SignedTransfer, type TransferPreview, paymentAction } from "@/lib/signer/protocol";
 import type { SignerClient } from "@/lib/signer/signerClient";
@@ -85,7 +85,7 @@ function node(
         id: call.id,
         result:
           call.params?.address === me.address
-            ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "999893903", nonce: "2", policy_state: SINGLE_KEY_POLICY_STATE }
+            ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "999893903", nonce: "2", watcher_delay_level: 0, watcher_alert_levels: [], policy_state: SINGLE_KEY_POLICY_STATE }
             : newAccounts.has(String(call.params?.address))
               ? { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: false, balance: "0", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE }
               : { head: { hash: "0x" + "22".repeat(32), height: "119" }, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE },
@@ -565,10 +565,10 @@ describe("SendSheet on an account with a guardian", () => {
     ownerKeys: [{ kind: "funded", network: 1, schemes: [scheme], index: 501 }],
     guardian: { address: guardianAddress, label: "Account 0", keys: [guardianKey] },
   };
-  const policy = (publicKey: string, delay: number, guardian: string | null) => ({
+  const policy = (publicKey: string, delayLevel: number, guardian: string | null) => ({
     keys: [[{ scheme: "slh_blake2s_128s", public_key: publicKey }, null]],
-    transfer_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay: DELAY_NAMES[delay] }],
-    change_policy_triplets: [{ guardian_required: false, owner_threshold: 1, delay: DELAY_NAMES[delay] }],
+    transfer_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay_level: delayLevel }],
+    change_policy_triplets: [{ guardian_required: false, owner_threshold: 1, delay_level: delayLevel }],
     threshold_as_guardian: 1, threshold_as_watcher: null, watchers: [], guardian,
   });
   const policyStateOf = (inForce: object) => ({
@@ -600,7 +600,7 @@ describe("SendSheet on an account with a guardian", () => {
         const address = call.params?.address;
         const result =
           address === guarded.address
-            ? { head, exists: true, balance: "1000000", nonce: "4", policy_state: policyStateOf(current) }
+            ? { head, exists: true, balance: "1000000", nonce: "4", watcher_delay_level: 0, watcher_alert_levels: [], policy_state: policyStateOf(current) }
             : address === guardianAddress
               ? { head, exists: true, balance: "5", nonce: "9", policy_state: policyStateOf(policy("0x" + "cc".repeat(32), 0, null)) }
               : { head, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE };
@@ -612,7 +612,7 @@ describe("SendSheet on an account with a guardian", () => {
 
   const twoRules = {
     ...guardedPolicy,
-    transfer_triplets: [...guardedPolicy.transfer_triplets, { guardian_required: false, owner_threshold: 1, delay: "zero" as const }],
+    transfer_triplets: [...guardedPolicy.transfer_triplets, { guardian_required: false, owner_threshold: 1, delay_level: 0 }],
   };
   const twoRuleAccount = { ...polled, policyState: { ...polled.policyState, inForce: parsePolicy(twoRules) } };
 
@@ -631,8 +631,8 @@ describe("SendSheet on an account with a guardian", () => {
       ...guardedPolicy,
       keys: [...guardedPolicy.keys, otherKey("bb"), otherKey("cc")],
       transfer_triplets: [
-        { guardian_required: true, owner_threshold: 3, delay: DELAY_NAMES[1] },
-        { guardian_required: true, owner_threshold: 2, delay: DELAY_NAMES[1] },
+        { guardian_required: true, owner_threshold: 3, delay_level: 1 },
+        { guardian_required: true, owner_threshold: 2, delay_level: 1 },
       ],
     };
     const severalKeysAccount = { ...polled, policyState: { ...polled.policyState, inForce: parsePolicy(severalKeys) } };
@@ -680,7 +680,7 @@ describe("SendSheet on an account with a guardian", () => {
     const [, request, context] = previewAction.mock.calls[0] ?? [];
     expect(request?.signingMode).toBe("both");
     expect(context).toMatchObject({ numOwnerSignatures: 1, numGuardianSignatures: 1 });
-    expect(context?.policy?.transferTriplets[0]?.delay).toBe(1);
+    expect(context?.policy?.transferTriplets[0]?.delayLevel).toBe(1);
     expect(request?.action).toMatchObject({ kind: "transfers", tripletIndex: 0 });
 
     fireEvent.click(screen.getByRole("button", { name: "Sign with both keys" }));
@@ -744,17 +744,18 @@ describe("SendSheet on an account with a guardian", () => {
 describe("SendSheet on an account that follows a watchtower", () => {
   const TOWER = "0x" + "0b".repeat(32);
   const head = { hash: "0x" + "22".repeat(32), height: "119" };
-  function followerNode(alert: unknown, delay = 0) {
+  function followerNode(watcherDelayLevel: number, delayLevel = 0) {
     const followerInForce = {
       keys: [[{ scheme: "slh_blake2s_128s", public_key: me.address }, null]],
-      transfer_triplets: [{ guardian_required: false, owner_threshold: 1, delay: DELAY_NAMES[delay] }],
-      change_policy_triplets: [{ guardian_required: false, owner_threshold: 1, delay: "zero" }],
+      transfer_triplets: [{ guardian_required: false, owner_threshold: 1, delay_level: delayLevel }],
+      change_policy_triplets: [{ guardian_required: false, owner_threshold: 1, delay_level: 0 }],
       threshold_as_guardian: 1, threshold_as_watcher: null, watchers: [TOWER], guardian: null,
     };
     return (async (_url: string | URL | Request, init?: RequestInit) => {
-      const calls = [JSON.parse(String(init?.body))].flat() as { id: number; method: string; params?: { address?: string } }[];
+      const calls = [JSON.parse(String(init?.body))].flat() as { id: number; method: string; params?: { address?: string; include_watcher_delay_level?: boolean } }[];
       const answers = calls.map((call) => {
         const address = call.params?.address;
+        if (address === TOWER) throw new Error("Unexpected watchtower lookup");
         const result =
           address === me.address
             ? {
@@ -762,6 +763,8 @@ describe("SendSheet on an account that follows a watchtower", () => {
                 exists: true,
                 balance: "1000000",
                 nonce: "2",
+                watcher_delay_level: call.params?.include_watcher_delay_level ? watcherDelayLevel : undefined,
+                watcher_alert_levels: [watcherDelayLevel],
                 policy_state: {
                   timestamp: 1_050,
                   stored: followerInForce,
@@ -771,19 +774,17 @@ describe("SendSheet on an account that follows a watchtower", () => {
                   transfers_blocked: false,
                 },
               }
-            : address === TOWER
-              ? { head, exists: true, balance: "5", nonce: "3", policy_state: SINGLE_KEY_POLICY_STATE, alert }
-              : { head, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE };
+            : { head, exists: true, balance: "5", nonce: "0", policy_state: SINGLE_KEY_POLICY_STATE };
         return { jsonrpc: "2.0", id: call.id, result };
       });
       return new Response(JSON.stringify(answers), { status: 200 });
     }) as typeof fetch;
   }
 
-  function renderFollower(previewAction: SignerClient["previewAction"], alert: unknown, delay = 0) {
+  function renderFollower(previewAction: SignerClient["previewAction"], watcherDelayLevel: number, delayLevel = 0) {
     render(
       <SendSheet
-        api={new NodeApi("https://node.test/v0", followerNode(alert, delay))}
+        api={new NodeApi("https://node.test/v0", followerNode(watcherDelayLevel, delayLevel))}
         signer={{ previewAction } as SignerClient}
         networkId={1}
         scheme={scheme}
@@ -801,8 +802,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
 
   it("prices the transfer as waiting while the watchtower's alert is active, and says for how long at least", async () => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({ ...preview, waits: true });
-    // Two hours from 1,000, until 8,200: active at 1,050.
-    renderFollower(previewAction, { level: "two_hours", level_set_at: "1000" });
+    renderFollower(previewAction, 3);
     fillAndReview();
     await screen.findByText(/This transfer waits out at least 2 h: a watchtower this account follows raised an alert/);
     expect(previewAction.mock.calls[0]?.[2]?.waits).toBe(true);
@@ -811,7 +811,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
   it("names the transfer delay, not the alert, when the delay is the longer wait", async () => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({ ...preview, waits: true });
     // The alert lasts two hours and the transfer delay is six hours.
-    renderFollower(previewAction, { level: "two_hours", level_set_at: "1000" }, 4);
+    renderFollower(previewAction, 3, 4);
     fillAndReview();
     await screen.findByText(/This transfer waits out its transfer delay, 6 h\./);
     expect(screen.queryByText(/raised an alert/)).toBeNull();
@@ -819,7 +819,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
 
   it("leaves the signer to read the policy once the watcher clears the alert", async () => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue(preview);
-    renderFollower(previewAction, null);
+    renderFollower(previewAction, 0);
     fillAndReview();
     await screen.findByText(/This transfer is paid in the next block/);
     expect(previewAction.mock.calls[0]?.[2]).not.toHaveProperty("waits");

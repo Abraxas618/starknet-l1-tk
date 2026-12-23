@@ -228,7 +228,7 @@ function PolicyEditor(props: PolicySheetProps) {
         : "Free a policy rule slot to enable recovery.";
     }
     if (recovery) {
-      const delays = form.changePolicyTriplets.filter(isRecoveryRow).map((row) => delayText(row.delay));
+      const delays = form.changePolicyTriplets.filter(isRecoveryRow).map((row) => delayText(row.delayLevel));
       return `${guardian} can change the policy alone, including replacing keys. Recovery delay is ${delays.join(", ")}. Turning this off removes all guardian-only policy rules.`;
     }
     return policy.changePolicyTriplets.some(isRecoveryRow)
@@ -331,7 +331,7 @@ function PolicyEditor(props: PolicySheetProps) {
             ...describeChange(draft.proposedPolicy, labelOf),
             ...(newKeys.length === 0 ? [] : [newKeysLine(choice.primary, numNewKeys, rotate, choice.backup)]),
           ],
-          delaySeconds: DELAY_SECONDS[policy.changePolicyTriplets[draft.tripletIndex]?.delay ?? 0]!,
+          delaySeconds: DELAY_SECONDS[policy.changePolicyTriplets[draft.tripletIndex]?.delayLevel ?? 0]!,
           now,
           replaces: pending !== undefined,
           preview,
@@ -540,7 +540,7 @@ function PolicyEditor(props: PolicySheetProps) {
                           if (!firstChange) return;
                           setForm({
                             ...form,
-                            changePolicyTriplets: withRecoveryRow(edited, e.target.checked, firstChange.delay).changePolicyTriplets,
+                            changePolicyTriplets: withRecoveryRow(edited, e.target.checked, firstChange.delayLevel).changePolicyTriplets,
                           });
                         }}
                       />

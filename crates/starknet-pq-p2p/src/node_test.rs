@@ -559,8 +559,21 @@ fn test_pooled_signatures_do_not_overwrite_a_proven_body_with_other_signers() {
 #[test]
 fn a_policy_without_a_pending_change_needs_no_watcher_history() {
     let active = policy(&[1], Delay::TenMinutes, vec![address(5)]);
-    let node = node_with_policy(funded(&[(1, FUNDS)]), 1, active.clone());
-    let state = node.account_policy_state(address(1));
+    let mut node = Node::new(
+        funded(&[(1, FUNDS)]),
+        CountingStorage::default(),
+        rules(),
+        NOW,
+    )
+    .unwrap();
+    node.storage
+        .write(vec![WriteOp::PutStateRow(StateRow::AccountPolicyState(
+            address(1),
+            Some(configured(active.clone())),
+        ))]);
+    let state = node.account_policy_state(address(1), false);
+    assert_eq!(state.watcher_alert_levels, None);
+    assert_eq!(node.storage.num_watcher_reads.get(), 1);
     assert_eq!(state.active, Some(active));
     assert_eq!(state.pending, None);
     assert!(state.history_watchers.is_empty());
@@ -595,11 +608,16 @@ fn test_at_the_two_week_cutoff_only_the_self_watchers_alert_is_read() {
         WriteOp::PutStateRow(StateRow::Watcher(address(1), alert.clone())),
     ]);
 
-    let view = node.account_policy_state(address(1));
+    let view = node.account_policy_state(address(1), false);
     assert_eq!(view.active, Some(active_policy));
     assert_eq!(view.pending, None);
     assert!(view.history_watchers.is_empty());
     assert_eq!(view.watcher, alert);
+    assert_eq!(node.storage.num_watcher_reads.take(), 1);
+
+    let with_delay = node.account_policy_state(address(1), true);
+    assert_eq!(with_delay.watcher_alert_levels, Some(vec![Delay::TwoHours]));
+    assert!(with_delay.history_watchers.is_empty());
     assert_eq!(node.storage.num_watcher_reads.take(), 1);
 
     let signers = RoleLists::from_single_signers(Some(signing_key(1).public_key().clone()), None);
@@ -619,9 +637,12 @@ fn test_at_the_two_week_cutoff_only_the_self_watchers_alert_is_read() {
 
 #[test]
 fn test_account_policy_state_resolves_pending_changes_and_watcher_holds_at_the_head() {
-    let mut node = new_node();
+    let mut node = Node::new(config(), CountingStorage::default(), rules(), NOW).unwrap();
     let now = node.chain.head_timestamp();
-    let proposal = AccountPolicy::single_key(signing_key(9).public_key().clone());
+    let mut addresses = [address(5), address(6), address(7)];
+    addresses.sort();
+    let [idle_watcher, shared_watcher, new_watcher] = addresses;
+    let proposal = policy(&[9], Delay::Zero, vec![shared_watcher, new_watcher]);
     let idle = WatcherState::default();
     let request = |time, watchers| {
         let initial = configured(policy(&[1], Delay::TenMinutes, watchers));
@@ -632,8 +653,9 @@ fn test_account_policy_state_resolves_pending_changes_and_watcher_holds_at_the_h
     };
     let mut alert = WatcherState::default();
     alert.transition(Delay::TwoHours, now - 60).unwrap();
-    let mut watchers = vec![address(5), address(6)];
-    watchers.sort();
+    let mut longer_alert = WatcherState::default();
+    longer_alert.transition(Delay::SixHours, now).unwrap();
+    let watchers = vec![idle_watcher, shared_watcher];
     node.storage.write(vec![
         WriteOp::PutStateRow(StateRow::AccountPolicyState(
             address(1),
@@ -641,15 +663,16 @@ fn test_account_policy_state_resolves_pending_changes_and_watcher_holds_at_the_h
         )),
         WriteOp::PutStateRow(StateRow::AccountPolicyState(
             address(2),
-            Some(request(now - 600, vec![address(5)])),
+            Some(request(now - 600, vec![idle_watcher])),
         )),
         WriteOp::PutStateRow(StateRow::AccountPolicyState(
             address(3),
             Some(request(now - 600, watchers.clone())),
         )),
-        WriteOp::PutStateRow(StateRow::Watcher(address(6), alert)),
+        WriteOp::PutStateRow(StateRow::Watcher(shared_watcher, alert)),
+        WriteOp::PutStateRow(StateRow::Watcher(new_watcher, longer_alert)),
     ]);
-    let pending = node.account_policy_state(address(1));
+    let pending = node.account_policy_state(address(1), false);
     assert_eq!(pending.pending.unwrap().1, now + 600);
     assert_eq!(
         node.storage
@@ -659,12 +682,22 @@ fn test_account_policy_state_resolves_pending_changes_and_watcher_holds_at_the_h
             .0,
         2
     );
-    let due = node.account_policy_state(address(2));
-    assert_eq!(due.history_watchers, vec![address(5)]);
+    let due = node.account_policy_state(address(2), true);
+    assert_eq!(
+        due.watcher_alert_levels,
+        Some(vec![Delay::TwoHours, Delay::SixHours])
+    );
+    assert_eq!(due.history_watchers, vec![idle_watcher]);
     assert_eq!(due.active, Some(proposal));
     assert_eq!(due.pending, None);
-    let held = node.account_policy_state(address(3));
-    // Only watcher 6 held the change, but both histories were read in policy order.
+    node.storage.num_watcher_reads.set(0);
+    let held = node.account_policy_state(address(3), true);
+    assert_eq!(node.storage.num_watcher_reads.get(), 3);
+    assert_eq!(
+        held.watcher_alert_levels,
+        Some(vec![Delay::Zero, Delay::TwoHours])
+    );
+    // Only the shared watcher held the change, but both histories were read in policy order.
     assert_eq!(held.history_watchers, watchers);
     assert_eq!(held.pending.unwrap().1, now - 600 + 7200);
 }

@@ -90,10 +90,10 @@ fn encode_fields(view: &PolicyView, out: &mut Vec<u8>) -> Result<(), PolicyField
         for &TripletView {
             guardian_required,
             owner_threshold,
-            delay,
+            delay_level,
         } in rows
         {
-            out.extend_from_slice(&[u8::from(guardian_required), owner_threshold, delay]);
+            out.extend_from_slice(&[u8::from(guardian_required), owner_threshold, delay_level]);
         }
     }
     let guardian = view

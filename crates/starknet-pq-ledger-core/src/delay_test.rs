@@ -22,6 +22,8 @@ fn test_delay_tags_pin_durations_and_action_limits() {
         if let Some(&duration) = seconds.get(usize::from(tag)) {
             let delay = result.unwrap();
             assert_eq!(delay.encode(), [tag]);
+            #[cfg(feature = "serde")]
+            assert_eq!(serde_json::to_value(delay).unwrap(), tag);
             assert_eq!(delay.seconds(), duration);
             assert_eq!(delay.is_transfer_delay(), tag <= 8);
             assert_eq!(delay.is_alert_level(), matches!(tag, 0 | 3..=9));
@@ -34,28 +36,5 @@ fn test_delay_tags_pin_durations_and_action_limits() {
                 })
             );
         }
-    }
-}
-
-#[cfg(feature = "serde")]
-#[test]
-fn test_a_delay_writes_its_name_in_tag_order() {
-    let names = [
-        "zero",
-        "ten_minutes",
-        "thirty_minutes",
-        "two_hours",
-        "six_hours",
-        "one_day",
-        "two_days",
-        "four_days",
-        "one_week",
-        "two_weeks",
-        "four_weeks",
-        "eight_weeks",
-    ];
-    for (tag, name) in (0..).zip(names) {
-        let delay = decode_exact::<Delay>(&[tag]).unwrap();
-        assert_eq!(serde_json::to_value(delay).unwrap(), name, "{delay:?}");
     }
 }

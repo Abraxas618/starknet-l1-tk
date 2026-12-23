@@ -61,7 +61,7 @@ function fixture() {
   sender.policyState.inForce = {
     ...withOwnerKey(initialPolicy(), me.keySlot),
     guardian: address,
-    transferTriplets: [{ guardianRequired: true, ownerThreshold: 1, delay: 0 }],
+    transferTriplets: [{ guardianRequired: true, ownerThreshold: 1, delayLevel: 0 }],
   };
   const api = {
     account: async (a: string) => (a === me.address ? sender : role),
@@ -250,6 +250,20 @@ describe("guardian approval", () => {
     expect(previewAction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ price }), expect.anything());
   });
 
+  it("uses the sender's watcher delay when pricing a guardian approval", async () => {
+    const { api, guardians, tx, sender, previewAction } = fixture();
+    tx.guardianSigners = [];
+    sender.policyState.inForce.watchers = [hex("31")];
+    sender.watcherDelayLevel = 3;
+    const reads = vi.spyOn(api, "accounts");
+    const accountRead = vi.spyOn(api, "account");
+    const wallet = { ...guardians, resolve: () => guardians.resolve(address, 506) };
+    await reviewRequest(wallet, file(), { ...me, address });
+    expect(accountRead).toHaveBeenCalledWith(tx.sender, undefined, true);
+    expect(reads.mock.calls).toEqual([[[hex("33")], sender.headHash]]);
+    expect(previewAction).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ waits: true }));
+  });
+
   it.each(["0", "11"])("refuses an unsigned request outside the price range (%s)", async (price) => {
     const { guardians, tx, previewAction } = fixture();
     tx.guardianSigners = [];
@@ -301,7 +315,7 @@ describe("several keys per role", () => {
 
   const ownerKeys = ["a1", "a2", "a3"].map((byte) => seedKey(hex(byte)));
   const ownerRequest: ActionRequest = { ...request, signingMode: "owner" };
-  const ownerRule = (ownerThreshold: number) => ({ guardianRequired: false, ownerThreshold, delay: 0 });
+  const ownerRule = (ownerThreshold: number) => ({ guardianRequired: false, ownerThreshold, delayLevel: 0 });
 
   it("signs with as many owner keys as the rule asks, and refuses with fewer held", async () => {
     const { sender, signer, signAction } = fixture();
@@ -362,7 +376,7 @@ describe("several keys per role", () => {
     sender.policyState.inForce = {
       ...sender.policyState.inForce,
       keys: keysOf([hex("a1"), hex("a2"), hex("a3")]),
-      transferTriplets: [{ guardianRequired: true, ownerThreshold: 3, delay: 0 }],
+      transferTriplets: [{ guardianRequired: true, ownerThreshold: 3, delayLevel: 0 }],
     };
     tx.guardianSigners = [];
     const wallet = guardianWallet(api, signer, network, new Map(), [], guardianKeys(seeds));

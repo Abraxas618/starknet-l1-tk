@@ -478,7 +478,7 @@ impl NodeReads for NodeHandle {
     }
 
     async fn account(&self, address: Address) -> Result<AccountAtHead, ServiceStopped> {
-        self.account_at_head(address).await
+        self.account_at_head(address, false).await
     }
 
     async fn tx_statuses(&self, tx_hashes: Vec<TxHash>) -> Result<Vec<TxStatus>, ServiceStopped> {

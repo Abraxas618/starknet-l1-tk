@@ -9,8 +9,8 @@ import { PolicyComparison } from "./PolicyComparison";
 /** A policy of one key for each of `bytes`, with one owner rule and one guardian. */
 const policyOfKeys = (bytes: string[]): PolicyView => ({
   keys: bytes.map((byte) => ({ slots: [{ schemeType: 2, publicKey: "0x" + byte.repeat(32) }] })),
-  transferTriplets: [{ guardianRequired: false, ownerThreshold: 1, delay: 1 }],
-  changePolicyTriplets: [{ guardianRequired: true, ownerThreshold: 0, delay: 1 }],
+  transferTriplets: [{ guardianRequired: false, ownerThreshold: 1, delayLevel: 1 }],
+  changePolicyTriplets: [{ guardianRequired: true, ownerThreshold: 0, delayLevel: 1 }],
   guardian: "0x" + "00".repeat(32),
   watchers: [],
   thresholdAsGuardian: 1,

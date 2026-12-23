@@ -156,7 +156,9 @@ signing keys. Otherwise fees stay pending. It recalculates after verifying the a
 - **Alerts.** Enable the account's watcher threshold to issue alerts. A strict
   increase applies immediately. A decrease or clear requires the current
   duration to have elapsed from the last change. Alerts persist until changed.
-  Send includes the largest active watcher delay when previewing a payment.
+  Send and guardian approvals request `watcher_delay_level` with the sender’s policy at the
+  same head. This prices a payment with an active alert as delayed. The home banner
+  uses `watcher_alert_levels` from the same response to link each active watchtower.
 - **The faucet.** Account 0 pays the fee. Mint sends 10 STRK by default and up to 1,000 STRK.
   Only one mint can use the next nonce. A busy faucet retries in the next block, up to
   five attempts. The faucet and account 1 (the simulator source) each start with

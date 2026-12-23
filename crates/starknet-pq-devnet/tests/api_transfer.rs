@@ -429,19 +429,24 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
         json!({"head": genesis_head, "inclusion": null})
     );
     assert_eq!(
-        result(api, "spq_getAccount", json!({"address": payer})).await,
-        before
-    );
-    // A read pinned to the head it is made at succeeds.
-    assert_eq!(
         result(
             api,
             "spq_getAccount",
-            json!({"address": payer, "at": genesis_hash})
+            json!({"address": payer, "include_watcher_delay_level": false})
         )
-        .await["nonce"],
-        json!("0")
+        .await,
+        before
     );
+    // A read pinned to the head it is made at succeeds.
+    let pinned = result(
+        api,
+        "spq_getAccount",
+        json!({"address": payer, "at": genesis_hash, "include_watcher_delay_level": true}),
+    )
+    .await;
+    assert_eq!(pinned["nonce"], "0");
+    assert_eq!(pinned["watcher_delay_level"], 0);
+    assert_eq!(pinned["watcher_alert_levels"], json!([]));
 
     // --- Refusals while it waits in the pool, each under its code.
     // The account's next transaction, before this one is included.
@@ -915,7 +920,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
         error(
             api,
             "spq_getAccount",
-            json!({"address": payer, "at": genesis_hash})
+            json!({"address": payer, "at": genesis_hash, "include_watcher_delay_level": true})
         )
         .await,
         (28, "HEAD_MOVED".to_string(), json!({"head": head_ref}))
@@ -943,6 +948,10 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
             json!({"address": payer, "block": "latest"}),
         ),
         ("spq_getAccount", json!({})),
+        (
+            "spq_getAccount",
+            json!({"address": payer, "include_watcher_delay_level": "true"}),
+        ),
         ("spq_getTransactionStatus", json!({"hash": 7})),
         ("spq_getForks", json!({"from_height":"0"})),
         ("spq_getForks", json!({"to_height":"9"})),
@@ -1295,13 +1304,14 @@ async fn an_alert_from_a_watchtower_is_pooled_and_mined() {
     let account = result(
         api,
         "spq_getAccount",
-        json!({"address": to_prefixed_hex(devnet_accounts.address(watchtower).as_bytes())}),
+        json!({"address": to_prefixed_hex(sender.as_bytes()), "include_watcher_delay_level": true}),
     )
     .await;
+    assert_eq!(account["watcher_delay_level"], 0);
     assert_eq!(
         account["alert"],
         json!({
-            "level": "two_hours",
+            "level": 3,
             "level_set_at": raised_at,
         })
     );

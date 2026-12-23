@@ -24,6 +24,9 @@ pub struct AccountParams {
     /// The block the read must be at: the read fails unless it is the head.
     #[serde(default)]
     pub at: Option<DigestParam>,
+    /// Include the active policy's watcher levels and their maximum.
+    #[serde(default)]
+    pub include_watcher_delay_level: bool,
 }
 
 /// The parameters of `spq_submitTransaction`.

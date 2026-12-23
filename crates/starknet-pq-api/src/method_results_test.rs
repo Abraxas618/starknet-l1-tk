@@ -163,25 +163,34 @@ fn test_an_account_shows_its_current_alert_until_cleared() {
         .watcher
         .transition(Delay::TwoHours, 1_000_030)
         .unwrap();
-    assert_eq!(
-        alert(&account),
-        json!({"level":"two_hours","level_set_at":"1000030"})
-    );
+    assert_eq!(alert(&account), json!({"level":3,"level_set_at":"1000030"}));
     account
         .policy_state
         .watcher
         .transition(Delay::SixHours, 1_000_031)
         .unwrap();
-    assert_eq!(
-        alert(&account),
-        json!({"level":"six_hours","level_set_at":"1000031"})
-    );
+    assert_eq!(alert(&account), json!({"level":4,"level_set_at":"1000031"}));
     account
         .policy_state
         .watcher
         .transition(Delay::Zero, 1_021_631)
         .unwrap();
     assert_eq!(alert(&account), json!(null));
+}
+
+#[test]
+fn test_watcher_levels_preserve_idle_slots_and_use_the_maximum() {
+    let account = AccountAtHead {
+        head: head(4),
+        record: AccountRecord::default(),
+        policy_state: PolicyStateAtHead {
+            watcher_alert_levels: Some(vec![Delay::Zero, Delay::SixHours, Delay::TwoHours]),
+            ..PolicyStateAtHead::default()
+        },
+    };
+    let result = serde_json::to_value(AccountResult::new(Address::default(), &account)).unwrap();
+    assert_eq!(result["watcher_alert_levels"], json!([0, 4, 3]));
+    assert_eq!(result["watcher_delay_level"], 4);
 }
 
 #[test]
@@ -645,6 +654,11 @@ fn the_raw_form_is_the_header_and_every_body_encoded_beside_the_decoded_fields()
 
     assert_eq!(header_of_raw(&with_raw), header());
     assert_eq!(bodies_of_raw(&with_raw), bodies);
+    let entries = &with_raw["tx_entries"];
+    assert_eq!(entries[1]["body"]["level"], 3);
+    let proposal = &entries[2]["body"]["proposed_policy"];
+    assert_eq!(proposal["transfer_triplets"][0]["delay_level"], 0);
+    assert_eq!(proposal["change_policy_triplets"][0]["delay_level"], 0);
     assert_raw_form_hashes_to_the_decoded_one(&with_raw);
     // The raw form adds its three fields and changes no other.
     let fields = with_raw.as_object_mut().unwrap();
@@ -994,9 +1008,11 @@ fn collect_fields(
 
 /// The fields the API writes as JSON numbers: each is 32 bits or fewer, or an index or a
 /// count of a list that short. Every other integer is a decimal string.
-const NUMBER_FIELDS: [&str; 10] = [
+const NUMBER_FIELDS: [&str; 14] = [
     "actual",
+    "delay_level",
     "expected",
+    "level",
     "owner_threshold",
     "position",
     "signature_index",
@@ -1005,6 +1021,8 @@ const NUMBER_FIELDS: [&str; 10] = [
     "triplet_index",
     "tx_versions",
     "version",
+    "watcher_alert_levels",
+    "watcher_delay_level",
 ];
 
 /// The fields wider than 32 bits that the results of this test hold, none of which is a
@@ -1064,6 +1082,7 @@ fn test_no_result_writes_an_integer_wider_than_32_bits_as_a_json_number() {
         .watcher
         .transition(Delay::TwoHours, 1_000_030)
         .unwrap();
+    account.policy_state.watcher_alert_levels = Some(vec![Delay::Zero]);
     // A policy with every optional threshold set, so that each is written.
     let proposed_policy = AccountPolicy::new(
         BoundedVec::new(vec![LogicalKey::new(block_key(0xc1), None).unwrap()]).unwrap(),

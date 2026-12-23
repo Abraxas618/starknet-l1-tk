@@ -64,7 +64,7 @@ impl Funding {
         let mut to_fund = Vec::new();
         let mut batches = Vec::new();
         for (index, key) in self.distributors.iter().enumerate() {
-            let account = handle.account_at_head(key.address()).await?;
+            let account = handle.account_at_head(key.address(), false).await?;
             if account.head.hash != head {
                 return Ok(());
             }
@@ -86,7 +86,9 @@ impl Funding {
             }
         }
         if !to_fund.is_empty() {
-            let source = handle.account_at_head(self.keys.source.address()).await?;
+            let source = handle
+                .account_at_head(self.keys.source.address(), false)
+                .await?;
             if source.head.hash != head {
                 return Ok(());
             }

@@ -1271,7 +1271,7 @@ fn test_a_body_writes_the_name_of_its_action_beside_the_fields_of_the_action() {
     });
     assert_eq!(
         serde_json::to_value(&alert).unwrap(),
-        with_action(json!({"action": "alert", "level": "six_hours"}))
+        with_action(json!({"action": "alert", "level": 4}))
     );
 }
 

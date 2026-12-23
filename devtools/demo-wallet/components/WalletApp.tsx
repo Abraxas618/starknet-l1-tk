@@ -41,7 +41,6 @@ import {
 } from "@/lib/chain";
 import { DEMO_ACCOUNTS } from "@/lib/faucet";
 import {
-  type AccountAlert,
   type AccountState,
   type ActivePolicy,
   type PaymentOrigin,
@@ -53,10 +52,10 @@ import {
   type TxStatus,
   WALLET_TX_VERSION,
 } from "@/lib/nodeApi";
-import { levelText, longestActiveStep } from "@/lib/alerts";
+import { levelText } from "@/lib/alerts";
 import { guardianWallet, signsFor } from "@/lib/guardian";
 import { GuardianApproval } from "./GuardianSigning";
-import { formatDuration } from "@/lib/duration";
+import { DELAY_SECONDS, formatDuration } from "@/lib/duration";
 import { parseRecipient, shortAddress } from "@/lib/recipient";
 import {
   type SentTransaction,
@@ -159,8 +158,6 @@ export function WalletApp() {
   );
   const [sent, setSent] = useState<SentTransaction[]>([]);
   const [sheet, setSheet] = useState<"send" | "receive" | "mint" | "policy" | "alert" | "recover" | "approve">();
-  // The alerts of the watchtowers the active account follows, by address, as last read.
-  const [followedAlerts, setFollowedAlerts] = useState<ReadonlyMap<string, AccountAlert | undefined>>(new Map());
   // Resolve legacy labels for pending changes, even with the sheet closed.
   const [fundedLabels, setFundedLabels] = useState<ReadonlyMap<string, number>>(new Map());
 
@@ -679,51 +676,28 @@ export function WalletApp() {
 
   const refreshAccounts = useCallback(
     async () => {
-      const { active: current, watched: watchList, sent: log, tracked: trackedNow } = latest.current;
-      // The watchtowers the account follows, for their alerts: as of the last read of it.
-      const followed =
-        current === undefined ? [] : (trackedNow[current.address]?.account?.policyState.inForce.watchers ?? []);
+      const { active: current, watched: watchList, sent: log } = latest.current;
       const addresses = [...new Set([current?.address, ...watchList.map((entry) => entry.address)])].filter(
         (address): address is string => address !== undefined,
       );
-      const followedOnly = followed.filter((address) => !addresses.includes(address));
       const pending = rechecks.current;
       const hashes = log.filter((entry) => isOpen(entry) || pending.has(entry.hash)).map((entry) => entry.hash);
       const [accounts, statuses] = await Promise.all([
         addresses.length > 0
-          ? api.accounts([...addresses, ...followedOnly])
+          ? api.accounts(addresses, undefined, current?.address)
           : Promise.resolve(new Map<string, AccountState | Error>()),
         hashes.length > 0 ? api.statuses(hashes) : Promise.resolve(new Map<string, TxStatus>()),
       ]);
       const seenAt = Date.now();
-      // The watchtowers the account follows as just read, which a policy change may have changed
-      // since the last read: those not read with it are read now, not a poll later.
-      const readNow = current === undefined ? undefined : accounts.get(current.address);
-      const followedNow =
-        readNow === undefined || readNow instanceof Error ? followed : readNow.policyState.inForce.watchers;
-      const unread = followedNow.filter((address) => !accounts.has(address));
-      const towers = unread.length > 0 ? await api.accounts(unread) : new Map<string, AccountState | Error>();
       // A fork detected during this read already queued a fresh read against the new branch.
       if (pending !== rechecks.current) return;
-      // Each with the alert just read, or the one read before when this read failed: a failed
-      // read is no news that an alert ended.
-      setFollowedAlerts(
-        (previous) =>
-          new Map(
-            followedNow.flatMap((address) => {
-              const state = accounts.get(address) ?? towers.get(address);
-              if (state !== undefined && !(state instanceof Error)) return [[address, state.alert] as const];
-              return previous.has(address) ? [[address, previous.get(address)] as const] : [];
-            }),
-          ),
-      );
       // A stale release would be added back as income. Refresh the displayed balance,
       // but defer its change until the receipt has also been checked on the new chain.
       const unresolved = unresolvedReleases(log, pending, statuses);
       setTracked((previous) => {
         const next = { ...previous };
         for (const [address, state] of accounts) {
-          if (state instanceof Error || followedOnly.includes(address)) continue;
+          if (state instanceof Error) continue;
           const prior = next[address];
           if (prior && unresolved.has(address)) {
             next[address] = { ...prior, account: state };
@@ -1191,13 +1165,7 @@ export function WalletApp() {
                 {myWatchtower && myAccount !== undefined && (
                   <AlertNote alert={myAccount.alert} />
                 )}
-                {myAccount !== undefined && (
-                  <FollowedAlertsNote
-                    alerts={followedAlerts}
-                    followed={myAccount.policyState.inForce.watchers}
-                    labelOf={labelOf}
-                  />
-                )}
+                {myAccount !== undefined && <FollowedAlertsNote account={myAccount} labelOf={labelOf} />}
                 {myAccount?.exists && myAccount.balance === "0" && (
                   <p className="note" style={{ marginTop: 16, marginBottom: 0 }}>
                     Use Mint to add tokens from the devnet&apos;s faucet.
@@ -1885,31 +1853,21 @@ function ReceiveSheet(props: { me: ActiveAccount; onClose: () => void }) {
   );
 }
 
-/**
- * The active alerts of the watchtowers the account follows, and what they do to it: its
- * transfers wait at least the longest step from their request. Nothing when none is active.
- */
-function FollowedAlertsNote(props: {
-  alerts: ReadonlyMap<string, AccountAlert | undefined>;
-  followed: readonly string[];
-  labelOf: (address: string) => string;
-}) {
-  const active = props.followed.flatMap((address) => {
-    const alert = props.alerts.get(address);
-    return alert === undefined ? [] : [{ address, alert }];
+function FollowedAlertsNote({ account, labelOf }: { account: AccountState; labelOf: (address: string) => string }) {
+  const { watcherDelayLevel, watcherAlertLevels } = account;
+  if (!watcherDelayLevel || !watcherAlertLevels) return null;
+  const active = account.policyState.inForce.watchers.flatMap((address, index) => {
+    const level = watcherAlertLevels[index];
+    return level ? [{ address, level }] : [];
   });
-  const longest = longestActiveStep(
-    active.map((each) => each.alert),
-  );
-  if (active.length === 0 || longest === undefined) return null;
   return (
     <p className="note warn">
-      {active.map(({ address, alert }, index) => (
+      {active.map(({ address, level }, index) => (
         <span key={address}>
-          {index > 0 && ". "}<ExplorerLink kind="account" value={address}>{props.labelOf(address)}</ExplorerLink> · {levelText(alert.level)}
+          {index > 0 && ". "}<ExplorerLink kind="account" value={address}>{labelOf(address)}</ExplorerLink> · {levelText(level)}
         </span>
       ))}
-      . Transfers and policy changes wait at least {formatDuration(longest)} from their request.
+      . Transfers and policy changes wait at least {formatDuration(DELAY_SECONDS[watcherDelayLevel]!)} from their request.
     </p>
   );
 }

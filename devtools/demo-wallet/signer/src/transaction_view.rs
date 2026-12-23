@@ -76,7 +76,7 @@ pub struct TripletView {
     pub guardian_required: bool,
     pub owner_threshold: u8,
     /// Base delay as the protocol delay tag, with zero for immediate execution.
-    pub delay: u8,
+    pub delay_level: u8,
 }
 
 /// One signer in the authorization, with the encoded signature length.
@@ -162,7 +162,7 @@ pub fn policy_view(policy: &AccountPolicy) -> PolicyView {
             .map(|row| TripletView {
                 guardian_required: row.guardian_required(),
                 owner_threshold: row.owner_threshold(),
-                delay: row.delay().tag(),
+                delay_level: row.delay().tag(),
             })
             .collect()
     };

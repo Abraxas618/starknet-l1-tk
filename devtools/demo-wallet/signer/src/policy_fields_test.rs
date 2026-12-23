@@ -23,7 +23,7 @@ fn view() -> PolicyView {
     view.change_policy_triplets.push(TripletView {
         guardian_required: true,
         owner_threshold: 0,
-        delay: Delay::OneDay.tag(),
+        delay_level: Delay::OneDay.tag(),
     });
     view
 }
@@ -85,12 +85,12 @@ fn test_a_policy_view_that_gives_no_policy_names_why() {
         Err(PolicyFieldError::Policy(PolicyError::MissingGuardian))
     );
     let mut invalid = view();
-    invalid.transfer_triplets[0].delay = 255;
+    invalid.transfer_triplets[0].delay_level = 255;
     assert_eq!(
         policy_from_view(&invalid),
         Err(PolicyFieldError::InvalidDelay(255))
     );
-    invalid.transfer_triplets[0].delay = Delay::TwoWeeks.tag();
+    invalid.transfer_triplets[0].delay_level = Delay::TwoWeeks.tag();
     assert_eq!(
         policy_from_view(&invalid),
         Err(PolicyFieldError::Policy(PolicyError::TransferDelay))
@@ -145,8 +145,8 @@ fn arb_policy() -> impl Strategy<Value = AccountPolicy> {
     )
         .prop_map(|(bytes, transfer, change, alerts, watchers)| {
             let mut view = policy_view(&policy(&bytes));
-            view.transfer_triplets[0].delay = transfer;
-            view.change_policy_triplets[0].delay = change;
+            view.transfer_triplets[0].delay_level = transfer;
+            view.change_policy_triplets[0].delay_level = change;
             view.threshold_as_watcher = alerts.then_some(1);
             view.watchers = watchers.iter().map(|bytes| to_hex(bytes)).collect();
             policy_from_view(&view).unwrap()
@@ -155,10 +155,10 @@ fn arb_policy() -> impl Strategy<Value = AccountPolicy> {
 
 proptest! {
     #[test]
-    fn test_a_change_reads_back_from_its_view_and_its_json(guardian in any::<[u8;32]>(), delay in 0u8..=11) {
+    fn test_a_change_reads_back_from_its_view_and_its_json(guardian in any::<[u8;32]>(), delay_level in 0u8..=11) {
         let mut proposal = view();
         proposal.guardian = Some(to_hex(&guardian));
-        proposal.change_policy_triplets[1].delay = delay;
+        proposal.change_policy_triplets[1].delay_level = delay_level;
         let json = serde_json::to_string(&proposal).unwrap();
         let read: PolicyView = serde_json::from_str(&json).unwrap();
         prop_assert_eq!(policy_view(&policy_from_view(&read).unwrap()),proposal);
@@ -179,6 +179,6 @@ fn test_the_views_name_recovery_and_guardian_changes_as_the_page_writes_them() {
     assert_eq!(json["guardian"], hex_of(9));
     assert_eq!(
         json["changePolicyTriplets"][1],
-        serde_json::json!({"guardianRequired":true,"ownerThreshold":0,"delay":5})
+        serde_json::json!({"guardianRequired":true,"ownerThreshold":0,"delayLevel":5})
     );
 }

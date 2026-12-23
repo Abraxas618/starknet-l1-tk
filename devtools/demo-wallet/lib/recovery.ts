@@ -20,14 +20,14 @@ export function recoveryRowIndex(policy: PolicyView): number | undefined {
 }
 
 /**
- * `policy` with a recovery rule after its change rules, waiting `delay` (a delay tag), when
+ * `policy` with a recovery rule after its change rules, waiting `delayLevel`, when
  * `on`; without any recovery rule when not. A rule already there keeps its place and delay.
  */
-export function withRecoveryRow(policy: PolicyView, on: boolean, delay: number): PolicyView {
+export function withRecoveryRow(policy: PolicyView, on: boolean, delayLevel: number): PolicyView {
   const has = recoveryRowIndex(policy) !== undefined;
   if (on === has) return policy;
   const changePolicyTriplets = on
-    ? [...policy.changePolicyTriplets, { guardianRequired: true, ownerThreshold: 0, delay }]
+    ? [...policy.changePolicyTriplets, { guardianRequired: true, ownerThreshold: 0, delayLevel }]
     : policy.changePolicyTriplets.filter((row) => !isRecoveryRow(row));
   return { ...policy, changePolicyTriplets };
 }

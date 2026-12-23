@@ -106,8 +106,8 @@ fn triplets(rows: &[TripletView]) -> Result<BoundedVec<Triplet, MAX_TRIPLETS>, P
     let rows = rows
         .iter()
         .map(|row| {
-            let delay = decode_exact::<Delay>(&[row.delay])
-                .map_err(|_| PolicyFieldError::InvalidDelay(row.delay))?;
+            let delay = decode_exact::<Delay>(&[row.delay_level])
+                .map_err(|_| PolicyFieldError::InvalidDelay(row.delay_level))?;
             Triplet::new(row.guardian_required, row.owner_threshold, delay)
                 .map_err(PolicyFieldError::InvalidTriplet)
         })

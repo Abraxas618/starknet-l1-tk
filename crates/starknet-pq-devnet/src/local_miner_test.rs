@@ -88,7 +88,7 @@ async fn a_local_miner_makes_a_producer_s_blocks_and_is_paid_for_them() {
     assert!(TcpStream::connect(mining_addr).await.is_err());
     let at_head = producer
         .handle()
-        .account_at_head(miner_address)
+        .account_at_head(miner_address, false)
         .await
         .unwrap();
     assert_eq!(

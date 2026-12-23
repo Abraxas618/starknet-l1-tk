@@ -549,7 +549,7 @@ async fn local_submissions_and_reads_use_the_canonical_head() {
         },
         policy_state: PolicyStateAtHead::default(),
     };
-    assert_eq!(node.account_at_head(payer).await.unwrap(), funded);
+    assert_eq!(node.account_at_head(payer, false).await.unwrap(), funded);
     assert_eq!(
         node.sync_state().await.unwrap(),
         SyncState {
@@ -584,7 +584,7 @@ async fn local_submissions_and_reads_use_the_canonical_head() {
         }
     );
 
-    assert_eq!(node.account_at_head(payer).await.unwrap(), funded);
+    assert_eq!(node.account_at_head(payer, false).await.unwrap(), funded);
 
     let rival = payment(0, recipient, 101);
     let rival_hash = rival.tx_hash(NETWORK);

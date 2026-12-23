@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ActiveAccount, ReplacementKey } from "@/lib/accounts";
 import type { GuardianWallet } from "@/lib/guardian";
-import { type AccountState, DELAY_NAMES, type FeeParams, NodeApi, parseAccount } from "@/lib/nodeApi";
+import { type AccountState, type FeeParams, NodeApi, parseAccount } from "@/lib/nodeApi";
 import type { SentTransaction } from "@/lib/sentLog";
 import type { ActionPreview, SignedAction } from "@/lib/signer/protocol";
 import type { SignerClient } from "@/lib/signer/signerClient";
@@ -37,19 +37,19 @@ const PARAMS: FeeParams = {
 /** A key as the node writes it. */
 type NodeKey = { scheme: string; public_key: string };
 
-/** A policy as the node writes it, with rules of the delay of tag `delay`. */
-function policyJson(guardian: string | null, delay: number) {
+/** A policy as the node writes it, with the given delay level. */
+function policyJson(guardian: string | null, delayLevel: number) {
   return {
     keys: [[{ scheme: "slh_blake2s_128s", public_key: ME }, null] as [NodeKey, NodeKey | null]],
-    transfer_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay: DELAY_NAMES[delay] }],
-    change_policy_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay: DELAY_NAMES[delay] }],
+    transfer_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay_level: delayLevel }],
+    change_policy_triplets: [{ guardian_required: guardian !== null, owner_threshold: 1, delay_level: delayLevel }],
     threshold_as_guardian: 1, threshold_as_watcher: null as number | null, watchers: [] as string[],
     guardian,
   };
 }
 
 /** An account as the node writes it, at timestamp 1,050, with `pending` the change it requested last. */
-function accountJson(guardian: string | null, delay: number, pending: unknown = null) {
+function accountJson(guardian: string | null, delayLevel: number, pending: unknown = null) {
   return {
     head: { hash: "0x" + "22".repeat(32), height: "119" },
     exists: true,
@@ -57,7 +57,7 @@ function accountJson(guardian: string | null, delay: number, pending: unknown = 
     nonce: "4",
     policy_state: {
       history_watchers: [],
-      in_force: policyJson(guardian, delay),
+      in_force: policyJson(guardian, delayLevel),
       pending_change: pending,
     },
   };
@@ -276,8 +276,8 @@ describe("PolicySheet", () => {
     expect(screen.queryByText("Policy rule 1")).toBeNull();
     expect(signer.previewAction.mock.calls[0]?.[1].action).toMatchObject({
       proposedPolicy: { changePolicyTriplets: [
-        { guardianRequired: true, ownerThreshold: 1, delay: 1 },
-        { guardianRequired: true, ownerThreshold: 0, delay: 1 },
+        { guardianRequired: true, ownerThreshold: 1, delayLevel: 1 },
+        { guardianRequired: true, ownerThreshold: 0, delayLevel: 1 },
       ] },
     });
     cleanup();
@@ -292,7 +292,7 @@ describe("PolicySheet", () => {
     expect(screen.getByText(/Adds a policy rule with the first rule’s delay/)).toBeTruthy();
     cleanup();
     const withRecovery = accountJson(GUARDIAN, 1);
-    withRecovery.policy_state.in_force.change_policy_triplets.push({ guardian_required: true, owner_threshold: 0, delay: "thirty_minutes" });
+    withRecovery.policy_state.in_force.change_policy_triplets.push({ guardian_required: true, owner_threshold: 0, delay_level: 2 });
     renderSheet({}, guarded, withRecovery);
     click("Security");
     expect(screen.getByText(/Recovery delay is 30 min/)).toBeTruthy();
@@ -300,7 +300,7 @@ describe("PolicySheet", () => {
     expect(screen.getByText("This change removes the recovery rule.")).toBeTruthy();
     cleanup();
     const recoveryFirst = accountJson(GUARDIAN, 1);
-    recoveryFirst.policy_state.in_force.change_policy_triplets.unshift({ guardian_required: true, owner_threshold: 0, delay: "thirty_minutes" });
+    recoveryFirst.policy_state.in_force.change_policy_triplets.unshift({ guardian_required: true, owner_threshold: 0, delay_level: 2 });
     renderSheet({}, guarded, recoveryFirst);
     click("Security");
     expect(screen.getByText(/Recovery delay is 30 min/)).toBeTruthy();
@@ -493,8 +493,8 @@ describe("PolicySheet", () => {
       [{ scheme: "slh_blake2s_128s", public_key: "0x" + "cc".repeat(32) }, null],
     );
     inForce.change_policy_triplets = [
-      { guardian_required: false, owner_threshold: 3, delay: DELAY_NAMES[0]! },
-      { guardian_required: false, owner_threshold: 2, delay: DELAY_NAMES[0]! },
+      { guardian_required: false, owner_threshold: 3, delay_level: 0 },
+      { guardian_required: false, owner_threshold: 2, delay_level: 0 },
     ];
     const onSent = renderSheet(signer, { ...alone, ownerKeys: [alone.key, secondKey] }, account);
     const rule = screen.getByLabelText("Authorize this change") as HTMLSelectElement;
@@ -524,7 +524,7 @@ describe("PolicySheet", () => {
     click("Review changes");
     await screen.findByRole("button", { name: "Sign with 3 keys" });
     expect(signer.previewAction.mock.calls[0]![1].action).toMatchObject({
-      proposedPolicy: { transferTriplets: [{ ownerThreshold: 2, guardianRequired: false, delay: 1 }] },
+      proposedPolicy: { transferTriplets: [{ ownerThreshold: 2, guardianRequired: false, delayLevel: 1 }] },
     });
   });
 
@@ -658,7 +658,7 @@ describe("PolicySheet", () => {
       nonce: 4, signingMode: "owner",
       action: { kind: "changePolicy", tripletIndex: 0, proposedPolicy: {
         keys: [{ slots: [alone.keySlot] }], watchers: [TOWER], thresholdAsWatcher: 1,
-        transferTriplets: [{ delay: 1 }], changePolicyTriplets: [{ delay: 0 }],
+        transferTriplets: [{ delayLevel: 1 }], changePolicyTriplets: [{ delayLevel: 0 }],
       } },
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
@@ -707,7 +707,7 @@ describe("PolicySheet", () => {
   it("edits both sets of rules, rejects duplicates and authorizes under a current rule", async () => {
     const signer = signerMock();
     const account = accountJson(null, 0);
-    account.policy_state.in_force.change_policy_triplets.push({ owner_threshold: 1, guardian_required: false, delay: "thirty_minutes" });
+    account.policy_state.in_force.change_policy_triplets.push({ owner_threshold: 1, guardian_required: false, delay_level: 2 });
     renderSheet(signer, alone, account);
     click("Add rule");
     fireEvent.change(screen.getByLabelText("Delay"), { target: { value: "0" } });
@@ -730,7 +730,7 @@ describe("PolicySheet", () => {
     expect(screen.queryByText("Policy rule 1")).toBeNull();
     expect(signer.previewAction.mock.calls[0]?.[1].action).toMatchObject({
       tripletIndex: 1,
-      proposedPolicy: { transferTriplets: [{ delay: 0 }, { delay: 3 }], changePolicyTriplets: [{ delay: 0 }, { delay: 11 }] },
+      proposedPolicy: { transferTriplets: [{ delayLevel: 0 }, { delayLevel: 3 }], changePolicyTriplets: [{ delayLevel: 0 }, { delayLevel: 11 }] },
     });
   });
 
@@ -786,7 +786,7 @@ describe("PolicySheet", () => {
 
   it("keeps shifted rules out of Changes and renumbers them in Full policy", async () => {
     const account = accountJson(null, 0);
-    account.policy_state.in_force.transfer_triplets.push({ owner_threshold: 1, guardian_required: false, delay: "ten_minutes" });
+    account.policy_state.in_force.transfer_triplets.push({ owner_threshold: 1, guardian_required: false, delay_level: 1 });
     renderSheet(signerMock(), alone, account);
     click(/Edit Transfers rule 1/);
     click("Remove");
@@ -801,7 +801,7 @@ describe("PolicySheet", () => {
 
   it("shows removed rules only in Changes and unchanged rules only in Full policy", async () => {
     const account = accountJson(null, 0);
-    account.policy_state.in_force.transfer_triplets.push({ owner_threshold: 1, guardian_required: false, delay: "ten_minutes" });
+    account.policy_state.in_force.transfer_triplets.push({ owner_threshold: 1, guardian_required: false, delay_level: 1 });
     renderSheet(signerMock(), alone, account);
     click(/Edit Transfers rule 2/);
     click("Remove");
@@ -939,7 +939,7 @@ describe("PolicySheet", () => {
     const signer = signerMock();
     signer.checkPolicy.mockResolvedValue("each action needs a triplet");
     const account = accountJson(null, 0);
-    account.policy_state.in_force.transfer_triplets.push({ owner_threshold: 1, guardian_required: false, delay: "ten_minutes" });
+    account.policy_state.in_force.transfer_triplets.push({ owner_threshold: 1, guardian_required: false, delay_level: 1 });
     const props = sheetProps(signer, alone, account, { checksOff: true, error: { code: 18, message: "INVALID_ACCOUNT_POLICY" } });
     const submit = vi.spyOn(props.api, "submit").mockRejectedValueOnce(new Error("Offline"));
     render(<PolicySheet {...props} />);
@@ -982,7 +982,7 @@ describe("PolicySheet", () => {
     click("Review changes");
     await screen.findByText("a triplet must require at least one signer");
     expect(signer.checkPolicy.mock.calls[0]![0].transferTriplets).toEqual([
-      { ownerThreshold: 0, guardianRequired: false, delay: 0 },
+      { ownerThreshold: 0, guardianRequired: false, delayLevel: 0 },
     ]);
     expect(screen.getByText("0 owners")).toBeTruthy();
     expect(screen.queryByText(/cancels all waiting/)).toBeNull();
@@ -1054,9 +1054,9 @@ describe("PolicySheet", () => {
     click("Add rule");
     click("Review changes");
     await screen.findByText("Expected rejection");
-    const original = { ownerThreshold: 1, guardianRequired: false, delay: 0 };
+    const original = { ownerThreshold: 1, guardianRequired: false, delayLevel: 0 };
     expect(signer.checkPolicy.mock.calls[0]![0].transferTriplets).toEqual([
-      original, original, { ownerThreshold: 13, guardianRequired: true, delay: 9 },
+      original, original, { ownerThreshold: 13, guardianRequired: true, delayLevel: 9 },
     ]);
   });
 

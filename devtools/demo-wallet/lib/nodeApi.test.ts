@@ -50,7 +50,7 @@ function nodeFetch(answer: (method: string, params: Record<string, unknown> | un
 const hash = "0x" + "ab".repeat(32);
 const endpoint = "https://node.test/v0";
 
-const row = { guardian_required: false, owner_threshold: 1, delay: "zero" };
+const row = { guardian_required: false, owner_threshold: 1, delay_level: 0 };
 const slot = { scheme: "slh_blake2s_128s", public_key: hash };
 const policy = {
   keys: [[slot, null]], transfer_triplets: [row], change_policy_triplets: [row],
@@ -201,11 +201,11 @@ describe("parsers, on the shapes docs/DEVNET.md lists", () => {
 
   it("read a watchtower's alert, and none for an account that never raised one", () => {
     const account = accountAnswer({ alert: undefined });
-    expect(parseAccount("0x01", { ...account, alert: { level: "two_hours", level_set_at: "1000" } }).alert).toEqual({
+    expect(parseAccount("0x01", { ...account, alert: { level: 3, level_set_at: "1000" } }).alert).toEqual({
       level: 3,
       levelSetAt: 1_000,
     });
-    expect(parseAccount("0x01", { ...account, alert: { level: "two_weeks", level_set_at: "1000" } }).alert).toEqual({
+    expect(parseAccount("0x01", { ...account, alert: { level: 9, level_set_at: "1000" } }).alert).toEqual({
       level: 9,
       levelSetAt: 1_000,
     });
@@ -213,14 +213,14 @@ describe("parsers, on the shapes docs/DEVNET.md lists", () => {
     expect(parseAccount("0x01", account).alert).toBeUndefined();
   });
 
-  it("refuse an alert level outside two hours to two weeks, and a name it does not know", () => {
+  it("refuse an alert outside levels 3 to 9 or a non-integer level", () => {
     const account = accountAnswer({ alert: undefined });
     const alertOf = (level: unknown) => parseAccount("0x01", { ...account, alert: { level, level_set_at: "1000" } });
-    for (const level of ["zero", "thirty_minutes", "four_weeks", "eight_weeks"]) {
+    for (const level of [0, 2, 10, 11]) {
       expect(() => alertOf(level)).toThrow("invalid alert level");
     }
-    for (const level of [3, "3", "Two_Hours", "one_hour", null]) {
-      expect(() => alertOf(level)).toThrow(`the node's alert level is not one the wallet knows: ${String(level)}`);
+    for (const level of [3.5, "3", "two_hours", null]) {
+      expect(() => alertOf(level)).toThrow("the node's alert level is not a whole number");
     }
   });
 
@@ -298,7 +298,7 @@ describe("parsers, on the shapes docs/DEVNET.md lists", () => {
     expect(withOwnerKey(initial, { schemeType: 2, publicKey: hash })).toEqual(stored);
     expect(withOwnerKey(stored, { schemeType: 3, publicKey: hash })).toEqual(stored);
     expect(stored.thresholdAsWatcher).toBeNull();
-    expect(stored.transferTriplets).toEqual([{ guardianRequired: false, ownerThreshold: 1, delay: 0 }]);
+    expect(stored.transferTriplets).toEqual([{ guardianRequired: false, ownerThreshold: 1, delayLevel: 0 }]);
     expect(() => parsePolicy({ ...policy, keys: null })).toThrow("the node's keys is not a list");
   });
 
@@ -326,11 +326,11 @@ describe("parsers, on the shapes docs/DEVNET.md lists", () => {
       { keys: Array(MAX_KEYS + 1).fill(policy.keys[0]) }, { watchers: Array(MAX_WATCHERS + 1).fill(hash) },
       { keys: [] }, { transfer_triplets: Array(7).fill(row) },
       { change_policy_triplets: [] }, { guardian: hash + "00" }, { threshold_as_guardian: 0 },
-      { threshold_as_watcher: 2 }, { transfer_triplets: [{ ...row, delay: "two_weeks" }] },
+      { threshold_as_watcher: 2 }, { transfer_triplets: [{ ...row, delay_level: 9 }] },
     ]) expect(() => parsePolicy({ ...policy, ...fields })).toThrow(NodeApiError);
     // A transfer waits at most a week.
-    expect(parsePolicy({ ...policy, transfer_triplets: [{ ...row, delay: "one_week" }] }).transferTriplets).toEqual([
-      { guardianRequired: false, ownerThreshold: 1, delay: 8 },
+    expect(parsePolicy({ ...policy, transfer_triplets: [{ ...row, delay_level: 8 }] }).transferTriplets).toEqual([
+      { guardianRequired: false, ownerThreshold: 1, delayLevel: 8 },
     ]);
   });
 
@@ -351,7 +351,7 @@ describe("parsers, on the shapes docs/DEVNET.md lists", () => {
       const withOwnerThreshold = (ownerThreshold: number) => ({
         ...sevenKeyPolicy, [nodeName]: [{ ...row, owner_threshold: ownerThreshold }],
       });
-      expect(parsePolicy(withOwnerThreshold(7))[walletName]).toEqual([{ guardianRequired: false, ownerThreshold: 7, delay: 0 }]);
+      expect(parsePolicy(withOwnerThreshold(7))[walletName]).toEqual([{ guardianRequired: false, ownerThreshold: 7, delayLevel: 0 }]);
       expect(() => parsePolicy(withOwnerThreshold(8))).toThrow("invalid policy keys or signing rules");
     }
   });
@@ -386,20 +386,17 @@ describe("parsers, on the shapes docs/DEVNET.md lists", () => {
     }
   });
 
-  it("read each delay name as its wire tag, and refuse a name it does not know", () => {
-    for (const [delay, tag] of [
-      ["zero", 0], ["ten_minutes", 1], ["thirty_minutes", 2], ["two_hours", 3], ["six_hours", 4], ["one_day", 5],
-      ["two_days", 6], ["four_days", 7], ["one_week", 8], ["two_weeks", 9], ["four_weeks", 10], ["eight_weeks", 11],
-    ] as const) {
-      expect(parsePolicy({ ...policy, change_policy_triplets: [{ ...row, delay }] }).changePolicyTriplets).toEqual([
-        { guardianRequired: false, ownerThreshold: 1, delay: tag },
+  it("reads numeric change levels through 11 and rejects malformed or missing levels", () => {
+    const change = (rule: unknown) => parsePolicy({ ...policy, change_policy_triplets: [rule] });
+    for (const delayLevel of [0, 3, 11]) {
+      expect(change({ ...row, delay_level: delayLevel }).changePolicyTriplets).toEqual([
+        { guardianRequired: false, ownerThreshold: 1, delayLevel },
       ]);
     }
-    for (const delay of [0, "0", "one_hour", "Zero", "", null, undefined]) {
-      expect(() => parsePolicy({ ...policy, change_policy_triplets: [{ ...row, delay }] })).toThrow(
-        `the node's delay is not one the wallet knows: ${String(delay)}`,
-      );
+    for (const delay_level of [-1, 1.5, 12, "0", "zero", null, undefined]) {
+      expect(() => change({ ...row, delay_level })).toThrow(NodeApiError);
     }
+    expect(() => change({ guardian_required: false, owner_threshold: 1, delay: 0 })).toThrow(NodeApiError);
   });
 });
 
@@ -432,6 +429,43 @@ describe("NodeApi", () => {
     expect(await api.account("0x01", hash)).toEqual(accountRead("0x01"));
     expect(batches[0]?.[0]?.params).toEqual({ address: "0x01", at: hash });
     await expect(api.account("0x01", "0x" + "ff".repeat(32))).rejects.toThrow("The head changed");
+  });
+
+  it("requests the watcher delay only for the sender in the account batch", async () => {
+    const { batches, fetchImpl } = nodeFetch((_method, params) => ({
+      result: accountAnswer(params?.include_watcher_delay_level ? {
+        policy_state: { ...policy_state, in_force: { ...policy, watchers: [hash] } },
+        watcher_delay_level: 9, watcher_alert_levels: [9],
+      } : {}),
+    }));
+    const accounts = await new NodeApi(endpoint, fetchImpl).accounts(["0x01", "0x02"], hash, "0x02");
+    expect(batches.map(batch => batch.map(call => call.params))).toEqual([[
+      { address: "0x01", at: hash },
+      { address: "0x02", at: hash, include_watcher_delay_level: true },
+    ]]);
+    expect(accountIn(accounts, "0x02").watcherDelayLevel).toBe(9);
+    expect(accountIn(accounts, "0x01").watcherDelayLevel).toBeUndefined();
+  });
+
+  it("distinguishes idle watchers from a missing or malformed requested level", () => {
+    const read = (level: unknown) => parseAccount(hash, accountAnswer({
+      watcher_delay_level: level, watcher_alert_levels: [],
+    }), true);
+    expect(read(0).watcherDelayLevel).toBe(0);
+    for (const level of [undefined, null, -1, 1, 2, 3.5, 10, "3"]) {
+      expect(() => read(level)).toThrow(NodeApiError);
+    }
+  });
+
+  it("rejects missing, invalid or inconsistent watcher details", () => {
+    const read = (levels: unknown) => parseAccount(hash, accountAnswer({
+      policy_state: { ...policy_state, in_force: { ...policy, watchers: [hash] } },
+      watcher_delay_level: 3, watcher_alert_levels: levels,
+    }), true);
+    expect(read([3]).watcherAlertLevels).toEqual([3]);
+    for (const levels of [undefined, [], [1], [4], [3, 0], Array(MAX_WATCHERS + 1).fill(3)]) {
+      expect(() => read(levels)).toThrow(NodeApiError);
+    }
   });
 
   it("reads every account of a list in one batch", async () => {
@@ -799,7 +833,7 @@ describe("parseBlockTx", () => {
 
   it("rejects a transfer effect on an alert", () => {
     const { transfers, ...base } = PAYMENT;
-    const alert = entry({ ...base, action: "alert", level: "two_hours" });
+    const alert = entry({ ...base, action: "alert", level: 3 });
     expect(() => parseBlockTx({ ...alert, effect: "paid" })).toThrow("unexpected effect on this action");
   });
 
@@ -814,7 +848,7 @@ describe("parseBlockTx", () => {
     expect(parseBlockTx(entry({ ...PAYMENT, metadata: zeros })).metadata).toBe(zeros);
     // Any action carries it.
     const { transfers, ...base } = PAYMENT;
-    const alert = { ...base, action: "alert", level: "two_hours", metadata };
+    const alert = { ...base, action: "alert", level: 3, metadata };
     expect(parseBlockTx(entry(alert)).metadata).toBe(metadata);
     // It is 32 bytes of hex: 31 and 33 are refused, and so is what is not hex.
     expect(() => parseBlockTx(entry({ ...PAYMENT, metadata: metadata.slice(0, -2) }))).toThrow(

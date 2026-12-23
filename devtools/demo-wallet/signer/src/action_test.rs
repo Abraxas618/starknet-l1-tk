@@ -1043,7 +1043,7 @@ fn test_refuses_more_new_recipients_than_a_body_pays_for_before_parsing_them() {
 #[test]
 fn test_prices_a_change_by_the_policy_it_leaves() {
     let mut proposed_policy = policy_view(slh_sha2_account().policy());
-    proposed_policy.transfer_triplets[0].delay = Delay::TenMinutes.tag();
+    proposed_policy.transfer_triplets[0].delay_level = Delay::TenMinutes.tag();
     let proposal = |proposed_policy| {
         tx_body(
             sender(),
@@ -1160,7 +1160,7 @@ fn test_a_transfer_waits_by_the_sender_s_transfer_delay_unless_the_page_says() {
             .gas
     };
     let mut delayed = policy_view(slh_sha2_account().policy());
-    delayed.transfer_triplets[0].delay = Delay::TenMinutes.tag();
+    delayed.transfer_triplets[0].delay_level = Delay::TenMinutes.tag();
     let unsaid = |policy| PreviewContext {
         policy,
         waits: None,

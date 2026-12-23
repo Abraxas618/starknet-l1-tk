@@ -9,7 +9,6 @@ import {
   keyName,
   usableReplacementKeys,
 } from "./accounts";
-import { followedAlertStep } from "./alerts";
 import { schemeName, signerTag } from "./networkSchemes.mjs";
 import {
   type AccountState,
@@ -234,7 +233,7 @@ function watcherCount(account: AccountState, request: ActionRequest, guardian?: 
 function pendingPreview({ action }: ActionRequest, policy: ActivePolicy, waits?: boolean): ReviewPreview {
   return {
     signersPending: true,
-    waits: action.kind === "transfers" && (waits ?? (policy.transferTriplets[action.tripletIndex]?.delay ?? 0) > 0),
+    waits: action.kind === "transfers" && (waits ?? (policy.transferTriplets[action.tripletIndex]?.delayLevel ?? 0) > 0),
     balanceAfter: null,
   };
 }
@@ -357,7 +356,7 @@ export async function reviewRequest(wallet: GuardianWallet, file: File, me: Acti
   if (BigInt(tx.price) < BigInt(minPrice) || BigInt(tx.price) > BigInt(maxPrice)) {
     throw new Error("The requested gas price is outside the network limits.");
   }
-  const account = await api.account(tx.sender);
+  const account = await api.account(tx.sender, undefined, tx.action === "transfer");
   const fresh = senderCheck(api, account);
   const current = account.policyState.inForce;
   if (tx.action === "transfer" && account.policyState.pendingChange)
@@ -393,7 +392,7 @@ export async function reviewRequest(wallet: GuardianWallet, file: File, me: Acti
   const recipients = tx.transfers.map((t) => t.recipient);
   const states = recipients.length ? await api.accounts(recipients, account.headHash) : new Map();
   const newRecipients = recipients.filter((address) => !accountIn(states, address).exists);
-  const alert = tx.action === "transfer" ? await followedAlertStep(api, account) : undefined;
+  const waits = account.watcherDelayLevel ? true : undefined;
   const owners = requiredSlots(network.schemes, current, row.ownerThreshold);
   const preview: ReviewPreview = owners.length === row.ownerThreshold
     ? await signer.previewAction(key, request, {
@@ -402,11 +401,11 @@ export async function reviewRequest(wallet: GuardianWallet, file: File, me: Acti
         signers: { owners, guardians: keys },
         balance: account.balance,
         newRecipients,
-        ...(alert === undefined ? {} : { waits: true }),
+        ...(waits ? { waits } : {}),
         numOwnerSignatures: row.ownerThreshold,
         numGuardianSignatures: keys.length,
       })
-    : pendingPreview(request, current, alert === undefined ? undefined : true);
+    : pendingPreview(request, current, waits);
   const approval = { ...request, signingMode: "guardian" as const };
   if ((await signer.unsignedAction(key, approval)).hash !== tx.hash) throw new Error("Cannot reproduce this request.");
   return {

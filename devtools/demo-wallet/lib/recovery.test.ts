@@ -15,9 +15,9 @@ import type { SignerClient } from "./signer/signerClient";
 
 const OLD = { schemeType: 2, publicKey: "0x" + "aa".repeat(32) };
 const NEW = { schemeType: 2, publicKey: "0x" + "bb".repeat(32) };
-const owner = { guardianRequired: false, ownerThreshold: 1, delay: 1 };
-const both = { guardianRequired: true, ownerThreshold: 1, delay: 1 };
-const recovery = { guardianRequired: true, ownerThreshold: 0, delay: 2 };
+const owner = { guardianRequired: false, ownerThreshold: 1, delayLevel: 1 };
+const both = { guardianRequired: true, ownerThreshold: 1, delayLevel: 1 };
+const recovery = { guardianRequired: true, ownerThreshold: 0, delayLevel: 2 };
 const policy: PolicyView = {
   keys: [{ slots: [OLD] }],
   transferTriplets: [both],
@@ -37,7 +37,7 @@ describe("recovery rules", () => {
 
   it("adds a recovery rule after the change rules, keeps one already there, and removes it", () => {
     const on = withRecoveryRow(policy, true, 1);
-    expect(on.changePolicyTriplets).toEqual([owner, { guardianRequired: true, ownerThreshold: 0, delay: 1 }]);
+    expect(on.changePolicyTriplets).toEqual([owner, { guardianRequired: true, ownerThreshold: 0, delayLevel: 1 }]);
     const held = { ...policy, changePolicyTriplets: [recovery, owner] };
     expect(withRecoveryRow(held, true, 1)).toBe(held);
     expect(withRecoveryRow(held, false, 1).changePolicyTriplets).toEqual([owner]);

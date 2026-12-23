@@ -95,7 +95,7 @@ fn test_empty_rules_and_zero_owners_reach_the_policy_decoder() {
 #[test]
 fn test_unknown_delays_are_rejected() {
     let mut policy = draft();
-    policy.transfer_triplets[0].delay = 255;
+    policy.transfer_triplets[0].delay_level = 255;
     assert_eq!(
         invalid_policy_bytes(&request(policy)),
         Err(ActionError::NotInvalidPolicy)

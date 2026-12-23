@@ -10,11 +10,11 @@ import { withRecoveryRow } from "./recovery";
 import type { PolicyView } from "./signer/protocol";
 
 const address = (n: number) => "0x" + n.toString(16).padStart(64, "0");
-const row = { guardianRequired: false, ownerThreshold: 1, delay: 1 };
+const row = { guardianRequired: false, ownerThreshold: 1, delayLevel: 1 };
 const policy: PolicyView = {
   keys: [{ slots: [{ schemeType: 2, publicKey: address(1) }, { schemeType: 1, publicKey: address(2) }] }],
   transferTriplets: [row],
-  changePolicyTriplets: [row, { ...row, delay: 2 }, { ...row, guardianRequired: true, delay: 0 }],
+  changePolicyTriplets: [row, { ...row, delayLevel: 2 }, { ...row, guardianRequired: true, delayLevel: 0 }],
   guardian: address(3), watchers: [], thresholdAsGuardian: 1, thresholdAsWatcher: null,
 };
 const context: ChangeContext = {
@@ -42,14 +42,14 @@ describe("complete policy changes", () => {
   });
 
   it("matches retained rules across additions and removals and still reports reordering", () => {
-    const one = row, two = { ...row, delay: 2 }, three = { ...row, delay: 3 };
+    const one = row, two = { ...row, delayLevel: 2 }, three = { ...row, delayLevel: 3 };
     const before = { ...policy, transferTriplets: [one, two, three] };
     const diff = (...transferTriplets: typeof row[]) =>
       comparePolicies(before, { ...policy, transferTriplets }).ruleRows.filter(rule => rule.changed);
     expect(diff(two, three)).toMatchObject([{ previous: one, next: undefined }]);
     expect(diff(one, one, two, three)).toMatchObject([{ previous: undefined, next: one }]);
     expect(diff(two, three, one).map(rule => rule.movedFrom)).toEqual([2, 3, 1]);
-    const four = { ...row, delay: 4 };
+    const four = { ...row, delayLevel: 4 };
     expect(diff(two, three, four)).toMatchObject([
       { previous: undefined, next: four }, { previous: one, next: undefined },
     ]);
@@ -65,17 +65,17 @@ describe("complete policy changes", () => {
   });
 
   it("orders watchers and preserves slot and triplet order", () => {
-    const proposed = changeFrom(policy, { ...formOf(policy), transferTriplets: [{ ...row, delay: 3 }], watchers: [address(7), address(2)] });
+    const proposed = changeFrom(policy, { ...formOf(policy), transferTriplets: [{ ...row, delayLevel: 3 }], watchers: [address(7), address(2)] });
     expect(proposed.watchers).toEqual([address(2), address(7)]);
     expect(proposed.keys).toEqual(policy.keys);
     expect(proposed.changePolicyTriplets).toEqual(policy.changePolicyTriplets);
-    expect(proposed.transferTriplets).toEqual([{ ...row, delay: 3 }]);
+    expect(proposed.transferTriplets).toEqual([{ ...row, delayLevel: 3 }]);
   });
 
   it("changes only the first policy delay", () => {
-    const proposed = changeFrom(policy, { ...formOf(policy), changePolicyTriplets: [{ ...row, delay: 11 }, ...policy.changePolicyTriplets.slice(1)] });
+    const proposed = changeFrom(policy, { ...formOf(policy), changePolicyTriplets: [{ ...row, delayLevel: 11 }, ...policy.changePolicyTriplets.slice(1)] });
     expect(proposed.changePolicyTriplets.slice(1)).toEqual(policy.changePolicyTriplets.slice(1));
-    expect(proposed.changePolicyTriplets[0]?.delay).toBe(11);
+    expect(proposed.changePolicyTriplets[0]?.delayLevel).toBe(11);
   });
 
   it("opts in to alerts with one key and disables them with null", () => {
@@ -95,10 +95,10 @@ describe("complete policy changes", () => {
   });
 
   it("adds a recovery rule that waits as the first change rule does, and removes it", () => {
-    const on = withRecoveryRow({ ...policy, changePolicyTriplets: [{ ...row, delay: 3 }, ...policy.changePolicyTriplets.slice(1)] }, true, 3);
+    const on = withRecoveryRow({ ...policy, changePolicyTriplets: [{ ...row, delayLevel: 3 }, ...policy.changePolicyTriplets.slice(1)] }, true, 3);
     expect(on.changePolicyTriplets).toEqual([
-      { ...row, delay: 3 }, { ...row, delay: 2 }, { ...row, guardianRequired: true, delay: 0 },
-      { guardianRequired: true, ownerThreshold: 0, delay: 3 },
+      { ...row, delayLevel: 3 }, { ...row, delayLevel: 2 }, { ...row, guardianRequired: true, delayLevel: 0 },
+      { guardianRequired: true, ownerThreshold: 0, delayLevel: 3 },
     ]);
     expect(withRecoveryRow(on, false, 3).changePolicyTriplets).toEqual(on.changePolicyTriplets.slice(0, 3));
     // Unchanged, a recovery rule already there stays as it is.
