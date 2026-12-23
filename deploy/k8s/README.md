@@ -386,24 +386,26 @@ restart, which `rate()` and `increase()` allow for.
 `dashboard.json` is a Cloud Monitoring dashboard, "Starknet L1 devnet". Its first screen is an
 overview:
 
-- eight numbers: the chain height, the time since the last block, whether the nodes agree on the
-  head, the processes reporting, the transaction simulator's payments waiting, the faults and the
-  container restarts of the last hour, and the transactions per second the chain includes;
+- eleven numbers: the chain height, the time since the last block, whether the nodes agree on
+  the head, the processes reporting, the transaction simulator's payments waiting, the faults
+  and the container restarts of the last hour, the transactions per second the chain includes,
+  the fullest pool in transactions and in bytes, and the gas per block;
 - four charts: the block interval against its target, the transactions per second the chain
   includes from every sender, the transaction simulators' target and sent rates, and the head's
   height;
 - a table with one row per scraped pod: height, peers, pool, CPU, memory, database size,
   time up and, for a producer, its miner's hashes per second.
 
-Under it are six groups of panels that start collapsed: chain and mining, transactions,
-what the signature scheme costs, peer-to-peer traffic, the miners and the producers' mining
-port, and the pods' resources. A panel that draws one line per process where the lines should overlap, or a line
-that should stay at zero, belongs in the overview as a number or a table column, not in a
-group as a chart.
+Under it are ten groups of panels that start collapsed: chain and mining, transactions, the
+mempool against its limits, the API's calls and senders, block gas and fees, the chain by
+signature type, what the signature scheme costs, peer-to-peer traffic, the miners and the
+producers' mining port, and the pods' resources. A panel that draws one line per process
+where the lines should overlap, or a line that should stay at zero, belongs in the overview as a
+number or a table column, not in a group as a chart.
 
 It reads the metrics Managed Prometheus collects, so `pod-monitoring.yaml` must be applied
 first. A dashboard widget has a title and no description, so what each panel shows is written
-in "How to read this dashboard", a seventh collapsed group at the end; keep it in step with
+in "How to read this dashboard", an eleventh collapsed group at the end; keep it in step with
 the panels.
 
 The Helm chart's dashboard, `deploy/helm/starknet-l1/dashboard.json`, is this file for a devnet
@@ -432,6 +434,9 @@ the namespace `starknet-pq`, and the event annotations' filters name the cluster
 the namespace. Change all of them for another devnet. The file is in the form the API returns
 it (`gcloud monitoring dashboards describe`, without `name` and `etag`): the API drops a zero
 `xPos` or `yPos` and adds an empty `style` to text tiles.
+
+The limits of the pools and of block gas are written in the dashboard as numbers, so that they
+show as lines and gauges; a test of `starknet-pq-devnet` holds them to the code's.
 
 Two of the numbers change colour at values that suit the shipped `config.yaml`, so change
 them with it:
@@ -499,6 +504,8 @@ Queries a dashboard starts from, with `pod` as the label that tells the processe
 | Seconds since the last block | `time() - max(spq_chain_head_timestamp_seconds)` |
 | Blocks per minute | `max(delta(spq_chain_height[5m])) / 5` |
 | Gas per block, mean | `delta(spq_chain_gas[10m]) / (delta(spq_chain_height[10m]) > 0)` |
+| Fees per block, mean, in STRK | `sum by (pod) (increase(spq_chain_signature_type_fees_total[10m])) / (sum by (pod) (increase(spq_chain_blocks_connected_total[10m])) > 0) / 1e18` |
+| How full are the pools? | `max(spq_pool_bytes / spq_pool_limit_bytes and on (pod) spq_info{role="node"})`, and the same of `spq_pool_txs` |
 | Transactions per block, mean | `(increase(spq_chain_txs_connected_total[10m]) - increase(spq_chain_txs_disconnected_total[10m])) / ((increase(spq_chain_blocks_connected_total[10m]) - increase(spq_chain_blocks_disconnected_total[10m])) > 0)` |
 | Payments per block the transaction simulator asks for | `max(spq_block_interval_target_seconds) / max(spq_tx_simulator_payment_interval_seconds)` |
 | Gas per block the transaction simulator asks for | `max(spq_block_interval_target_seconds) / max(spq_tx_simulator_payment_interval_seconds) * max(spq_tx_simulator_payment_gas)` |

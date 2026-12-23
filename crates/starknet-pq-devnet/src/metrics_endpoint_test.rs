@@ -1,8 +1,11 @@
 use core::array;
+use std::fs;
+use std::path::Path;
 use std::time::Instant;
 
+use serde_json::Value;
 use starknet_pq_api::api_counters::ApiCounters;
-use starknet_pq_ledger_core::GasAmount;
+use starknet_pq_ledger_core::{BLOCK_GAS_LIMIT, GasAmount};
 use starknet_pq_p2p::hash::{Address, Digest};
 use starknet_pq_p2p::refusal_counts::RefusalCounts;
 use starknet_pq_p2p::transaction::{Amount, SignatureScheme};
@@ -12,6 +15,7 @@ use starknet_pq_producer::chain_watch::BLOCK_INTERVAL_BOUNDS_MS;
 use starknet_pq_producer::runner::Status;
 
 use super::*;
+use crate::chain_params::POOL_LIMITS;
 
 fn head() -> BlockHash {
     let mut bytes = [0xff; 32];
@@ -716,11 +720,11 @@ fn an_api_exposes_every_count_under_its_label() {
     );
 }
 
-/// The dashboard in `deploy/k8s/dashboard.json` queries metrics by name: every `spq_` name
-/// in it must be one a process exposes, or its panel stays empty without anyone noticing. The
-/// transaction simulator's own, `spq_tx_simulator_`, are its crate's to check.
+/// The dashboards query metrics by name: every `spq_` name in them must be one a process
+/// exposes, or its panel stays empty without anyone noticing. The transaction simulator's own,
+/// `spq_tx_simulator_`, are its crate's to check.
 #[test]
-fn the_dashboard_queries_only_metrics_a_process_exposes() {
+fn the_dashboards_query_only_metrics_a_process_exposes() {
     let everything = MetricsSnapshot {
         storage_file_bytes: Some(1),
         ..snapshot(Some(head_header()))
@@ -746,29 +750,107 @@ fn the_dashboard_queries_only_metrics_a_process_exposes() {
         }
     }
 
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/k8s/dashboard.json");
-    let dashboard = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    let mut queried: Vec<&str> = dashboard
-        .match_indices("spq_")
-        .map(|(start, _)| {
-            let name = &dashboard[start..];
-            let end = name
-                .find(|character: char| !(character.is_ascii_lowercase() || character == '_'))
-                .unwrap_or(name.len());
-            &name[..end]
-        })
-        .filter(|name| !name.starts_with("spq_tx_simulator_"))
-        .collect();
-    queried.sort_unstable();
-    queried.dedup();
-    // The dashboard is about this network: it reads a good part of what is exposed.
-    assert!(queried.len() >= 30, "{queried:?}");
-    for name in queried {
-        assert!(
-            exposed.iter().any(|exposed_name| exposed_name == name),
-            "{name} is not exposed"
-        );
+    for file in DASHBOARDS {
+        let dashboard = read_dashboard(file);
+        let mut queried: Vec<&str> = dashboard
+            .match_indices("spq_")
+            .map(|(start, _)| {
+                let name = &dashboard[start..];
+                let end = name
+                    .find(|character: char| !(character.is_ascii_lowercase() || character == '_'))
+                    .unwrap_or(name.len());
+                &name[..end]
+            })
+            .filter(|name| !name.starts_with("spq_tx_simulator_"))
+            .collect();
+        queried.sort_unstable();
+        queried.dedup();
+        // The dashboard is about this network: it reads a good part of what is exposed.
+        assert!(queried.len() >= 30, "{file}: {queried:?}");
+        for name in queried {
+            assert!(
+                exposed.iter().any(|exposed_name| exposed_name == name),
+                "{file}: {name} is not exposed"
+            );
+        }
     }
+}
+
+#[test]
+fn the_dashboards_draw_the_limits_the_nodes_have() {
+    let max_txs = u64::try_from(POOL_LIMITS.max_txs).unwrap();
+    let max_bytes = u64::try_from(POOL_LIMITS.max_bytes).unwrap();
+    for file in DASHBOARDS {
+        let dashboard: Value = serde_json::from_str(&read_dashboard(file))
+            .unwrap_or_else(|error| panic!("{file}: {error}"));
+        let tiles = dashboard["mosaicLayout"]["tiles"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{file} has no tiles"));
+        for (title, pointer, limit) in [
+            (
+                "Transactions in the pool, against its limit",
+                "/xyChart/thresholds/0/value",
+                max_txs,
+            ),
+            (
+                "Bytes in the pool, against its limit",
+                "/xyChart/thresholds/0/value",
+                max_bytes,
+            ),
+            (
+                "Gas per block, against the limit",
+                "/xyChart/thresholds/0/value",
+                BLOCK_GAS_LIMIT.0,
+            ),
+            (
+                "Fullest pool, transactions",
+                "/scorecard/gaugeView/upperBound",
+                max_txs,
+            ),
+            (
+                "Fullest pool, bytes",
+                "/scorecard/gaugeView/upperBound",
+                max_bytes,
+            ),
+            (
+                "Gas per block, 10-minute mean",
+                "/scorecard/gaugeView/upperBound",
+                BLOCK_GAS_LIMIT.0,
+            ),
+            // Yellow from 80%, as the guide says.
+            (
+                "Fullest pool, transactions",
+                "/scorecard/thresholds/0/value",
+                max_txs * 8 / 10,
+            ),
+            (
+                "Fullest pool, bytes",
+                "/scorecard/thresholds/0/value",
+                max_bytes * 8 / 10,
+            ),
+        ] {
+            let tile = tiles
+                .iter()
+                .find(|tile| tile["widget"]["title"] == title)
+                .unwrap_or_else(|| panic!("{file}: no panel {title}"));
+            let drawn = tile["widget"]
+                .pointer(pointer)
+                .unwrap_or_else(|| panic!("{file}: {title} draws no limit"));
+            assert_eq!(*drawn, limit, "{file}: {title}");
+        }
+    }
+}
+
+/// The devnet's dashboard and the Helm chart's, from the root of the repository.
+const DASHBOARDS: [&str; 2] = [
+    "deploy/k8s/dashboard.json",
+    "deploy/helm/starknet-l1/dashboard.json",
+];
+
+/// The text of the dashboard `file`, a path from the root of the repository.
+fn read_dashboard(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(file);
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
