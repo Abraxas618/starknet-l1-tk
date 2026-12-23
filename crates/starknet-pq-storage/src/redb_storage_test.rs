@@ -985,6 +985,40 @@ fn a_reopened_file_holds_every_write() {
     }
 }
 
+/// A copy of the file of a database still open is the file a killed process leaves: nothing
+/// that a close writes is in it.
+#[test]
+fn a_file_left_by_a_killed_process_opens_without_a_full_repair() {
+    let last_synced = writes()
+        .iter()
+        .rposition(|ops| ops.iter().any(must_survive_a_crash))
+        .unwrap();
+    let directory = TempDir::new().unwrap();
+    let mut on_disk = open(&directory);
+    let mut in_memory = MemoryStorage::new();
+    for (index, ops) in writes().into_iter().enumerate() {
+        on_disk.write(ops.clone());
+        // The killed process loses what it wrote after its last synced write.
+        if index <= last_synced {
+            in_memory.write(ops);
+        }
+    }
+
+    let killed_copy = TempDir::new().unwrap();
+    std::fs::copy(
+        directory.path().join("chain.redb"),
+        killed_copy.path().join("chain.redb"),
+    )
+    .unwrap();
+    let open_result = Database::builder()
+        .set_repair_callback(|repair| repair.abort())
+        .create(killed_copy.path().join("chain.redb"));
+    assert!(open_result.is_ok(), "{:?}", open_result.err());
+    drop(open_result);
+
+    assert_same_contents(&open(&killed_copy), &in_memory);
+}
+
 #[test]
 fn a_write_is_applied_in_order() {
     let directory = TempDir::new().unwrap();

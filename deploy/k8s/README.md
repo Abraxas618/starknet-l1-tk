@@ -781,8 +781,8 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
 - The miner has no probe: its log and its metrics are the only view of it.
 - The liveness probe only checks that the port accepts connections.
 - A node reads its chain back from its volume before it opens its port, and that grows with
-  the chain: expect 2.5 to 3 minutes at height 1,790, and 5 when redb first repairs a file
-  left by a kill. The startup probe allows 15 minutes, so a devnet that runs long enough
-  outgrows it, and its pods restart in a loop until it is raised.
+  the chain: expect 2.5 to 3 minutes at height 1,790. The startup probe allows 15 minutes, so
+  a devnet that runs long enough outgrows it, and its pods restart in a loop until it is
+  raised.
 - The metrics endpoint is not authenticated or encrypted either, and there is no Service for
   it: it is reached at a pod's address, inside the cluster.

@@ -18,7 +18,7 @@ use std::path::Path;
 
 use redb::{
     Database, Durability, MultimapTableDefinition, ReadTransaction, ReadableDatabase,
-    ReadableTable, TableDefinition,
+    ReadableTable, TableDefinition, WriteTransaction,
 };
 use starknet_pq_ledger_core::encoding::{Decode, DecodeError, Encode, Reader, decode_exact};
 use starknet_pq_ledger_core::transaction::Transaction;
@@ -218,7 +218,7 @@ impl RedbStorage {
 
     /// The parameters the file was bound to before this call, storing `params` if none.
     fn try_bind_to_network(&self, params: &[u8]) -> Result<Option<Vec<u8>>, redb::Error> {
-        let transaction = self.database.begin_write()?;
+        let transaction = begin_write(&self.database)?;
         let stored = {
             let mut chain_meta = transaction.open_table(CHAIN_META)?;
             let stored = chain_meta
@@ -238,7 +238,7 @@ impl RedbStorage {
     /// format is left as it is: nothing is created, migrated or deleted in a file this build
     /// refuses.
     fn create_tables(database: &Database) -> Result<StoredFormat, redb::Error> {
-        let transaction = database.begin_write()?;
+        let transaction = begin_write(database)?;
         let is_new = transaction.list_tables()?.next().is_none()
             && transaction.list_multimap_tables()?.next().is_none();
         let marker = format_marker(FORMAT_VERSION);
@@ -287,7 +287,7 @@ impl RedbStorage {
     }
 
     fn try_write(&self, ops: Vec<WriteOp>) -> Result<(), redb::Error> {
-        let mut transaction = self.database.begin_write()?;
+        let mut transaction = begin_write(&self.database)?;
         let durability = if ops.iter().any(must_survive_a_crash) {
             Durability::Immediate
         } else {
@@ -997,6 +997,14 @@ impl Storage for RedbStorage {
 
 /// A row of `delayed_transfers` as the file holds it: the key bytes and the row bytes.
 type DelayedTransferRowBytes = ([u8; DELAYED_TRANSFER_KEY_BYTES], Vec<u8>);
+
+/// Starts a write whose commit, if synced, also saves which pages of the file are in use. Without
+/// that, an open after a crash reads the whole file, however large, to work it out again.
+fn begin_write(database: &Database) -> Result<WriteTransaction, redb::Error> {
+    let mut transaction = database.begin_write()?;
+    transaction.set_quick_repair(true);
+    Ok(transaction)
+}
 
 /// Whether a write holding the op is synced to disk before it returns: one that changes the
 /// chain or the execution state, or what the node holds of the proven chain, which is written
