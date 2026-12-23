@@ -38,6 +38,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          # Five minutes under timeout-minutes: GitHub reports a job that times out as cancelled,
+          # without saying which review is missing.
+          MAX_WAIT_SECS: 1500
         run: |
           set -euo pipefail
           if [[ $GITHUB_EVENT_NAME == merge_group ]]; then

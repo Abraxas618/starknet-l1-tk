@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Wait for the two review apps on a PR's source commit, including when called by the merge queue.
+# Fails after MAX_WAIT_SECS, naming the app whose review is missing.
 set -euo pipefail
 : "${HEAD_SHA:?PR head SHA required}"
 : "${PR_NUMBER:?PR number required}"
+: "${MAX_WAIT_SECS:?longest wait in seconds required}"
 # Set by GitHub Actions. Both go into the regular expression that picks Starky's check runs.
 : "${GITHUB_REPOSITORY_ID:?repository ID required}"
 if [[ ! $PR_NUMBER =~ ^[1-9][0-9]*$ || ! $GITHUB_REPOSITORY_ID =~ ^[1-9][0-9]*$ ]]; then
@@ -13,6 +15,17 @@ fi
 check_runs_file=$(mktemp)
 reviews_file=$(mktemp)
 trap 'rm -f "$check_runs_file" "$reviews_file"' EXIT
+
+# Says what to do about $app when its $state at the deadline is not "reviewed". $request is the
+# PR comment that asks it for a review.
+report_missing_review() {
+  local app=$1 state=$2 request=$3
+  local rerun="rerun Bugbot Gate and Merge Gatekeeper with the commands in AGENTS.md."
+  case $state in
+    not_started) echo "::error::$app never started on $HEAD_SHA. Comment '$request' on the PR and, once it has reviewed, $rerun" ;;
+    running) echo "::error::$app is still reviewing $HEAD_SHA. Once it finishes, $rerun" ;;
+  esac
+}
 
 # A failed poll (network, rate limit) is retried on the next one; this many in a row fail the gate.
 max_failed_polls=5
@@ -37,15 +50,16 @@ while :; do
   states=$(jq -rn --arg sha "$HEAD_SHA" --arg pr "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY_ID" \
     --slurpfile runs "$check_runs_file" --slurpfile reviews "$reviews_file" '
     # The newest check run of an app on this commit, of those whose external_id matches $key when
-    # it is not null: "waiting" until it completes, "reviewed" when it succeeded or was neutral
-    # with the completion message, or was skipped or neutral with a summary matching $skip, and
-    # "blocked" otherwise.
+    # it is not null: "not_started" when there is none, "running" until it completes, "reviewed"
+    # when it succeeded or was neutral with the completion message, or was skipped or neutral with
+    # a summary matching $skip, and "blocked" otherwise.
     def check($name; $app; $key; $message; $skip):
       ($runs | map(select(.head_sha == $sha and .name == $name and .app.id == $app
                           and ($key == null or ((.external_id // "") | test($key)))))
         | max_by(.id))
         as $run
-      | if $run == null or $run.status != "completed" then "waiting"
+      | if $run == null then "not_started"
+        elif $run.status != "completed" then "running"
         elif (($run.conclusion == "success" or $run.conclusion == "neutral")
               and (($run.output.summary // "") | test($message))) then "reviewed"
         elif (($run.conclusion == "skipped" or $run.conclusion == "neutral")
@@ -76,6 +90,11 @@ while :; do
   if [[ $starky == reviewed && $bugbot == reviewed ]]; then exit 0; fi
   if [[ $starky == blocked || $bugbot == blocked ]]; then
     echo "::error::A review did not complete. Inspect the app check, request a fresh review on this commit, and rerun Bugbot Gate."
+    exit 1
+  fi
+  if ((SECONDS >= MAX_WAIT_SECS)); then
+    report_missing_review "Starky" "$starky" "/starky review"
+    report_missing_review "Cursor Bugbot" "$bugbot" "bugbot run"
     exit 1
   fi
   sleep 30
