@@ -14,7 +14,7 @@ fn params(network: u64, difficulty: u64) -> ChainParams {
         schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
 
         block_interval_secs: 10,
-        difficulty_period_blocks: None,
+        difficulty_half_life_blocks: None,
         ..DEVNET_PARAMS
     }
 }
@@ -265,7 +265,7 @@ fn seeds_have_the_length_of_every_scheme() {
     for scheme in SignatureScheme::ALL {
         let params = ChainParams {
             block_interval_secs: 10,
-            difficulty_period_blocks: None,
+            difficulty_half_life_blocks: None,
             ..params(7, 10)
         };
         assert_eq!(params.funded_seed(scheme, 0).len(), scheme.seed_bytes());
@@ -355,20 +355,21 @@ fn a_stored_chain_is_bound_to_its_difficulty_adjustment() {
     let fixed = network_params(&config, None);
     // A chain of a fixed difficulty is bound by its genesis hash alone.
     assert_eq!(fixed, format!("genesis={}", config.genesis_header().hash()));
-    let adjustment = |block_interval_secs, period_blocks| {
+    let adjustment = |block_interval_secs, half_life_secs| {
         Some(DifficultyAdjustment {
+            genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP,
             block_interval_secs,
-            period_blocks,
+            half_life_secs: NonZeroU64::new(half_life_secs).unwrap(),
         })
     };
-    let minute = network_params(&config, adjustment(60, 60));
+    let minute = network_params(&config, adjustment(60, 3_600));
     assert_eq!(
         minute,
-        format!("{fixed} block-interval-secs=60 difficulty-period-blocks=60")
+        format!("{fixed} block-interval-secs=60 difficulty-half-life-secs=3600")
     );
-    // Another interval or another period is another network.
-    assert_ne!(network_params(&config, adjustment(180, 60)), minute);
-    assert_ne!(network_params(&config, adjustment(60, 30)), minute);
+    // Another interval or another half-life is another network.
+    assert_ne!(network_params(&config, adjustment(180, 3_600)), minute);
+    assert_ne!(network_params(&config, adjustment(60, 1_800)), minute);
     // So is another number of funded accounts.
     let more_accounts = FundedAccounts::derive(&params(7, 10), 9, None);
     let more = params(7, 10).node_config(more_accounts.genesis_accounts(), true, None);
@@ -461,12 +462,13 @@ fn the_rules_are_the_network_s_target_adjustment_and_reward() {
     );
     let adjusted = ChainParams {
         block_interval_secs: 60,
-        difficulty_period_blocks: Some(DIFFICULTY_PERIOD_BLOCKS),
+        difficulty_half_life_blocks: Some(DIFFICULTY_HALF_LIFE_BLOCKS),
         ..fixed
     };
     let adjustment = DifficultyAdjustment {
+        genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP,
         block_interval_secs: 60,
-        period_blocks: 60,
+        half_life_secs: NonZeroU64::new(3_600).unwrap(),
     };
     assert_eq!(adjusted.difficulty_adjustment(), Some(adjustment));
     assert_eq!(

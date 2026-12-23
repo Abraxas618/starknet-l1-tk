@@ -146,7 +146,7 @@ spec:
         #
         # Its blocks pay the producer's reward address, which the producer counts as its own
         # blocks (`spq_chain_own_blocks`). More hash rate is more threads, with a core each,
-        # which the difficulty adjustment takes in at the next period.
+        # which the difficulty adjustment takes in within the hour.
         #
         # It keeps nothing: it mounts the data volume read-only, for the cookie, and has no
         # probe. It listens only for scrapes: GET /metrics on its own port gives its hashes,

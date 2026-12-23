@@ -11,7 +11,7 @@ use starknet_pq_p2p::units::NetworkId;
 
 use crate::chain_params::{
     ChainParams, DEFAULT_BLOCK_INTERVAL_SECS, DEFAULT_DELAY_PARAMS, DEFAULT_FEE_PARAMS,
-    DIFFICULTY_PERIOD_BLOCKS, FUNDED_BALANCE, FundedAccounts,
+    DIFFICULTY_HALF_LIFE_BLOCKS, FUNDED_BALANCE, FundedAccounts,
 };
 
 /// Which network a node joins.
@@ -40,6 +40,9 @@ impl NetworkChoice {
 /// The testnet's parameters.
 pub const TESTNET_PARAMS: ChainParams = ChainParams {
     network: NetworkId(1),
+    // A placeholder, to be replaced by the launch time with [`TESTNET_GENESIS_HASH`] before the
+    // testnet starts: the difficulty counts the blocks due since it, so a network that starts on
+    // a time long past mines at almost no difficulty.
     genesis_timestamp: 1_762_000_000,
     // Expected hashes per block at the start. About 20 seconds for three miners of 600,000
     // SHA-256d hashes per second each, one thread on a cloud core. Producers do not hash, so
@@ -51,7 +54,7 @@ pub const TESTNET_PARAMS: ChainParams = ChainParams {
     max_txs_per_block: MAX_TXS_PER_BLOCK,
     schemes: SchemeSet::all(),
     block_interval_secs: DEFAULT_BLOCK_INTERVAL_SECS,
-    difficulty_period_blocks: Some(DIFFICULTY_PERIOD_BLOCKS),
+    difficulty_half_life_blocks: Some(DIFFICULTY_HALF_LIFE_BLOCKS),
 };
 
 /// What the testnet's genesis funds: the demo faucet, then the transaction simulator's source.

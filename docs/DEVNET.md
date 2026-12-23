@@ -7,8 +7,8 @@ processes print and export. The [README](../README.md) has the short version.
 
 `scripts/devnet.sh 3` starts three block producers on localhost. Each runs
 `spq-devnet` with a miner (`spq-miner`) that requests candidates over the mining
-RPC. Only miners do the proof of work. The producers adjust difficulty every
-60 blocks to target `BLOCK_INTERVAL_SECS`.
+RPC. Only miners do the proof of work. Every block's difficulty follows how far the
+chain is from one block per `BLOCK_INTERVAL_SECS` since genesis.
 
 A node, the transaction simulator's and the prover's included, joins the testnet unless it is
 given `--devnet`. Only with `--devnet` does it take the flags that set the network's rules:

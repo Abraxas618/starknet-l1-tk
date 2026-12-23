@@ -1,4 +1,5 @@
 use starknet_pq_ledger_core::{BLOCK_GAS_LIMIT, GasAmount};
+use std::num::NonZeroU64;
 
 use starknet_pq_p2p::storage::BlockStatus;
 use starknet_pq_p2p::units::Height;
@@ -11,7 +12,7 @@ use super::*;
 const START_BITS: u32 = 0x1d00_ffff;
 /// A target other than the one the network started at: twice it.
 const EASED_BITS: u32 = 0x1d01_fffe;
-/// A quarter of the eased target, 0x7fff80 * 2^200: exact in the compact form.
+/// Half the start target, 0x7fff80 * 2^200: exact in the compact form.
 const TIGHTENED_BITS: u32 = 0x1c7f_ff80;
 
 fn target(bits: u32) -> CompactTarget {
@@ -64,51 +65,32 @@ fn a_fixed_difficulty_gives_every_block_the_start_target() {
 }
 
 #[test]
-fn an_adjusted_difficulty_gives_every_block_the_target_of_the_adjustment() {
-    let adjustment = DifficultyAdjustment {
+fn an_adjusted_difficulty_moves_the_start_target_and_not_the_parents() {
+    // `stored` puts a block every 60 seconds after second 1000, on this schedule.
+    let adjusted = rules(Some(DifficultyAdjustment {
+        genesis_timestamp: 1_000,
         block_interval_secs: 60,
-        period_blocks: 4,
-    };
-    let adjusted = rules(Some(adjustment));
-    // Blocks 0 to 4 at the eased target, on time, each the parent of the next by the hash
-    // `stored` gives it; the adjustment walks them.
-    let chain: Vec<StoredHeader> = (0..=4)
-        .map(|height| stored(height, target(EASED_BITS)))
-        .collect();
-    let ancestor = |hash: BlockHash| {
-        chain
-            .iter()
-            .find(|stored| {
-                BlockHash::from([u8::try_from(stored.height.0 + 1).unwrap(); 32]) == hash
-            })
-            .copied()
-    };
-    for parent in &chain {
+        half_life_secs: NonZeroU64::new(240).unwrap(),
+    }));
+    let no_ancestor = |_| None;
+    for height in 0..=4 {
         assert_eq!(
-            adjusted.next_target(parent, &ancestor),
-            adjustment.next_target(parent, &ancestor)
+            adjusted.next_target(&stored(height, target(EASED_BITS)), &no_ancestor),
+            Some(target(START_BITS)),
+            "height {height}"
         );
     }
-    // Inside a period that is the parent's target, not the start one.
-    assert_eq!(
-        adjusted.next_target(&chain[2], &ancestor),
-        Some(target(EASED_BITS))
-    );
-    // At the end of the first period, three on-time intervals keep it.
-    assert_eq!(
-        adjusted.next_target(&chain[4], &ancestor),
-        Some(target(EASED_BITS))
-    );
-    // A period that took no time tightens it: the child of block 4 stamped as block 1 is.
-    let burst = StoredHeader {
+    // Block 4 stamped with the genesis time is a half-life ahead of its schedule.
+    let on_time = stored(4, target(EASED_BITS));
+    let ahead = StoredHeader {
         header: BlockHeader {
-            timestamp: chain[1].header.timestamp,
-            ..chain[4].header
+            timestamp: 1_000,
+            ..on_time.header
         },
-        ..chain[4]
+        ..on_time
     };
     assert_eq!(
-        adjusted.next_target(&burst, &ancestor),
+        adjusted.next_target(&ahead, &no_ancestor),
         Some(target(TIGHTENED_BITS))
     );
 }

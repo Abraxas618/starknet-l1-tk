@@ -45,7 +45,7 @@ const PARAMS: ChainParams = ChainParams {
     // One scheme: the refusal below needs one other than SLH-DSA-SHA2-128s.
     schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
     block_interval_secs: 10,
-    difficulty_period_blocks: None,
+    difficulty_half_life_blocks: None,
     ..DEVNET_PARAMS
 };
 
@@ -272,10 +272,10 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
     };
     assert!(error.to_string().contains("another network"), "{error}");
     // And to the rule its targets follow: this chain's difficulty is fixed, and a run that
-    // adjusts it would reject the chain's own blocks after the first period.
+    // adjusts it would reject the chain's own blocks after the first.
     let adjusted = DevnetConfig {
         params: ChainParams {
-            difficulty_period_blocks: Some(60),
+            difficulty_half_life_blocks: Some(60),
             ..PARAMS
         },
         ..config(vec![], Some(&producer_dir))
@@ -285,7 +285,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
     };
     assert!(error.to_string().contains("other parameters"), "{error}");
     assert!(
-        error.to_string().contains("difficulty-period-blocks=60"),
+        error.to_string().contains("difficulty-half-life-secs=600"),
         "{error}"
     );
     // None of the refusals changed what the directory is bound to.

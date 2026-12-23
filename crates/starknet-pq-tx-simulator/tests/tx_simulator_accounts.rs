@@ -36,7 +36,7 @@ const PARAMS: ChainParams = ChainParams {
     // One scheme: the test does not depend on it.
     schemes: SchemeSet::single(SCHEME),
     block_interval_secs: 10,
-    difficulty_period_blocks: None,
+    difficulty_half_life_blocks: None,
     ..DEVNET_PARAMS
 };
 

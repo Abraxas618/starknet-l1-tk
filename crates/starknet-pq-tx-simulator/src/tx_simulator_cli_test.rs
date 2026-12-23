@@ -5,7 +5,7 @@ use super::*;
 use crate::fake_payments::MIN_PAYMENT_INTERVAL;
 use crate::simulator::DEFAULT_SEED;
 use starknet_pq_devnet::chain_params::{
-    DEFAULT_BLOCK_INTERVAL_SECS, DEVNET_PARAMS, DIFFICULTY_PERIOD_BLOCKS,
+    DEFAULT_BLOCK_INTERVAL_SECS, DEVNET_PARAMS, DIFFICULTY_HALF_LIFE_BLOCKS,
 };
 use starknet_pq_devnet::cli::{USAGE, default_config, parse_args};
 
@@ -270,7 +270,7 @@ fn the_node_s_flags_reach_the_simulator_s_node() {
 fn usage_names_the_simulator_s_defaults_and_bounds() {
     assert!(TX_SIMULATOR_USAGE.contains(&format!("(default {})", DEVNET_PARAMS.difficulty)));
     assert!(TX_SIMULATOR_USAGE.contains(&format!("(default {DEFAULT_BLOCK_INTERVAL_SECS})")));
-    assert!(TX_SIMULATOR_USAGE.contains(&format!("Every {DIFFICULTY_PERIOD_BLOCKS} blocks")));
+    assert!(TX_SIMULATOR_USAGE.contains(&format!("every {DIFFICULTY_HALF_LIFE_BLOCKS} intervals")));
     // The least time between two payments, as a rate.
     let max_txs_per_minute = 60_000 / MIN_PAYMENT_INTERVAL.as_millis();
     assert_eq!(max_txs_per_minute, 6_000);

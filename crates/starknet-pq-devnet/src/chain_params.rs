@@ -57,15 +57,17 @@ pub const CHAIN_ID: ChainId = ChainId(0x5350);
 /// The least difficulty of a network, in expected hashes per block: about what the easiest
 /// target a header may hold takes, which just under half of all hashes meet.
 pub const MIN_DIFFICULTY: u64 = 2;
-/// Blocks per difficulty adjustment: 20 minutes of blocks 20 seconds apart. Bitcoin's 2016 are
-/// two weeks of its blocks; a devnet is watched for hours.
-pub const DIFFICULTY_PERIOD_BLOCKS: u64 = 60;
+/// The half-life of the difficulty, in block intervals: 20 minutes of blocks 20 seconds apart.
+/// Shorter follows a change of the hash rate sooner, and longer keeps the difficulty steadier.
+pub const DIFFICULTY_HALF_LIFE_BLOCKS: u64 = 60;
 /// The reward minted per block, on top of the fees of its transactions.
 pub const BLOCK_REWARD: Amount = Amount(1_000_000);
 
 // The genesis block and state of a devnet.
 
-/// The genesis timestamp of a network that names none, in seconds since the Unix epoch.
+/// The genesis timestamp of a network that names none, in seconds since the Unix epoch. It is
+/// long past, so under the difficulty adjustment a network that starts on it is far behind its
+/// schedule.
 pub const DEFAULT_GENESIS_TIMESTAMP: u64 = 1_762_000_000;
 /// Genesis funds the demo faucet at index zero and the simulator at index one.
 pub const NUM_FUNDED_ACCOUNTS: usize = 2;
@@ -118,8 +120,9 @@ pub struct ChainParams {
     pub network: NetworkId,
     /// The genesis header's timestamp, in seconds since the Unix epoch, at most
     /// [`MAX_BLOCK_TIMESTAMP`](starknet_pq_ledger_core::MAX_BLOCK_TIMESTAMP): when the network
-    /// starts. Every block is stamped after it, so a network whose genesis is ahead of the clock
-    /// makes no block until the clock comes near.
+    /// starts, which the difficulty adjustment counts its schedule from. Every block is stamped
+    /// after it, so a network whose genesis is ahead of the clock makes no block until the clock
+    /// comes near.
     pub genesis_timestamp: u64,
     /// Expected hashes per block at the genesis block's target, at least [`MIN_DIFFICULTY`].
     /// With a difficulty adjustment it is where the difficulty starts.
@@ -141,9 +144,10 @@ pub struct ChainParams {
     /// difficulty and the hash rate decide the real interval, and this should be set to what they
     /// give.
     pub block_interval_secs: u64,
-    /// Blocks per difficulty adjustment, at least 2; `None` keeps the difficulty fixed at
-    /// `difficulty`.
-    pub difficulty_period_blocks: Option<u64>,
+    /// The half-life of the difficulty adjustment, in block intervals, at least 1: a chain this
+    /// many blocks behind its schedule since genesis has half its starting difficulty, and one
+    /// this many ahead twice it. `None` keeps the difficulty fixed at `difficulty`.
+    pub difficulty_half_life_blocks: Option<u64>,
 }
 
 impl ChainParams {
@@ -223,15 +227,23 @@ impl ChainParams {
         SigningKey::from_seed(scheme, &seed).expect("the seed has the scheme's length")
     }
 
-    /// How the target follows the block times; `None` for a fixed difficulty.
-    pub const fn difficulty_adjustment(&self) -> Option<DifficultyAdjustment> {
-        match self.difficulty_period_blocks {
-            Some(period_blocks) => Some(DifficultyAdjustment {
-                block_interval_secs: self.block_interval_secs,
-                period_blocks,
-            }),
-            None => None,
-        }
+    /// How the target follows the blocks' timestamps; `None` for a fixed difficulty.
+    ///
+    /// # Panics
+    ///
+    /// When the block interval or the half-life is zero, or their product is past `u64::MAX`.
+    /// The command line gives none of these.
+    pub fn difficulty_adjustment(&self) -> Option<DifficultyAdjustment> {
+        let half_life_blocks = self.difficulty_half_life_blocks?;
+        let half_life_secs = half_life_blocks
+            .checked_mul(self.block_interval_secs)
+            .and_then(NonZeroU64::new)
+            .expect("a half-life of 1 or more intervals of 1 second to a day");
+        Some(DifficultyAdjustment {
+            genesis_timestamp: self.genesis_timestamp,
+            block_interval_secs: self.block_interval_secs,
+            half_life_secs,
+        })
     }
 
     pub fn rules(&self) -> DevnetRules {
@@ -322,7 +334,7 @@ pub const DEVNET_PARAMS: ChainParams = ChainParams {
     max_txs_per_block: MAX_TXS_PER_BLOCK,
     schemes: SchemeSet::all(),
     block_interval_secs: DEFAULT_BLOCK_INTERVAL_SECS,
-    difficulty_period_blocks: Some(DIFFICULTY_PERIOD_BLOCKS),
+    difficulty_half_life_blocks: Some(DIFFICULTY_HALF_LIFE_BLOCKS),
 };
 
 /// Deterministic development keys, including the policies workers install at nonce zero.
@@ -516,8 +528,8 @@ pub fn network_params(
     // A chain of a fixed difficulty is bound by its genesis hash alone.
     if let Some(difficulty_adjustment) = difficulty_adjustment {
         params.push_str(&format!(
-            " block-interval-secs={} difficulty-period-blocks={}",
-            difficulty_adjustment.block_interval_secs, difficulty_adjustment.period_blocks,
+            " block-interval-secs={} difficulty-half-life-secs={}",
+            difficulty_adjustment.block_interval_secs, difficulty_adjustment.half_life_secs,
         ));
     }
     params

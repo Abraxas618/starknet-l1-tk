@@ -37,7 +37,7 @@ fn params() -> ChainParams {
         fee_params: DEFAULT_FEE_PARAMS,
         schemes: SchemeSet::new(&SCHEMES).expect("two distinct schemes"),
         block_interval_secs: 10,
-        difficulty_period_blocks: None,
+        difficulty_half_life_blocks: None,
         ..DEVNET_PARAMS
     }
 }

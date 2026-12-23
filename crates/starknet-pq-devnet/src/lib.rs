@@ -6,11 +6,11 @@
 //! network adds around it, none of which belongs in a real block producer:
 //!
 //! - [`chain_params`]: the genesis, `NodeConfig` and consensus rules every producer of a
-//!   devnet derives from its network id, block interval, starting difficulty, gas price bounds
-//!   and signature schemes.
+//!   devnet derives from its network id, genesis timestamp, block interval, starting difficulty,
+//!   gas price bounds and signature schemes.
 //!   Anyone can derive the keys of the accounts funded at genesis.
-//! - [`difficulty_adjustment`]: the target set again once per period of blocks from the time
-//!   the period took, as in Bitcoin, so that the network holds its block interval.
+//! - [`difficulty_adjustment`]: every block's target, set by how far the chain is from a schedule
+//!   of one block per interval since genesis (ASERT).
 //! - [`devnet_rules`]: the consensus rules made of the above.
 //! - [`testnet_preset`]: the testnet's parameters, genesis accounts and genesis hash, for a
 //!   node not told to join a development network (`--devnet`).

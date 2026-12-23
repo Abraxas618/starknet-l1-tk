@@ -7210,8 +7210,8 @@ fn a_long_chain_of_pending_blocks_is_stored_when_its_first_block_completes() {
     assert!(node.pending().is_empty());
 }
 
-/// A difficulty rule that, like the devnet's at the end of a period, reads a header before the
-/// parent: the target is the easiest when it knows the parent's parent, and unknown otherwise.
+/// A difficulty rule that reads a header before the parent: the target is the easiest when it
+/// knows the parent's parent, and unknown otherwise.
 struct ReadsTheParentsParent(FixedTargetRules);
 
 impl ConsensusRules for ReadsTheParentsParent {

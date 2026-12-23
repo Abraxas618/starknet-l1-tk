@@ -74,14 +74,16 @@ macro_rules! node_flags {
                         its default. Without --devnet the node joins the testnet, whose rules
                         are fixed, and takes none of these flags
   --block-interval-secs N
-                        the block interval, 1 to 86400 (default 20). Every 60 blocks the
-                        difficulty is set again from the time they took, so as to hold it,
-                        and the timeouts are multiples of it
+                        the block interval, 1 to 86400 (default 20). The difficulty holds the
+                        chain to one block per interval since the genesis block: it halves for
+                        every 60 intervals the chain is behind and doubles for every 60 it is
+                        ahead. The timeouts are multiples of the interval
   --min-price N         minimum bid in base units per gas (default 100000000000)
   --max-price N         maximum transfer and policy bid (default 1300000000000000)
   --difficulty N        expected hashes per block at the start, 2 or more (default 36000000).
-                        The adjustment corrects it; a value near miners x hash rate x block
-                        interval starts at the right pace
+                        A value near miners x hash rate x block interval starts at the right
+                        pace; one twice too high leaves the chain 60 blocks behind its schedule,
+                        at the right pace
   --fixed-difficulty    keep the difficulty at --difficulty: no adjustment. The block interval
                         is then what the hash rate gives, and --block-interval-secs should
                         be set to it
@@ -92,7 +94,9 @@ macro_rules! node_flags {
                         take them in turn
   --network N           network id (default 1)
   --genesis-timestamp N the genesis block's timestamp, in seconds since the Unix epoch: when
-                        the network starts (default 1762000000)
+                        the network starts, from which the difficulty counts the blocks that
+                        are due (default 1762000000). A new network sets it to the time now:
+                        one that starts on the default mines at almost no difficulty for weeks
   --metrics-listen ADDR answer GET /metrics on ADDR (ip:port) with the process's figures in
                         the Prometheus text format; without it there is no metrics endpoint.
                         Not authenticated: keep it inside the deployment
@@ -461,7 +465,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             continue;
         }
         if flag == "--fixed-difficulty" {
-            devnet_params.difficulty_period_blocks = None;
+            devnet_params.difficulty_half_life_blocks = None;
             continue;
         }
         // The flag is recognized before its value is read, so a stray word or an unknown

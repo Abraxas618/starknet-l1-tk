@@ -56,7 +56,7 @@ async fn a_testnet_node_of_other_parameters_is_refused_before_it_opens_storage()
     // Neither is covered by the genesis hash.
     let changes: [fn(&mut ChainParams); 2] = [
         |params| params.block_interval_secs += 1,
-        |params| params.difficulty_period_blocks = None,
+        |params| params.difficulty_half_life_blocks = None,
     ];
     for change in changes {
         let mut config = testnet_config();

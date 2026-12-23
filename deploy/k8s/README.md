@@ -157,7 +157,9 @@ changing one starts a different chain:
   network's to the time they apply, in their copy of `config.yaml`, and print it. Add the line
   they print to your `config.yaml` before any later `kubectl apply -k`: without it the pods
   restart on another genesis block, which their volumes refuse. A first deployment by hand
-  sets it to `date +%s`. Default 1762000000. The testnet's is compiled into the node.
+  sets it to `date +%s`. Default 1762000000, which is long past: a network that starts on it
+  makes a block a second at almost no difficulty for weeks, until it has made up the blocks due
+  since then. The testnet's is compiled into the node.
 - `SCHEME`: the signature schemes, names separated by commas. Default all four:
   `SLH-DSA-SHA2-128s`, `SLH-BLAKE2s-128s`, `SLH-BLAKE2s-128f` and `SLH-DSA-SHA2-128f`.
 - `BLOCK_INTERVAL_SECS`: see "Tune" below. Default 20.
@@ -166,9 +168,8 @@ changing one starts a different chain:
 - `DIFFICULTY`: where the difficulty starts, in expected hashes per block (default
   36,000,000, for three miners of one GKE core). The adjustment
   corrects it, so any value from 2 up works; one near `miners × hash rate of one miner ×
-  BLOCK_INTERVAL_SECS` starts at the right pace. Too low costs little, a burst of fast blocks
-  while it rises four times per period; too high costs time, since the first period's blocks
-  are that much slower.
+  BLOCK_INTERVAL_SECS` starts at the right pace. For every factor of 2 it is too low or too
+  high, the chain settles 60 blocks ahead of its schedule or behind it, at the right pace.
 
 Always set `PRODUCERS`, together with `replicas` in `producers.yaml`: the two must be equal.
 The nodes listen on port 9000, which the Services and container ports name: `PORT` moves it
@@ -313,23 +314,26 @@ See [simulator settings](../../docs/DEVNET.md#configure-a-simulator) for bounds
 and restart behavior. The simulator uses the cluster number and pod ordinal for
 its stable ID. Keep each pair unique on the network.
 
-- **`BLOCK_INTERVAL_SECS`**, the block interval. The network holds it: every 60 blocks the
-  difficulty is set again, to what it was times the time those blocks took over the time they should
-  have taken, by at most four times either way (as in Bitcoin, with a shorter period). So the
+- **`BLOCK_INTERVAL_SECS`**, the block interval. The network holds it: one block per interval is
+  due since `GENESIS_TIMESTAMP`, and every block's difficulty is the starting one, halved for each
+  60 intervals the chain is behind and doubled for each 60 it is ahead (ASERT). So the
   interval does not depend on the machines' hash rate, and a miner that joins or leaves is absorbed
-  at the next period. The pool's and the transaction simulator's timeouts are multiples of it: a
+  within an hour or two. The pool's and the transaction simulator's timeouts are multiples of it: a
   transaction waits aside for 3 intervals, a pending block is forgotten after 6, the simulator
   announces a payment again after 6. Changing it makes another chain ("Start over").
 
 What to expect:
 
-- The interval is held on average, about a sixtieth above what is set: 20.3 seconds for
-  20 (a period that ran fast tightens the difficulty by more than an equally slow one eases
-  it). Block times are spread out, as proof of work's are: with 20 seconds a block, half the
-  blocks come within 14 seconds of the one before and one in twenty takes more than a minute.
-- The difficulty moves once per period, in a step. A period is 20 minutes at 20 seconds a block.
-  After a change in hash rate the blocks are off pace until the period ends, and the
-  difficulty itself wanders by about a tenth from one period to the next.
+- The interval is held on average, counted from the genesis block. Block times are spread out,
+  as proof of work's are: with 20 seconds a block, half the blocks come within 14 seconds of
+  the one before and one in twenty takes more than a minute.
+- The difficulty moves with every block, and wanders by about 8% at a constant hash rate.
+  When half the hash rate leaves, blocks take 40 seconds at first, 30 after 20 minutes and 22.5
+  after an hour, and the chain stays 60 blocks behind its schedule. When the hash rate doubles,
+  they take 10, 15 and 18.8 seconds, and it stays 60 blocks ahead.
+- Time the network is down counts as time behind schedule: each 20 minutes halves the
+  difficulty. After hours of downtime blocks come as fast as timestamps allow, about one a
+  second, until the chain is back on schedule.
 - A sender has one pending nonce at a time. Allow enough active accounts for
   several intervals of traffic so a slow block leaves room for new submissions.
 - The pool keeps a transaction for an hour, or for 60 block intervals where that is longer.
@@ -731,8 +735,8 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   volume at the height it stored, and catches up.
 - **Add a producer:** raise `PRODUCERS` and `replicas` by one and apply. The new pod syncs from
   the others, with a miner of its own; restart the transaction simulator (`kubectl delete pod
-  tx-simulator-0`) so it dials the new one. Blocks come faster until the period ends, then the
-  difficulty takes the new miner in.
+  tx-simulator-0`) so it dials the new one. Blocks come faster until the difficulty has taken
+  the new miner in, within an hour or two.
 - **Start over** with fresh volumes when changing `GENESIS_TIMESTAMP`, `BLOCK_INTERVAL_SECS`,
   `DIFFICULTY`, `MIN_PRICE`, `MAX_PRICE`, `SCHEME`, `NETWORK`, genesis accounts, delay parameters, block limits or
   storage format. Also start over if a build changes circuit keys under the same proof
@@ -779,9 +783,8 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
 - Processes started with different block intervals, or one of them with a fixed difficulty,
   can still connect. The genesis block binds the network id, its timestamp, starting target, both price bounds,
   signature schemes, funded accounts, delay parameters and block limits. The difficulty
-  adjustment is separate. These processes agree on the first
-  60 blocks, then each drops the other for a wrong target, again at every redial. Every pod
-  takes its parameters from the one ConfigMap, which is what keeps this from happening.
+  adjustment is separate. These processes agree on block 1, then each drops the other for a
+  wrong target, again at every redial. Every pod takes its parameters from the one ConfigMap, which is what keeps this from happening.
 - The miner has no probe: its log and its metrics are the only view of it.
 - The liveness probe only checks that the port accepts connections.
 - A node reads its chain back from its volume before it opens its port, and that grows with

@@ -28,7 +28,7 @@ fn config(produce_blocks: bool) -> DevnetConfig {
             fee_params: DEFAULT_FEE_PARAMS,
             schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
             block_interval_secs: 10,
-            difficulty_period_blocks: None,
+            difficulty_half_life_blocks: None,
             ..DEVNET_PARAMS
         },
         network: NetworkChoice::Devnet,

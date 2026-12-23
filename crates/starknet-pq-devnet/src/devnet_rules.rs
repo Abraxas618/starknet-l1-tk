@@ -17,7 +17,7 @@ pub struct DevnetRules {
     pub chain_id: ChainId,
     /// The genesis block's target.
     pub start_target: CompactTarget,
-    /// How the target follows the block times; `None` keeps every block at `start_target`.
+    /// How the target follows the parent's timestamp; `None` keeps every block at `start_target`.
     pub difficulty_adjustment: Option<DifficultyAdjustment>,
     /// The reward minted per block: constant.
     pub reward: Amount,
@@ -31,12 +31,12 @@ impl ConsensusRules for DevnetRules {
     fn next_target(
         &self,
         parent: &StoredHeader,
-        ancestor: &dyn Fn(BlockHash) -> Option<StoredHeader>,
+        _ancestor: &dyn Fn(BlockHash) -> Option<StoredHeader>,
     ) -> Option<CompactTarget> {
-        match &self.difficulty_adjustment {
-            Some(difficulty_adjustment) => difficulty_adjustment.next_target(parent, ancestor),
-            None => Some(self.start_target),
-        }
+        Some(match &self.difficulty_adjustment {
+            Some(adjustment) => adjustment.next_target(self.start_target, &parent.header),
+            None => self.start_target,
+        })
     }
 
     fn block_reward(&self, _header: &BlockHeader) -> Amount {

@@ -2138,7 +2138,7 @@ parameter (`0x5350` on the devnets).
 | `gas_used` | sum of the gas of the block's transactions, each in the state it executes against (6.2); ≤ `block_gas_limit` |
 | `reward_address` | the address named by the mining call to receive the subsidy and all fees (6.4, 6.8) |
 | `timestamp` | the local clock, or one second after the parent's timestamp if that is later (6.3) |
-| `difficulty_target` | the difficulty adjustment over the ancestors, in Bitcoin's compact form (below) |
+| `difficulty_target` | the difficulty adjustment, from the parent's height and timestamp and the genesis block's timestamp and target, in Bitcoin's compact form (6.3) |
 
 `signer_keys_hash` is the ledger hash under `SNPQ/TX-LIST/SIGNERS/v0` of the two
 lists exactly as encoded in `tx_entry` (2.0). Hash the sender count and its tagged keys,
@@ -2205,10 +2205,8 @@ bound it. They matter because the difficulty adjustment reads header timestamps,
 block timestamps is only as long as those timestamps are honest.
 
 - **Validity:** `timestamp >` the parent header's. A failure is a protocol violation, as a wrong target is. The
-  chain's time never goes back, so a period of the difficulty adjustment never measures a negative time, and
-  Bitcoin's "time-warp" (old timestamps after a period's last block) is not possible. Bitcoin's own rule, above the
-  median of the previous 11 blocks, is not taken: it lets one producer stamp a block several
-  intervals in the past.
+  chain's time never goes back. Bitcoin's own rule, above the median of the previous 11 blocks, is not taken: it
+  lets one producer stamp a block several intervals in the past.
 - **Validity.** `timestamp ≤ MAX_BLOCK_TIMESTAMP`, which is `u64::MAX` minus eight weeks in seconds.
   This leaves room for every allowed delay. A later timestamp is a protocol violation.
   A node refuses to start with a genesis header that exceeds this limit.
@@ -2226,23 +2224,33 @@ block timestamps is only as long as those timestamps are honest.
   the parent's time plus a second until the clock catches up. It builds no block stamped past `F` ahead of its own
   clock, which no node would accept yet, and waits for the clock instead.
 - A chain therefore shows at most one block a second: blocks that come faster are stamped a second apart, run the
-  chain's time ahead of the clock, and stop at `F`. The difficulty adjustment cannot see an interval under a second,
+  chain's time ahead of the clock, and stop at `F`. The timestamps cannot show an interval under a second,
   so a network's block interval must be well above one.
 - Clocks are not synchronized by the protocol: a node uses its system clock, which its operator keeps right (NTP).
   A producer whose clock runs more than `F` ahead has its blocks ignored until their time comes.
 - Not checked: a block candidate a producer gives a miner is held to the validity rule and not to `F`.
-- *Implemented on the devnet, as its own rule and not a decision of this design:* the difficulty
-  adjustment, as in Bitcoin. The target is set again once per period of 60 blocks (Bitcoin's 2016 are two
-  weeks of its blocks), to the period's target times the time the period took over the time
-  it should have taken at the network's block interval, by at most a factor of 4 either way, computed in full and
-  rounded down to the compact form (6.1). A target that would pass a limit takes the limit: the easiest target
-  like Bitcoin's `powLimit`, and the hardest, 2^64. The starting target is 2^256 − 1 over `--difficulty`, rounded
-  down the same way; a difficulty below 2 has no target a header may hold, and the command line refuses it. A period is timed from the
-  last block of the period before it to its own last block; the first period from its first block, since the genesis
-  timestamp is a constant. Bitcoin times one interval less than it expects; the devnet does not. A producer that
-  lies about the time of a period's last block, within the rules above, stamps it at most `F` ahead or as far back
-  as a second after its parent, and the next period, timed from the same block, moves the other way. The rule is `DifficultyAdjustment` in `starknet-pq-devnet`; the protocol crates
-  only ask the rules they are given for the next target.
+- *Implemented on the devnet:* the difficulty adjustment is ASERT, anchored at the genesis block. A block's
+  target depends on its parent's height `h` and timestamp `t_h` alone:
+  `target = start_target · 2^((t_h − t₀ − h·T) / τ)`, with `t₀` the genesis timestamp, `T` the network's block
+  interval (20 seconds by default) and `τ`, the half-life, 60 intervals. One block per interval is due since `t₀`: a
+  chain `τ` behind that schedule has half its starting difficulty, and one `τ` ahead twice it. The first block
+  has the starting target. A chain whose hash rate changes returns to the interval and keeps a constant distance
+  from the schedule, 60 blocks for each factor of 2.
+  - The power is computed in integers, as Bitcoin Cash's `aserti3-2d` does: the exponent in 1/65536ths, rounded
+    toward zero, and a cubic for its fraction, which is within 0.012% of the power
+    (`FullTarget::mul_power_of_two`, checked against that rule's published vectors). The product is rounded down to
+    the compact form (6.1).
+  - A target past a limit is the limit: the easiest target, like Bitcoin's `powLimit`, and the hardest, 2^64. The
+    starting target is 2^256 − 1 over `--difficulty`, rounded down the same way; a difficulty below 2 has no target a
+    header may hold, and the command line refuses it.
+  - A false timestamp, within the rules above, leaves nothing behind: each target is measured from the genesis
+    block again. One stamped `F` ahead eases the next target by a factor of `2^(F/τ)`, and those of the blocks
+    stamped just after it, until the clock has passed it.
+  - Time without blocks counts as time behind the schedule. A network started long after its genesis timestamp, or
+    stopped for hours, makes fast blocks at a low difficulty until it is back on schedule, so the genesis timestamp
+    is the time the network starts.
+  - The rule is `DifficultyAdjustment` in `starknet-pq-devnet`; the protocol crates only ask the rules they are
+    given for the next target.
 
 ### 6.4 The reward
 

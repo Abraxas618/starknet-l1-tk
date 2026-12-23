@@ -3,7 +3,7 @@ use starknet_pq_api::aux_calls::TargetName;
 
 use crate::chain_params::{
     ChainParams, DEFAULT_BLOCK_INTERVAL_SECS, DEFAULT_GENESIS_TIMESTAMP, DEVNET_PARAMS,
-    DIFFICULTY_PERIOD_BLOCKS,
+    DIFFICULTY_HALF_LIFE_BLOCKS,
 };
 use crate::mining_rpc_config::{DEFAULT_MINING_LISTEN, MiningRpcConfig};
 use crate::testnet_preset::{NetworkChoice, TESTNET_PARAMS};
@@ -39,7 +39,7 @@ fn run_without_flags_is_a_node_that_produces_blocks() {
     assert_eq!(config.params.schemes, SchemeSet::all());
     assert_eq!(config.params.block_interval_secs, 20);
     // The difficulty is adjusted unless the command line says otherwise.
-    assert_eq!(config.params.difficulty_period_blocks, Some(60));
+    assert_eq!(config.params.difficulty_half_life_blocks, Some(60));
     assert_eq!(config.run_for, None);
     assert_eq!(config.metrics_listen, None);
     assert!(!config.verbose);
@@ -122,7 +122,7 @@ fn every_network_rule_needs_devnet() {
         (
             &["--fixed-difficulty"],
             ChainParams {
-                difficulty_period_blocks: None,
+                difficulty_half_life_blocks: None,
                 ..DEVNET_PARAMS
             },
         ),
@@ -338,7 +338,7 @@ fn every_flag_applies() {
                 fee_params: FeeParams::new(GasPrice(7), GasPrice(99)).unwrap(),
                 schemes: SchemeSet::single(SignatureScheme::SlhDsaSha2_128s),
                 block_interval_secs: 60,
-                difficulty_period_blocks: None,
+                difficulty_half_life_blocks: None,
                 ..DEVNET_PARAMS
             },
             network: NetworkChoice::Devnet,
@@ -596,7 +596,7 @@ fn usage_names_the_default_difficulty() {
     assert!(USAGE.contains(&format!("(default {})", DEVNET_PARAMS.difficulty)));
     assert!(USAGE.contains(&format!("(default {DEFAULT_BLOCK_INTERVAL_SECS})")));
     assert!(USAGE.contains(&format!("(default {DEFAULT_GENESIS_TIMESTAMP})")));
-    assert!(USAGE.contains(&format!("Every {DIFFICULTY_PERIOD_BLOCKS} blocks")));
+    assert!(USAGE.contains(&format!("every {DIFFICULTY_HALF_LIFE_BLOCKS} intervals")));
     // The name the mining port answers the full target under when it is told none.
     assert!(USAGE.contains(&format!(
         "answers the full target under: {}\n                        (default)",
@@ -823,13 +823,13 @@ fn the_difficulty_is_fixed_only_when_asked() {
             panic!("{command} parses");
         };
         assert_eq!(
-            adjusted.params.difficulty_period_blocks,
-            Some(DIFFICULTY_PERIOD_BLOCKS)
+            adjusted.params.difficulty_half_life_blocks,
+            Some(DIFFICULTY_HALF_LIFE_BLOCKS)
         );
         let Ok(Command::Run(fixed)) = parse(&[command, "--devnet", "--fixed-difficulty"]) else {
             panic!("{command} --fixed-difficulty parses");
         };
-        assert_eq!(fixed.params.difficulty_period_blocks, None);
+        assert_eq!(fixed.params.difficulty_half_life_blocks, None);
     }
     // It takes no value.
     assert_eq!(

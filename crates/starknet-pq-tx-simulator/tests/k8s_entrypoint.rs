@@ -515,7 +515,7 @@ fn test_the_network_s_block_interval_and_start_difficulty_reach_every_pod() {
     assert_eq!(producer.params.difficulty, 5000);
     assert_eq!(producer.listen, "0.0.0.0:9100".parse().unwrap());
     // A pod's difficulty is adjusted: the entrypoint has no way to fix it.
-    assert_eq!(producer.params.difficulty_period_blocks, Some(60));
+    assert_eq!(producer.params.difficulty_half_life_blocks, Some(60));
     // 141 payments per block of a minute.
     assert_eq!(
         parsed_simulator(&tx_simulator_env).payment_interval,
@@ -571,7 +571,7 @@ fn test_the_network_configuration_sets_twenty_seconds_per_block_without_the_simu
     assert_eq!(tx_simulator.params.network, NetworkId(1));
     assert_eq!(tx_simulator.params.schemes, SchemeSet::all());
     assert_eq!(tx_simulator.params.block_interval_secs, 20);
-    assert_eq!(tx_simulator.params.difficulty_period_blocks, Some(60));
+    assert_eq!(tx_simulator.params.difficulty_half_life_blocks, Some(60));
     assert_eq!(tx_simulator.params.difficulty, 36_000_000);
     assert_eq!(tx_simulator.params.fee_params, DEFAULT_FEE_PARAMS);
     assert_eq!(tx_simulator.api_listen, None);

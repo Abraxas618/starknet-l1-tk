@@ -33,6 +33,8 @@ network:
   # id: "1"
   # # The genesis block's timestamp, in seconds since the Unix epoch, a string: when the
   # # network starts. Choose it once per network (`date +%s`), and keep it on every upgrade.
+  # # Set it: a network that starts on the default, long past, makes a block a second at almost
+  # # no difficulty for weeks.
   # genesisTimestamp: "1762000000"
   # scheme: SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s,SLH-BLAKE2s-128f,SLH-DSA-SHA2-128f
   # blockIntervalSecs: 20
