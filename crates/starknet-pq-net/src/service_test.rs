@@ -533,9 +533,13 @@ async fn a_ban_made_while_dispatching_is_known_before_the_next_dials() {
     };
     assert!(connected.queue(&request()));
     service.peers.insert(PEER, connected);
-    service
-        .node
-        .peer_connected(PEER, addr.ip(), Direction::Outbound, now_secs());
+    service.node.peer_connected(
+        PEER,
+        addr.ip(),
+        Direction::Outbound,
+        ConnectionNonce(1),
+        now_secs(),
+    );
 
     // Another address of that IP, due to be dialed now.
     service

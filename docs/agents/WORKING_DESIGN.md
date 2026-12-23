@@ -638,7 +638,7 @@ validation, execution) is section 4.
 
 **Connection side**, ours, on our transport (one TCP connection, 1.4), once per peer:
 
-- `Handshake(version, network, relay_txs, head, work)`, followed by session authentication (1.2).
+- `Handshake(version, network, relay_txs, head, work, nonce)`, followed by session authentication (1.2).
   - `version`: protocol version. Both sides use the highest version both support (versioned flow registry).
     The node speaks protocol 1. It disconnects a peer that offers no common version.
   - `network`: network ID (testnet, mainnet…). A mismatch → disconnect.
@@ -724,9 +724,17 @@ validation, execution) is section 4.
 
 ### 2.1 Received `Handshake`
 
-1. Wrong `network`, or no common `version` → disconnect.
-2. Otherwise reply with our own `Handshake` and run session authentication. Remember the peer's `relay_txs`.
-3. Peer's `work` > ours → `GetHeaders(locator)` to it (sync, section 3).
+A node sends its `Handshake` as soon as a connection is up, whichever side opened it. Its `nonce` is a random 64-bit
+number the node draws for that connection.
+
+1. The `nonce` is one we sent on a connection we opened → disconnect: we dialed ourselves (as Bitcoin does). The
+   connection we opened ends with it.
+2. Wrong `network`, or no common `version` → disconnect.
+3. Otherwise remember the peer's `relay_txs`.
+4. Peer's `work` > ours → `GetHeaders(locator)` to it (sync, section 3).
+
+A peer whose `Handshake` has not arrived `request_timeout_secs` after its connection came up is disconnected, so
+that a connection that says nothing does not hold a place.
 
 ### 2.2 Received `TxAnnounce(List[tx_hash])` (from any peer)
 
@@ -851,8 +859,8 @@ Who sends what to whom in common situations. Notation:
 #### Connection setup
 
 ```
-P1 ── Handshake(version, network, relay_txs, head, work) ──▶ P2
-P2 ── Handshake(version, network, relay_txs, head, work) ──▶ P1
+P1 ── Handshake(version, network, relay_txs, head, work, nonce) ──▶ P2
+P2 ── Handshake(version, network, relay_txs, head, work, nonce) ──▶ P1
 P1 ⇄ P2  session authentication (hybrid PQ signature, 1.2)
 [both: agree version → register that version's flows]
 [if P2's total work > ours → start sync, section 3]
@@ -1708,6 +1716,7 @@ The actions:
 | Transaction failing a stateless admission check (4.4 step 2) | 16 | *policy* |
 | Wrong network, no common version, or no locator entry on our chain | 3 | *policy* |
 | No `Headers` or `BlockTxHashes` reply within `request_timeout` of the request | 3 | *policy* (3.7) |
+| No `Handshake` within `request_timeout` of the connection | 3 | *policy* (2.1) |
 | A send queue the peer does not read | 3 | *policy* |
 | Announced transaction not delivered within `request_timeout`, or answered `NotFound`: once per tick or reply | 1 | *policy* |
 | A reply to no request: each request message is owed one reply, also after the node gave up on it | 1 | *policy* |
@@ -1721,6 +1730,7 @@ The events that add no points:
 | Block with an unknown parent | Ignore, and `GetHeaders` | section 3 |
 | Timestamp more than `F` ahead of the local clock | Ignore, never penalize | 6.3 |
 | A body not asked for, in a `Bodies` that was | Ignore | 8.7 |
+| A `Handshake` with a `nonce` the node sent on a connection it opened | Disconnect, no points: the address is the node's own | 2.1 |
 
 ### 4.9 Open questions from this section
 

@@ -3153,6 +3153,7 @@ dependencies = [
 name = "starknet-pq-net"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
  "socket2",
  "starknet-pq-authorization-proof",
  "starknet-pq-ledger-core",

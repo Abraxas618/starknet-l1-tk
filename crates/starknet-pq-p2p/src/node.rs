@@ -46,7 +46,7 @@ use crate::transaction::{Amount, Nonce, Transaction};
 use crate::transfer_status::{self, DelayedStatus, DelayedStatusError};
 use crate::tx_execution::TxFailure;
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{Height, NetworkId, PeerId, ProtocolVersion};
+use crate::units::{ConnectionNonce, Height, NetworkId, PeerId, ProtocolVersion};
 use starknet_pq_authorization_proof::ProofVerifier;
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_pow::aux_pow::AuxPowError;
@@ -118,6 +118,11 @@ pub enum DisconnectReason {
     },
     MessageBeforeHandshake,
     DuplicateHandshake,
+    /// No `Handshake` within `request_timeout_secs` of the connection (design §2.1).
+    HandshakeTimedOut,
+    /// The `Handshake` carries a number the node sent on a connection it opened: the node
+    /// reached itself (design §2.1).
+    SelfConnection,
     /// The peer's IP is banned.
     Banned,
     /// A transaction whose authorization does not verify.
@@ -174,7 +179,10 @@ impl DisconnectReason {
         match self {
             // Each minor fault added its own point.
             Self::Banned | Self::RepeatedMinorFaults => 0,
+            // The node reached itself: the address is its own, and no peer is at fault.
+            Self::SelfConnection => 0,
             Self::SyncRequestTimedOut
+            | Self::HandshakeTimedOut
             | Self::SendQueueStalled
             | Self::WrongNetwork { .. }
             | Self::NoCommonVersion { .. }
@@ -1007,8 +1015,16 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     // Events.
 
-    /// The connection to a new peer is up: send our `Handshake` (design §2.1).
-    pub fn peer_connected(&mut self, peer: PeerId, ip: IpAddr, direction: Direction, now: u64) {
+    /// The connection to a new peer is up: send our `Handshake` (design §2.1), which carries
+    /// `connection_nonce`, a random number the caller draws for each connection.
+    pub fn peer_connected(
+        &mut self,
+        peer: PeerId,
+        ip: IpAddr,
+        direction: Direction,
+        connection_nonce: ConnectionNonce,
+        now: u64,
+    ) {
         if self.is_banned(ip, now) {
             self.actions.push(Action::Disconnect {
                 peer,
@@ -1018,7 +1034,13 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
         self.peers.insert(
             peer,
-            Peer::new(ip, direction, self.config.known_inventory_size),
+            Peer::new(
+                ip,
+                direction,
+                connection_nonce,
+                self.config.handshake_deadline(now),
+                self.config.known_inventory_size,
+            ),
         );
         let head = self.chain.head();
         self.send(
@@ -1029,6 +1051,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 relay_txs: self.config.relay_txs,
                 head: head.hash,
                 work: head.total_work,
+                nonce: connection_nonce,
             }),
         );
     }
@@ -1112,6 +1135,17 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             self.disconnect(peer, DisconnectReason::SyncRequestTimedOut, now);
         }
 
+        let mut silent_peers: Vec<PeerId> = self
+            .peers
+            .iter()
+            .filter(|(_, state)| state.is_handshake_overdue(now))
+            .map(|(peer, _)| *peer)
+            .collect();
+        silent_peers.sort();
+        for peer in silent_peers {
+            self.disconnect(peer, DisconnectReason::HandshakeTimedOut, now);
+        }
+
         let timed_out: Vec<TxHash> = self
             .in_flight
             .iter()
@@ -1175,6 +1209,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     fn on_handshake(&mut self, peer: PeerId, handshake: Handshake, now: u64) {
         if self.peers[&peer].is_handshaken() {
             self.disconnect(peer, DisconnectReason::DuplicateHandshake, now);
+            return;
+        }
+        // Only the node knows the numbers it sent, so one that comes back on another
+        // connection came from the node itself. The connection it opened ends with this one.
+        if self.peers.values().any(|state| {
+            state.direction == Direction::Outbound && state.connection_nonce == handshake.nonce
+        }) {
+            self.disconnect(peer, DisconnectReason::SelfConnection, now);
             return;
         }
         if handshake.network != self.config.network {

@@ -9,7 +9,7 @@ use crate::message::Message;
 use crate::recent::RecentSet;
 use crate::storage::StoredHeader;
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{PeerId, ProtocolVersion};
+use crate::units::{ConnectionNonce, PeerId, ProtocolVersion};
 use starknet_pq_pow::aux_pow::AuxPow;
 use starknet_pq_pow::work::Work;
 
@@ -74,6 +74,11 @@ impl ReplyKind {
 pub struct Peer {
     pub ip: IpAddr,
     pub direction: Direction,
+    /// The number in the `Handshake` the node sent the peer.
+    pub connection_nonce: ConnectionNonce,
+    /// Seconds since the Unix epoch by which the peer's `Handshake` must arrive. Read only
+    /// until it does.
+    pub handshake_deadline: u64,
     /// Whether the peer wants transaction announcements (a pool peer). Set by its `Handshake`;
     /// `None` until then.
     pub relay_txs: Option<bool>,
@@ -147,10 +152,20 @@ impl Peer {
         asked
     }
 
-    pub fn new(ip: IpAddr, direction: Direction, inventory_capacity: usize) -> Self {
+    /// A peer whose connection is up, to which the node sends `connection_nonce` and whose
+    /// `Handshake` it waits for until `handshake_deadline`.
+    pub fn new(
+        ip: IpAddr,
+        direction: Direction,
+        connection_nonce: ConnectionNonce,
+        handshake_deadline: u64,
+        inventory_capacity: usize,
+    ) -> Self {
         Self {
             ip,
             direction,
+            connection_nonce,
+            handshake_deadline,
             relay_txs: None,
             version: None,
             claimed_head: None,
@@ -178,6 +193,12 @@ impl Peer {
     /// Whether the peer's `Handshake` was received.
     pub const fn is_handshaken(&self) -> bool {
         self.relay_txs.is_some()
+    }
+
+    /// Whether the peer's `Handshake` has not arrived and its deadline is `now` or earlier. A
+    /// connection that says nothing holds a place another peer could have.
+    pub const fn is_handshake_overdue(&self, now: u64) -> bool {
+        !self.is_handshaken() && self.handshake_deadline <= now
     }
 
     /// Whether the peer keeps a transaction pool: it gets transaction announcements, and blocks

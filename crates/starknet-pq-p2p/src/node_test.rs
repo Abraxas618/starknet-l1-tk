@@ -55,6 +55,10 @@ use starknet_pq_pow::compact_target::CompactTarget;
 pub(super) type TestNode = Node<MemoryStorage, FixedTargetRules>;
 
 pub(super) const NOW: u64 = 1_700_000_000;
+/// The number the node under test sends on every connection of a test.
+const OUR_NONCE: ConnectionNonce = ConnectionNonce(1);
+/// The number the peers of a test send, which the node did not send.
+const PEER_NONCE: ConnectionNonce = ConnectionNonce(2);
 /// The account test blocks pay their reward to.
 pub(super) const PRODUCER: u8 = 200;
 /// The constant block reward of the test rules.
@@ -125,6 +129,7 @@ fn handshake<S: Storage>(node: &Node<S, FixedTargetRules>, relay_txs: bool, work
         relay_txs,
         head: node.head().hash,
         work,
+        nonce: PEER_NONCE,
     })
 }
 
@@ -136,7 +141,7 @@ pub(super) fn connect_with_work<S: Storage>(
     work: Work,
 ) -> Vec<Action> {
     let peer = PeerId(id);
-    node.peer_connected(peer, ip(id), Direction::Outbound, NOW);
+    node.peer_connected(peer, ip(id), Direction::Outbound, OUR_NONCE, NOW);
     node.handle_message(peer, handshake(node, relay_txs, work), NOW);
     node.drain_actions()
 }
@@ -308,7 +313,7 @@ fn a_pool_peer_counts_from_its_relay_handshake_until_disconnect() {
     let mut node = new_node();
     plain_peer(&mut node, 1);
     let peer = PeerId(2);
-    node.peer_connected(peer, ip(2), Direction::Inbound, NOW);
+    node.peer_connected(peer, ip(2), Direction::Inbound, OUR_NONCE, NOW);
     assert!(!node.has_pool_peer());
     node.handle_message(peer, handshake(&node, true, Work::from(2)), NOW);
     assert!(node.has_pool_peer());
@@ -318,16 +323,113 @@ fn a_pool_peer_counts_from_its_relay_handshake_until_disconnect() {
     assert!(node.has_pool_peer());
 }
 
+fn handshake_with_nonce(node: &TestNode, nonce: ConnectionNonce) -> Message {
+    let Message::Handshake(handshake) = handshake(node, true, Work::from(2)) else {
+        unreachable!("a handshake");
+    };
+    Message::Handshake(Handshake { nonce, ..handshake })
+}
+
+#[test]
+fn handshake_with_a_number_sent_on_an_outbound_connection_is_a_self_connection() {
+    let mut node = new_node();
+    node.peer_connected(
+        PeerId(1),
+        ip(1),
+        Direction::Outbound,
+        ConnectionNonce(7),
+        NOW,
+    );
+    node.peer_connected(
+        PeerId(2),
+        ip(2),
+        Direction::Inbound,
+        ConnectionNonce(8),
+        NOW,
+    );
+    node.drain_actions();
+    node.handle_message(
+        PeerId(2),
+        handshake_with_nonce(&node, ConnectionNonce(7)),
+        NOW,
+    );
+    assert_eq!(
+        disconnects(&node.drain_actions()),
+        vec![(PeerId(2), DisconnectReason::SelfConnection)]
+    );
+    // The address is the node's own: no points.
+    assert_eq!(node.score(ip(2), NOW), 0);
+    assert_eq!(
+        node.peer_counts(),
+        PeerCounts {
+            num_inbound: 0,
+            num_outbound: 1
+        }
+    );
+}
+
+/// A number the node sent to a peer that dialed it can come back from that peer's own node,
+/// which is no connection of the node to itself.
+#[test]
+fn handshake_with_a_number_sent_on_an_inbound_connection_is_accepted() {
+    let mut node = new_node();
+    node.peer_connected(
+        PeerId(1),
+        ip(1),
+        Direction::Inbound,
+        ConnectionNonce(7),
+        NOW,
+    );
+    node.peer_connected(
+        PeerId(2),
+        ip(2),
+        Direction::Inbound,
+        ConnectionNonce(8),
+        NOW,
+    );
+    node.drain_actions();
+    node.handle_message(
+        PeerId(2),
+        handshake_with_nonce(&node, ConnectionNonce(7)),
+        NOW,
+    );
+    assert_eq!(disconnects(&node.drain_actions()), vec![]);
+    assert!(node.has_pool_peer());
+}
+
+#[test]
+fn peer_that_sends_no_handshake_is_dropped_at_the_deadline() {
+    let mut node = new_node();
+    let timeout_secs = node.config().request_timeout_secs;
+    let silent_peer = PeerId(1);
+    node.peer_connected(silent_peer, ip(1), Direction::Inbound, OUR_NONCE, NOW);
+    let handshaken_peer = pool_peer(&mut node, 2);
+    node.drain_actions();
+
+    node.tick(NOW + timeout_secs - 1);
+    assert_eq!(disconnects(&node.drain_actions()), vec![]);
+    node.tick(NOW + timeout_secs);
+    assert_eq!(
+        disconnects(&node.drain_actions()),
+        vec![(silent_peer, DisconnectReason::HandshakeTimedOut)]
+    );
+    assert_eq!(node.score(ip(1), NOW + timeout_secs), DISCONNECT_POINTS);
+    // The peer that sent its handshake stays.
+    assert!(node.peer(handshaken_peer).is_some());
+    assert!(node.peer(silent_peer).is_none());
+}
+
 #[test]
 fn handshake_is_sent_first_and_mismatches_disconnect() {
     let mut node = new_node();
-    node.peer_connected(PeerId(1), ip(1), Direction::Inbound, NOW);
+    node.peer_connected(PeerId(1), ip(1), Direction::Inbound, OUR_NONCE, NOW);
     let sent = messages_to(&node.drain_actions(), PeerId(1));
     // The node says the one version it speaks.
     let Message::Handshake(mut expected) = handshake(&node, true, Work::from(2)) else {
         unreachable!("a handshake");
     };
     expected.version = ProtocolVersion::V1;
+    expected.nonce = OUR_NONCE;
     assert_eq!(sent, vec![Message::Handshake(expected)]);
 
     // A message before the handshake.
@@ -337,13 +439,14 @@ fn handshake_is_sent_first_and_mismatches_disconnect() {
         vec![(PeerId(1), DisconnectReason::MessageBeforeHandshake)]
     );
 
-    node.peer_connected(PeerId(2), ip(2), Direction::Inbound, NOW);
+    node.peer_connected(PeerId(2), ip(2), Direction::Inbound, OUR_NONCE, NOW);
     let wrong_network = Message::Handshake(Handshake {
         version: ProtocolVersion::V1,
         network: NetworkId(99),
         relay_txs: true,
         head: node.head().hash,
         work: Work::from(2),
+        nonce: PEER_NONCE,
     });
     node.handle_message(PeerId(2), wrong_network, NOW);
     assert_eq!(
@@ -375,10 +478,11 @@ fn a_peer_of_an_earlier_version_is_refused_and_a_later_one_speaks_this_one() {
             relay_txs: true,
             head: node.head().hash,
             work: Work::from(2),
+            nonce: PEER_NONCE,
         })
     };
     let earlier = PeerId(1);
-    node.peer_connected(earlier, ip(1), Direction::Inbound, NOW);
+    node.peer_connected(earlier, ip(1), Direction::Inbound, OUR_NONCE, NOW);
     node.drain_actions();
     node.handle_message(earlier, says(&node, 0), NOW);
     assert_eq!(
@@ -393,7 +497,7 @@ fn a_peer_of_an_earlier_version_is_refused_and_a_later_one_speaks_this_one() {
     assert_eq!(node.num_peers(), 0);
 
     let later = PeerId(2);
-    node.peer_connected(later, ip(2), Direction::Inbound, NOW);
+    node.peer_connected(later, ip(2), Direction::Inbound, OUR_NONCE, NOW);
     node.drain_actions();
     node.handle_message(later, says(&node, ProtocolVersion::V1.0 + 1), NOW);
     assert_eq!(disconnects(&node.drain_actions()), vec![]);
@@ -406,8 +510,8 @@ fn a_peer_of_an_earlier_version_is_refused_and_a_later_one_speaks_this_one() {
             num_outbound: 0
         }
     );
-    node.peer_connected(PeerId(3), ip(3), Direction::Outbound, NOW);
-    node.peer_connected(PeerId(4), ip(4), Direction::Outbound, NOW);
+    node.peer_connected(PeerId(3), ip(3), Direction::Outbound, OUR_NONCE, NOW);
+    node.peer_connected(PeerId(4), ip(4), Direction::Outbound, OUR_NONCE, NOW);
     node.drain_actions();
     assert_eq!(
         node.peer_counts(),
@@ -831,7 +935,7 @@ fn an_invalid_authorization_bans_the_peer_and_the_next_announcer_is_asked() {
     assert!(node.pool().contains(tx.tx_hash(TEST_NETWORK)));
 
     // A banned address is refused at connection.
-    node.peer_connected(PeerId(9), ip(1), Direction::Inbound, NOW);
+    node.peer_connected(PeerId(9), ip(1), Direction::Inbound, OUR_NONCE, NOW);
     assert_eq!(
         disconnects(&node.drain_actions()),
         vec![(PeerId(9), DisconnectReason::Banned)]
@@ -991,7 +1095,7 @@ fn a_fault_disconnects_its_connection_and_leaves_others_at_the_address() {
     let mut node = new_node();
     let liar = pool_peer(&mut node, 1);
     let honest = PeerId(2);
-    node.peer_connected(honest, ip(1), Direction::Inbound, NOW);
+    node.peer_connected(honest, ip(1), Direction::Inbound, OUR_NONCE, NOW);
     node.handle_message(honest, handshake(&node, true, Work::from(2)), NOW);
     node.drain_actions();
 
@@ -1009,7 +1113,7 @@ fn a_fault_disconnects_its_connection_and_leaves_others_at_the_address() {
     assert_eq!(node.peer_counts().num_inbound, 1);
     // Once gone, it cannot come back until the refusal ends.
     node.peer_disconnected(honest, NOW);
-    node.peer_connected(PeerId(3), ip(1), Direction::Inbound, NOW);
+    node.peer_connected(PeerId(3), ip(1), Direction::Inbound, OUR_NONCE, NOW);
     assert_eq!(
         disconnects(&node.drain_actions()),
         vec![(PeerId(3), DisconnectReason::Banned)]
@@ -1860,7 +1964,7 @@ fn test_requests_for_listed_copies_join_up_to_the_request_limit_and_never_other_
 /// Connects a pool peer that opened the connection itself.
 fn inbound_pool_peer(node: &mut TestNode, id: u64) -> PeerId {
     let peer = PeerId(id);
-    node.peer_connected(peer, ip(id), Direction::Inbound, NOW);
+    node.peer_connected(peer, ip(id), Direction::Inbound, OUR_NONCE, NOW);
     node.handle_message(peer, handshake(node, true, Work::from(2)), NOW);
     node.drain_actions();
     peer
@@ -7346,7 +7450,7 @@ fn node_resuming_a_sync_past_forgotten_headers() -> (
     node.drain_actions();
     let genesis = node.head().hash;
     let peer = PeerId(1);
-    node.peer_connected(peer, ip(1), Direction::Outbound, NOW);
+    node.peer_connected(peer, ip(1), Direction::Outbound, OUR_NONCE, NOW);
     node.handle_message(
         peer,
         Message::Handshake(Handshake {
@@ -7355,6 +7459,7 @@ fn node_resuming_a_sync_past_forgotten_headers() -> (
             relay_txs: true,
             head: genesis,
             work: Work::from(u128::MAX),
+            nonce: PEER_NONCE,
         }),
         NOW,
     );

@@ -5,17 +5,38 @@ use crate::block::test_support::header;
 use crate::storage::BlockStatus;
 use crate::units::Height;
 
+/// A peer whose `Handshake` is due by second 100.
+fn peer(direction: Direction) -> Peer {
+    Peer::new(
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        direction,
+        ConnectionNonce(1),
+        100,
+        4,
+    )
+}
+
 #[test]
 fn peer_starts_unhandshaken_and_idle() {
-    let peer = Peer::new(IpAddr::V4(Ipv4Addr::LOCALHOST), Direction::Inbound, 4);
+    let peer = peer(Direction::Inbound);
     assert!(!peer.is_handshaken());
     assert!(!peer.is_syncing());
     assert_eq!(peer.claimed_work, Work::ZERO);
 }
 
 #[test]
+fn the_handshake_is_overdue_from_its_deadline_and_only_until_it_arrives() {
+    let mut peer = peer(Direction::Inbound);
+    assert!(!peer.is_handshake_overdue(99));
+    assert!(peer.is_handshake_overdue(100));
+    assert!(peer.is_handshake_overdue(101));
+    peer.relay_txs = Some(false);
+    assert!(!peer.is_handshake_overdue(101));
+}
+
+#[test]
 fn a_sync_reply_is_overdue_from_its_deadline_and_only_while_awaited() {
-    let mut peer = Peer::new(IpAddr::V4(Ipv4Addr::LOCALHOST), Direction::Outbound, 4);
+    let mut peer = peer(Direction::Outbound);
     // Nothing is awaited: no deadline counts, whatever the fields hold.
     peer.headers_deadline = 10;
     peer.tx_hashes_deadline = 10;
@@ -48,7 +69,7 @@ fn a_sync_reply_is_overdue_from_its_deadline_and_only_while_awaited() {
 
 #[test]
 fn syncing_covers_every_phase() {
-    let mut peer = Peer::new(IpAddr::V4(Ipv4Addr::LOCALHOST), Direction::Outbound, 4);
+    let mut peer = peer(Direction::Outbound);
     peer.headers_in_flight = true;
     assert!(peer.is_syncing());
     peer.headers_in_flight = false;

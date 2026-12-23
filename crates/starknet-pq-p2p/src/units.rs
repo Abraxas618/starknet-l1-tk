@@ -37,6 +37,23 @@ impl Decode for ProtocolVersion {
     }
 }
 
+/// A random number a node puts in the `Handshake` it sends on one connection. A node that
+/// receives a number it sent on a connection it opened has connected to itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ConnectionNonce(pub u64);
+
+impl Encode for ConnectionNonce {
+    fn encode_to(&self, out: &mut Vec<u8>) {
+        self.0.encode_to(out);
+    }
+}
+
+impl Decode for ConnectionNonce {
+    fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        reader.read_u64().map(Self)
+    }
+}
+
 /// A connected peer, as the transport layer numbers it. Never reused within one process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PeerId(pub u64);

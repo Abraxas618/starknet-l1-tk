@@ -46,7 +46,7 @@ use starknet_pq_p2p::transaction::{
     Action, Amount, Nonce, Transaction, Transfer, Transfers, TxBody,
 };
 use starknet_pq_p2p::tx_list_entry::listed_tx_hashes;
-use starknet_pq_p2p::units::{Height, NetworkId, ProtocolVersion};
+use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, ProtocolVersion};
 use starknet_pq_pow::aux_pow::{AuxPow, AuxPowError, ChainId};
 use starknet_pq_pow::bitcoin_job::BitcoinJob;
 use starknet_pq_pow::work::Work;
@@ -476,6 +476,7 @@ async fn a_burst_of_requests_larger_than_the_send_queue_is_answered_in_full() {
         relay_txs: false,
         head: genesis_hash,
         work: Work::default(),
+        nonce: ConnectionNonce(1),
     });
     write_message(&mut control, &handshake).await.unwrap();
     // Each reply carries the transaction as many times as a request can name it, so the

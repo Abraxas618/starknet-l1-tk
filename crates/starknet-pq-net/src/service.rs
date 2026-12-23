@@ -33,13 +33,13 @@ use starknet_pq_p2p::storage::{AccountRecord, BlockBody, ChainHead, Storage, Sto
 use starknet_pq_p2p::transaction::Transaction;
 use starknet_pq_p2p::transfer_status::{DelayedStatus, DelayedStatusError};
 use starknet_pq_p2p::tx_list_entry::{TxListEntry, listed_tx_hashes};
-use starknet_pq_p2p::units::{Height, NetworkId, PeerId};
+use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, PeerId};
 use starknet_pq_pow::aux_pow::AuxPow;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::framing::{FrameError, encode_frame, read_message};
 use crate::message_stats::{MessageKindStats, MessageStats, NUM_MESSAGE_KINDS};
@@ -1334,6 +1334,16 @@ where
     /// Spawns the tasks of an authenticated peer (a reader, a gate and a writer) and tells the
     /// node.
     fn register(&mut self, link: PeerLink) {
+        // The handshake's number must be one no peer can guess, so without the system's
+        // random numbers there is no connection.
+        let connection_nonce = match getrandom::u64() {
+            Ok(random) => ConnectionNonce(random),
+            Err(error) => {
+                error!(target: "net::service", addr = %link.addr, %error, "no random number for a connection: closing it");
+                self.manager.disconnected(link.addr, now_secs());
+                return;
+            }
+        };
         let peer = PeerId(self.next_peer_id);
         self.next_peer_id += 1;
         let (reader, writer) = link.stream.into_split();
@@ -1382,8 +1392,13 @@ where
             addr: link.addr,
             direction: link.direction,
         });
-        self.node
-            .peer_connected(peer, link.addr.ip(), link.direction, now_secs());
+        self.node.peer_connected(
+            peer,
+            link.addr.ip(),
+            link.direction,
+            connection_nonce,
+            now_secs(),
+        );
     }
 
     /// A reader or writer task ended: the connection is gone.

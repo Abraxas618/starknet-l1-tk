@@ -13,7 +13,7 @@ use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::message::{Handshake, Message};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{NetworkId, ProtocolVersion};
+use starknet_pq_p2p::units::{ConnectionNonce, NetworkId, ProtocolVersion};
 use starknet_pq_pow::work::Work;
 use starknet_pq_proof_verifier::ProofFormat;
 use tokio::net::TcpListener;
@@ -76,6 +76,7 @@ async fn a_node_started_with_a_verifier_asks_a_peer_with_more_work_for_its_prove
         relay_txs: false,
         head: BlockHash::from([7; 32]),
         work: Work::from(u128::MAX),
+        nonce: ConnectionNonce(1),
     };
     write_message(&mut stream, &Message::Handshake(peer_handshake))
         .await

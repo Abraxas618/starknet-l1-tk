@@ -15,6 +15,7 @@ fn sample_handshake() -> Handshake {
         relay_txs: true,
         head: BlockHash::from([3; 32]),
         work: Work::from(1234),
+        nonce: ConnectionNonce(0x0102_0304_0506_0708),
     }
 }
 
@@ -229,7 +230,9 @@ fn the_handshake_flag_is_one_byte_after_the_network() {
     })
     .encode();
     assert_eq!(bytes[1 + 2 + 8], 1);
-    assert_eq!(bytes.len(), 1 + 2 + 8 + 1 + 32 + 32);
+    assert_eq!(bytes.len(), 1 + 2 + 8 + 1 + 32 + 32 + 8);
+    // The connection's number ends the message, little-endian.
+    assert_eq!(bytes[bytes.len() - 8..], [8, 7, 6, 5, 4, 3, 2, 1]);
 }
 
 #[test]

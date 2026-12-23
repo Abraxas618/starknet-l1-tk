@@ -11,6 +11,8 @@ description = "Starknet L1 networking: one TCP connection per peer, the connecti
 workspace = true
 
 [dependencies]
+# The random number a node puts in each connection's handshake.
+getrandom = { version = "0.3.4", default-features = false, features = ["std"] }
 starknet-pq-ledger-core = { path = "../starknet-pq-ledger-core" }
 starknet-pq-authorization-proof = { path = "../starknet-pq-authorization-proof" }
 starknet-pq-p2p = { path = "../starknet-pq-p2p" }

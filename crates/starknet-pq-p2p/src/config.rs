@@ -115,7 +115,9 @@ pub struct NodeConfig {
     /// Records the executor's account cache holds (design §5.2).
     pub account_cache_size: usize,
     /// After this long without a reply, a transaction request moves to the next announcer,
-    /// and a peer that owes headers or transaction lists is disconnected (design §3.7).
+    /// and a peer that owes headers or transaction lists is disconnected (design §3.7). Also
+    /// how long a peer has to send its `Handshake` after its connection comes up (design
+    /// §2.1).
     pub request_timeout_secs: u64,
     /// How long after an inbound peer announced a transaction the node may first ask it for
     /// the transaction; an outbound peer is asked at once (design §2.2 step 3). Zero asks an
@@ -253,6 +255,12 @@ impl NodeConfig {
             });
         }
         Ok(())
+    }
+
+    /// When a peer whose connection came up at `now` is given up on if its `Handshake` has
+    /// not arrived. A local timer, so a time past the last second is the last second.
+    pub(crate) const fn handshake_deadline(&self, now: u64) -> u64 {
+        now.saturating_add(self.request_timeout_secs)
     }
 
     /// When a `GetHeaders` or `GetBlockTxHashes` sent at `now` is given up on.

@@ -11,7 +11,7 @@ use crate::proven_ranges_reply::{
 use crate::range_digests_reply::{MAX_RANGE_DIGESTS_PER_REPLY, RangeDigestsReply};
 use crate::transaction::{MAX_TX_BODY_BYTES, Transaction, TxBody};
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{NetworkId, ProtocolVersion};
+use crate::units::{ConnectionNonce, NetworkId, ProtocolVersion};
 use starknet_pq_authorization_proof::MAX_AUTHORIZATION_PROOF_BYTES;
 use starknet_pq_ledger_core::{
     Decode, DecodeError, Encode, Reader, decode_list, decode_option, encode_list, encode_option,
@@ -60,15 +60,26 @@ pub struct Handshake {
     pub head: BlockHash,
     /// Total work of the sender's chain up to `head`, unverified until its headers are checked.
     pub work: Work,
+    /// A random number of this connection, by which the sender knows a connection to itself.
+    pub nonce: ConnectionNonce,
 }
 
 impl Encode for Handshake {
     fn encode_to(&self, out: &mut Vec<u8>) {
-        self.version.encode_to(out);
-        self.network.encode_to(out);
-        out.push(u8::from(self.relay_txs));
-        self.head.encode_to(out);
-        self.work.encode_to(out);
+        let Self {
+            version,
+            network,
+            relay_txs,
+            head,
+            work,
+            nonce,
+        } = self;
+        version.encode_to(out);
+        network.encode_to(out);
+        out.push(u8::from(*relay_txs));
+        head.encode_to(out);
+        work.encode_to(out);
+        nonce.encode_to(out);
     }
 }
 
@@ -80,6 +91,7 @@ impl Decode for Handshake {
             relay_txs: decode_flag(reader, "Handshake.relay_txs")?,
             head: BlockHash::decode_from(reader)?,
             work: Work::decode_from(reader)?,
+            nonce: ConnectionNonce::decode_from(reader)?,
         })
     }
 }
