@@ -325,7 +325,7 @@ fn killed_producers_come_back_from_disk_and_the_network_converges() {
 fn a_terminated_producer_stops_cleanly_and_continues_on_the_next_run() {
     let directory = TempDir::new().unwrap();
     let data_dir = directory.path().join("producer");
-    let storage = (data_dir.as_path(), StorageEngine::Redb);
+    let storage = (data_dir.as_path(), StorageEngine::default());
     let any_port: SocketAddr = "127.0.0.1:0".parse().unwrap();
 
     let first_run = producer(storage, 0, (any_port, any_port), &[]);

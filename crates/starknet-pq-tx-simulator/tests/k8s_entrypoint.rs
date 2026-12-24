@@ -474,15 +474,15 @@ fn every_node_s_pod_takes_the_storage_engine_and_leaves_the_default_to_the_node(
                 "{words:?}"
             );
         }
-        let words = command_line(&[node, &[("STORAGE_ENGINE", "rocksdb")]].concat()).unwrap();
+        let words = command_line(&[node, &[("STORAGE_ENGINE", "redb")]].concat()).unwrap();
         let flags = words
             .windows(2)
-            .filter(|pair| *pair == ["--storage-engine", "rocksdb"])
+            .filter(|pair| *pair == ["--storage-engine", "redb"])
             .count();
         assert_eq!(flags, 1, "{words:?}");
     }
-    let node = parsed(&[("ROLE", "sync"), ("STORAGE_ENGINE", "rocksdb")]);
-    assert_eq!(node.storage_engine, StorageEngine::RocksDb);
+    let node = parsed(&[("ROLE", "sync"), ("STORAGE_ENGINE", "redb")]);
+    assert_eq!(node.storage_engine, StorageEngine::Redb);
 }
 
 #[test]

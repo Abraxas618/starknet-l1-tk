@@ -144,15 +144,16 @@ rows reuse the space.
 
 ## The storage engine
 
-With `--data-dir DIR` a node keeps its chain in a redb file, `DIR/chain.redb`, or with
-`--storage-engine rocksdb` in a RocksDB directory, `DIR/chain.rocksdb`. RocksDB's writes stay fast
-as the state outgrows memory, and it gives back the space of what the node deletes. The engine is
-each node's own choice: nodes on either follow one chain. Each write of a node is whole or absent
-after a crash on both.
+With `--data-dir DIR` a node keeps its chain in a RocksDB directory, `DIR/chain.rocksdb`, or with
+`--storage-engine redb` in a redb file, `DIR/chain.redb`. RocksDB's writes stay fast as the state
+outgrows memory, and it gives back the space of what the node deletes. The engine is each node's
+own choice: nodes on either follow one chain. Each write of a node is whole or absent after a
+crash on both.
 
 A directory keeps the engine it was started with, and a node started on it with the other refuses
-to run. To change engines, start the node on an empty directory: it syncs the chain from its peers,
-but not the signatures they dropped, so do not do this on the only node that keeps them.
+to run: one that holds a `chain.redb` needs `--storage-engine redb`. To change engines, start the
+node on an empty directory: it syncs the chain from its peers, but not the signatures they dropped,
+so do not do this on the only node that keeps them.
 
 A block that a RocksDB node has stored survives a crash and a power cut (on macOS a crash alone:
 RocksDB does not flush the drive's cache there). If the disk later damages or loses the log of the

@@ -6,9 +6,9 @@ use core::fmt;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StorageEngine {
     /// One file, written by a pure-Rust library.
-    #[default]
     Redb,
     /// A directory of files, written by a C++ library.
+    #[default]
     RocksDb,
 }
 

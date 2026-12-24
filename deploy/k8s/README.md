@@ -25,7 +25,9 @@ the same chain and carry on. On GKE a miner does about 564,000 hashes a second o
 which the node's default starting difficulty, the testnet's, is set for.
 
 **An image that changes the chain or the storage format cannot be rolled out over a running
-devnet**: deploy it with "Start over" under Operate, which says why and what a pod logs.
+devnet**: deploy it with "Start over" under Operate, which says why and what a pod logs. Volumes
+with redb chains, the default before RocksDB, need `STORAGE_ENGINE: redb` in `config.yaml` before
+the update: without it their pods do not start.
 
 ## How the pods find each other
 
@@ -603,8 +605,8 @@ from, and serves them: a node that syncs proven blocks by signatures needs the p
 node with `REPLACE_SIGNATURES` `"false"`, among its `PEERS`, beside the producers, which serve
 the blocks no proof covers yet. A change
 needs a restart of those pods (`--keep-signatures` when false), not "Start over": a node
-goes through the blocks proven before as well, about 8,000 transactions a second. The volumes' redb files
-do not shrink; later rows reuse the space.
+goes through the blocks proven before as well, about 8,000 transactions a second. The file of a
+redb volume does not shrink; later rows reuse the space.
 
 **Workers.** The prover proves nothing itself. Each worker asks for 28 cores and 96 GiB, with a
 limit of 108 GiB, a machine of 32 vCPUs and 128 GB to itself, and can be on a spot machine:
@@ -774,7 +776,7 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   tx-simulator-0`) so it dials the new one. Blocks come faster until the difficulty has taken
   the new miner in, within an hour or two.
 - **Change the storage engine** and keep the chain (`docs/DEVNET.md`, "The storage engine"): set
-  `STORAGE_ENGINE` in `config.yaml` to `rocksdb` or `redb`, the default, and apply, which restarts
+  `STORAGE_ENGINE` in `config.yaml` to `redb` or `rocksdb`, the default, and apply, which restarts
   no pod. Then give the producers and the simulator fresh volumes, one pod at a time, each after the
   one before has caught up with the others:
   ```

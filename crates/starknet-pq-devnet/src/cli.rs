@@ -106,9 +106,9 @@ macro_rules! node_flags {
                         the network starts, from which the difficulty counts the blocks that
                         are due (default 1762000000). A new network sets it to the time now:
                         one that starts on the default mines at almost no difficulty for weeks
-  --storage-engine NAME with --data-dir, the engine of the database in it: redb (default), one
-                        file, or rocksdb, a directory, whose writes stay fast as the chain
-                        grows. A directory keeps the engine it was started with
+  --storage-engine NAME with --data-dir, the engine of the database in it: rocksdb (default), a
+                        directory, whose writes stay fast as the chain grows, or redb, one
+                        file. A directory keeps the engine it was started with
   --metrics-listen ADDR answer GET /metrics on ADDR (ip:port) with the process's figures in
                         the Prometheus text format; without it there is no metrics endpoint.
                         Not authenticated: keep it inside the deployment

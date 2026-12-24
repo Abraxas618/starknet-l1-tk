@@ -640,15 +640,15 @@ fn the_scheme_is_named_as_the_ledger_names_it() {
 }
 
 #[test]
-fn the_storage_engine_is_redb_unless_named_and_needs_a_data_directory() {
+fn the_storage_engine_is_rocksdb_unless_named_and_needs_a_data_directory() {
     for process in ["run", "non-producer"] {
         let engine = |args: &[&str]| match parse(&[&[process], args].concat()) {
             Ok(Command::Run(config)) => Ok(config.storage_engine),
             Ok(Command::Help) => panic!("no help was asked for"),
             Err(error) => Err(error),
         };
-        assert_eq!(engine(&[]), Ok(StorageEngine::Redb));
-        assert_eq!(engine(&["--data-dir", "/data"]), Ok(StorageEngine::Redb));
+        assert_eq!(engine(&[]), Ok(StorageEngine::RocksDb));
+        assert_eq!(engine(&["--data-dir", "/data"]), Ok(StorageEngine::RocksDb));
         for (name, expected) in [
             ("redb", StorageEngine::Redb),
             ("rocksdb", StorageEngine::RocksDb),

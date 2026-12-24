@@ -347,8 +347,8 @@ that are still in memory, have written and deleted with what storage returns.
 ### 2.3 Complexity
 
 `n` is the number of rows in the queue. A block's release phase examines `k` rows (4.1): it releases or
-drops `d` of them and reschedules `s`, with `k = d + s`. A storage read or write is one descent of a
-B-tree: `O(log n)` pages, 4 levels at 10 million rows and 5 at 100 million.
+drops `d` of them and reschedules `s`, with `k = d + s`. The table counts on redb, where a storage read
+or write is one descent of a B-tree: `O(log n)` pages, 4 levels at 10 million rows and 5 at 100 million.
 
 | Operation | Time | Storage writes |
 |---|---|---|
@@ -380,7 +380,7 @@ release (policy reads, credits) is in no number.
 
 - With one release time per block (every account on the same delay), insertions are appended at one place
   and a block takes 5 ms at the median.
-- **Disk.** Size a node by 300 bytes a one-recipient transfer: a queue that grew block by block took 299,
+- **Disk.** Size a node on redb by 300 bytes a one-recipient transfer: a queue that grew block by block took 299,
   against 174 to 203 for one written directly at its steady state. Each further recipient adds 48 bytes to
   the row before the table's overhead. With the one-byte count, the key and row together take
   162 bytes for one recipient and 882 for sixteen. The measurements above predate this change.

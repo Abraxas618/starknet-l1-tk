@@ -384,7 +384,7 @@ async fn a_producer_restarted_while_another_mines_catches_up_and_mines_again() {
     let running_addr = running.handle().local_addr().unwrap();
     let on_disk = DevnetConfig {
         peers: vec![running_addr],
-        ..producer_config((&restarted_dir, StorageEngine::Redb))
+        ..producer_config((&restarted_dir, StorageEngine::default()))
     };
     let first_run = launch(&on_disk).await.unwrap();
     // The second run listens where the first did, for the transaction simulator to dial again.

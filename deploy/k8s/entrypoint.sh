@@ -43,8 +43,8 @@
 #   PEER_DOMAIN       the producers' headless Service (default producers)
 #   PORT              the port every node listens on (default 9000)
 #   DATA_DIR          where the chain and the state are kept (default /data)
-#   STORAGE_ENGINE    (every node) the engine of the database in DATA_DIR, redb or rocksdb.
-#                     Unset: the node's default, redb. A volume keeps the engine it was
+#   STORAGE_ENGINE    (every node) the engine of the database in DATA_DIR, rocksdb or redb.
+#                     Unset: the node's default, rocksdb. A volume keeps the engine it was
 #                     started with.
 #   STATUS_SECS       seconds between status lines (default 30)
 #   METRICS_PORT      the port that answers GET /metrics for Prometheus (default 9464); 0 for
