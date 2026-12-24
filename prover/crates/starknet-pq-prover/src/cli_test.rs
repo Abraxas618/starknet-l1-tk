@@ -6,7 +6,7 @@ use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_p2p::checkpoint_cap::CheckpointCap;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use starknet_pq_proof_verifier::ProofFormat;
 
 use crate::chain_prover::{DEFAULT_RANGES_IN_FLIGHT, DEFAULT_REORG_DEPTH};
@@ -133,7 +133,7 @@ fn test_a_prover_takes_its_own_flags_and_gives_the_rest_to_its_node() {
     expected.max_ranges_in_flight = 1;
     expected.reorg_depth = 10_000;
     expected.devnet.params = ChainParams {
-        network: NetworkId(7),
+        chain_id: ChainId::from_static("DEV_7"),
         ..DEVNET_PARAMS
     };
     expected.devnet.network = NetworkChoice::Devnet;
@@ -144,8 +144,8 @@ fn test_a_prover_takes_its_own_flags_and_gives_the_rest_to_its_node() {
             "--devnet",
             "--range-blocks",
             "1024",
-            "--network",
-            "7",
+            "--chain-id",
+            "DEV_7",
             "--range-signatures",
             "16384",
             "--insecure-test-proofs",

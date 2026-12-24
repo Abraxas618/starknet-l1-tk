@@ -11,7 +11,7 @@
 #
 #   scripts/devnet.sh [N]
 #
-# Environment: BLOCK_INTERVAL_SECS (the block interval the difficulty is adjusted to, default
+# Environment: CHAIN_ID (default SNL1_DEVNET), BLOCK_INTERVAL_SECS (the block interval the difficulty is adjusted to, default
 # 10), DIFFICULTY (expected hashes per block at the start, default 90000000 for one miner; the
 # adjustment corrects it for more), MIN_PRICE and MAX_PRICE (base units per gas),
 # MINERS (default N, one on each producer; 0 makes no blocks;
@@ -47,7 +47,7 @@ if [ -n "$data_dir" ]; then
         echo "$genesis_timestamp" >"$genesis_file"
     fi
 fi
-network_args=(--devnet --network 1 --genesis-timestamp "$genesis_timestamp"
+network_args=(--devnet --chain-id "${CHAIN_ID:-SNL1_DEVNET}" --genesis-timestamp "$genesis_timestamp"
     --difficulty "${DIFFICULTY:-90000000}"
     --block-interval-secs "${BLOCK_INTERVAL_SECS:-10}")
 if [ -n "${MIN_PRICE:-}" ]; then

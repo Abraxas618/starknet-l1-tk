@@ -353,7 +353,7 @@ impl Workload {
         let wallet = Arc::new(Mutex::new(Wallet::new(
             [],
             WalletConfig {
-                network: params.network,
+                chain_id: params.chain_id,
                 // The local rebroadcast timer need never fire on overflow.
                 rebroadcast_after_secs: REBROADCAST_AFTER_INTERVALS
                     .saturating_mul(params.block_interval_secs),

@@ -100,18 +100,21 @@ fn test_transfer_id_binds_the_network_and_triplet_but_the_body_omits_the_network
     expected_bytes.extend(1000_u128.to_le_bytes());
     expected_bytes.push(0); // No metadata.
     assert_eq!(bytes, expected_bytes);
-    let id = payment.tx_hash(NetworkId(42));
+    let id = payment.tx_hash(ChainId::from_static("DEV_42"));
     assert_eq!(
         id.0.to_string(),
-        "4e09eab63a16045698ba5c79a47d5a329ba0edcad17471e600bbbe2c441f0bbd"
+        "97eef29d0b0ea309011ef368ae451af739016574f57e6315132982b4213c6639"
     );
     let other_triplet = body(Action::Transfer {
         triplet_index: TripletIndex::new(1).unwrap(),
         transfers,
     });
     assert_eq!(
-        other_triplet.tx_hash(NetworkId(42)).0.to_string(),
-        "66db1191f691368dab7a240abd534aa230321a9591d75bff0ea6a5ec3258a8cf"
+        other_triplet
+            .tx_hash(ChainId::from_static("DEV_42"))
+            .0
+            .to_string(),
+        "17d6d8f93206541b447ad4f2c6361c4a288a6380ffe96f9d342a81a639b7da6a"
     );
 
     let signature = SigningKey::slh_blake2s_128f(&[1; 48])
@@ -133,7 +136,7 @@ fn test_transfer_id_binds_the_network_and_triplet_but_the_body_omits_the_network
     assert_eq!(
         decoded_tx
             .authorization
-            .verify_signatures(&decoded_tx.tx_hash(NetworkId(43)), enabled),
+            .verify_signatures(&decoded_tx.tx_hash(ChainId::from_static("DEV_43")), enabled),
         Err(RoleListError::InvalidSignature(SignaturePosition::Sender(
             0
         )))
@@ -343,7 +346,7 @@ fn test_two_empty_lists_decode_but_cannot_authorize_an_initial_transfer() {
     assert_eq!(
         transaction
             .authorization
-            .verify_signatures(&payment.tx_hash(NetworkId(42)), enabled),
+            .verify_signatures(&payment.tx_hash(ChainId::from_static("DEV_42")), enabled),
         Ok(())
     );
     assert_eq!(
@@ -492,7 +495,7 @@ fn test_bodies_encode_and_hash_as_the_vectors_say() {
         names,
         [
             "one_transfer",
-            "one_transfer_on_network_2",
+            "one_transfer_on_testnet",
             "one_transfer_with_metadata",
             "one_transfer_with_metadata_of_zeros",
             "sixteen_transfers_by_the_last_row",
@@ -508,14 +511,18 @@ fn test_bodies_encode_and_hash_as_the_vectors_say() {
     let every_scheme = SchemeSet::new(&SignatureScheme::ALL).expect("the schemes, once each");
     for vector in vectors {
         let name = text(&vector["name"]);
-        let network = NetworkId(integer(&vector["network"]));
+        let chain_id = vector["chain_id"]
+            .as_str()
+            .unwrap()
+            .parse::<ChainId>()
+            .unwrap();
         let body = body_of_vector(&vector["body"]);
         let body_encoding = bytes_of_hex(&vector["body_encoding"]);
         let tx_hash = TxHash(digest_of_hex(&vector["tx_hash"]));
         assert_eq!(body.check(every_scheme), Ok(()), "{name}");
         assert_eq!(body.encode(), body_encoding, "{name}");
         assert_eq!(body.encoded_len(), body_encoding.len(), "{name}");
-        assert_eq!(body.tx_hash(network), tx_hash, "{name}");
+        assert_eq!(body.tx_hash(chain_id), tx_hash, "{name}");
         assert_eq!(
             decode_exact::<TxBody>(&body_encoding),
             Ok(body.clone()),
@@ -535,7 +542,7 @@ fn test_bodies_encode_and_hash_as_the_vectors_say() {
             [body_encoding, vec![0, 0]].concat(),
             "{name}"
         );
-        assert_eq!(transaction.tx_hash(network), tx_hash, "{name}");
+        assert_eq!(transaction.tx_hash(chain_id), tx_hash, "{name}");
     }
 }
 
@@ -707,7 +714,7 @@ fn test_signed_transactions_encode_and_verify_as_the_vectors_say() {
             "transfer_signed_by_its_sender",
             "transfer_signed_by_three_owners_and_a_guardian",
             "policy_change_signed_by_the_guardian_alone",
-            "alert_signed_by_a_watcher_on_network_2",
+            "alert_signed_by_a_watcher_on_testnet",
         ]
     );
     let num_signatures: Vec<(usize, usize)> = vectors
@@ -721,11 +728,15 @@ fn test_signed_transactions_encode_and_verify_as_the_vectors_say() {
     let every_scheme = SchemeSet::new(&SignatureScheme::ALL).expect("the schemes, once each");
     for vector in vectors {
         let name = text(&vector["name"]);
-        let network = NetworkId(integer(&vector["network"]));
+        let chain_id = vector["chain_id"]
+            .as_str()
+            .unwrap()
+            .parse::<ChainId>()
+            .unwrap();
         let body = body_of_vector(&vector["body"]);
         let tx_hash = TxHash(digest_of_hex(&vector["tx_hash"]));
         let encoding = bytes_of_hex(&vector["encoding"]);
-        assert_eq!(body.tx_hash(network), tx_hash, "{name}");
+        assert_eq!(body.tx_hash(chain_id), tx_hash, "{name}");
         let transaction = Transaction {
             body,
             authorization: RoleLists::new(
@@ -757,9 +768,10 @@ fn test_signed_transactions_encode_and_verify_as_the_vectors_say() {
             SignaturePosition::Sender(0)
         };
         assert_eq!(
-            transaction
-                .authorization
-                .verify_signatures(&transaction.tx_hash(NetworkId(network.0 + 1)), every_scheme),
+            transaction.authorization.verify_signatures(
+                &transaction.tx_hash(ChainId::from_static("OTHER")),
+                every_scheme
+            ),
             Err(RoleListError::InvalidSignature(first_position)),
             "{name}"
         );

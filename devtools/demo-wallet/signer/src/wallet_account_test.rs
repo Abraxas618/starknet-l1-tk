@@ -1,6 +1,6 @@
 use starknet_pq_devnet_accounts::funded_seed;
 use starknet_pq_ledger_core::{
-    AccountPolicy, Delay, NetworkId, PolicyRef, RoleLists, SchemeSet, SignatureScheme, SigningKey,
+    AccountPolicy, ChainId, Delay, PolicyRef, RoleLists, SchemeSet, SignatureScheme, SigningKey,
     Triplet,
 };
 
@@ -32,8 +32,12 @@ fn test_an_account_is_its_key_alone() {
 #[test]
 fn test_a_funded_account_of_even_index_is_the_devnet_s_key_alone() {
     for scheme in SignatureScheme::ALL {
-        let account = WalletAccount::funded(7, 4, &[scheme]);
-        let key = SigningKey::from_seed(scheme, &funded_seed(7, 4, scheme)).unwrap();
+        let account = WalletAccount::funded(ChainId::from_static("DEV_7"), 4, &[scheme]);
+        let key = SigningKey::from_seed(
+            scheme,
+            &funded_seed(ChainId::from_static("DEV_7"), 4, scheme),
+        )
+        .unwrap();
         assert_eq!(account.address(), key.address());
         assert_eq!(
             account.policy(),
@@ -45,9 +49,10 @@ fn test_a_funded_account_of_even_index_is_the_devnet_s_key_alone() {
 
 #[test]
 fn test_a_funded_account_of_odd_index_has_account_0_as_guardian_and_waits() {
-    let guardian = WalletAccount::funded(7, 0, &[SLH_BLAKE2S]).address();
+    let guardian =
+        WalletAccount::funded(ChainId::from_static("DEV_7"), 0, &[SLH_BLAKE2S]).address();
     for (index, delay) in [(1, Delay::TenMinutes), (3, Delay::ThirtyMinutes)] {
-        let account = WalletAccount::funded(7, index, &[SLH_BLAKE2S]);
+        let account = WalletAccount::funded(ChainId::from_static("DEV_7"), index, &[SLH_BLAKE2S]);
         let policy = PolicyRef::Stored(account.policy());
         assert_eq!(account.guardian(), Some(guardian));
         assert_eq!(
@@ -64,7 +69,7 @@ fn test_a_funded_account_of_odd_index_has_account_0_as_guardian_and_waits() {
 #[test]
 fn test_signs_a_transfer_of_an_odd_account_with_account_0_as_its_guardian() {
     let request = ActionRequest {
-        network: 7,
+        chain_id: ChainId::from_static("DEV_7"),
         nonce: 1,
         price: "2".to_owned(),
         signing_mode: SigningMode::Both,
@@ -80,23 +85,23 @@ fn test_signs_a_transfer_of_an_odd_account_with_account_0_as_its_guardian() {
             allow_self_transfer: false,
         },
     };
-    let odd = WalletAccount::funded(7, 1, &[SLH_BLAKE2S]);
-    let account_0 = WalletAccount::funded(7, 0, &[SLH_BLAKE2S]);
+    let odd = WalletAccount::funded(ChainId::from_static("DEV_7"), 1, &[SLH_BLAKE2S]);
+    let account_0 = WalletAccount::funded(ChainId::from_static("DEV_7"), 0, &[SLH_BLAKE2S]);
     assert_eq!(odd.guardian(), Some(account_0.address()));
     let body = tx_body(odd.address(), &request).unwrap();
     let enabled = SchemeSet::single(SLH_BLAKE2S);
     assert_eq!(body.check(enabled), Ok(()));
-    let network = NetworkId(7);
+    let chain_id = ChainId::from_static("DEV_7");
     let owner_signed = add_signature(
         unsigned_transaction(body),
-        network,
+        chain_id,
         SignerRole::Owner,
         odd.signing_key(),
     )
     .unwrap();
     let co_signed = add_signature(
         owner_signed,
-        network,
+        chain_id,
         SignerRole::Guardian,
         account_0.signing_key(),
     )
@@ -104,7 +109,7 @@ fn test_signs_a_transfer_of_an_odd_account_with_account_0_as_its_guardian() {
     assert_eq!(
         co_signed
             .authorization
-            .verify_signatures(&co_signed.tx_hash(network), enabled),
+            .verify_signatures(&co_signed.tx_hash(chain_id), enabled),
         Ok(())
     );
     assert_eq!(
@@ -123,15 +128,15 @@ fn test_signs_a_transfer_of_an_odd_account_with_account_0_as_its_guardian() {
 
 #[test]
 fn test_gives_the_address_the_browser_build_gives_for_a_funded_account() {
-    // Funded account 450 of network 1 under SLH-BLAKE2s-128s. The wallet's TypeScript test
+    // Funded account 450 of SNL1_DEVNET under SLH-BLAKE2s-128s. The wallet's TypeScript test
     // pins the same address for the WebAssembly build.
     assert_eq!(
         to_hex(
-            WalletAccount::funded(1, 450, &[SLH_BLAKE2S])
+            WalletAccount::funded(ChainId::DEVNET, 450, &[SLH_BLAKE2S])
                 .address()
                 .as_bytes()
         ),
-        "0x9e9e145e840ca3d8bbade52673dad2a9d3c94d7fa82aa5f914acdc8fe35f29dc"
+        "0x0a40eb048967330c505c9b333f96b82fd4a7ca85ccd6211f684d47f96e3bf9ad"
     );
 }
 

@@ -25,7 +25,7 @@ fn head() -> BlockHash {
 
 fn info(role: Role) -> ProcessInfo {
     ProcessInfo {
-        network: NetworkId(7),
+        chain_id: ChainId::from_static("DEV_7"),
         schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
         role,
         difficulty: 75_000_000,
@@ -296,7 +296,7 @@ fn the_info_line_names_every_scheme_of_the_network() {
     assert_eq!(
         info_lines,
         vec![
-            "spq_info{network=\"7\",scheme=\"SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s\",role=\"node\"} 1"
+            "spq_info{chain_id=\"DEV_7\",scheme=\"SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s\",role=\"node\"} 1"
         ]
     );
 }
@@ -305,7 +305,7 @@ fn the_info_line_names_every_scheme_of_the_network() {
 fn a_node_exposes_every_figure_under_its_own_name() {
     let exposition = render(&info(Role::Node), &snapshot(Some(head_header())));
     let mut expected: Vec<String> = [
-        "spq_info{network=\"7\",scheme=\"SLH-BLAKE2s-128s\",role=\"node\"} 1",
+        "spq_info{chain_id=\"DEV_7\",scheme=\"SLH-BLAKE2s-128s\",role=\"node\"} 1",
         "spq_process_start_time_seconds 1794750000",
         "spq_difficulty_hashes 268435455",
         "spq_block_interval_target_seconds 180",
@@ -534,7 +534,7 @@ fn a_miner_exposes_its_role_threads_hashes_proofs_and_polls() {
     // Its info's help names only the label it has.
     assert!(exposition.contains(
         "# HELP spq_info The process's role, miner; always 1. A miner runs no node: it has no \
-         network id or signature scheme.\n"
+         chain ID or signature scheme.\n"
     ));
     // A miner runs no node: nothing of the chain, its peers or its pool.
     assert!(!exposition.contains("spq_chain_"), "{exposition}");

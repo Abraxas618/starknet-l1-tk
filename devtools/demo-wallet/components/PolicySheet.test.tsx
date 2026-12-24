@@ -113,7 +113,7 @@ function sheetProps(
   return {
     api: new NodeApi("https://node.test/v0", node(nodeAccount, options.error)),
     signer: signer as SignerClient,
-    networkId: 1,
+    chainId: "SNL1_DEVNET",
     scheme,
     schemes: [scheme, OTHER_SCHEME],
     timestamp: 1_050,
@@ -336,7 +336,7 @@ describe("PolicySheet", () => {
     const guardians: GuardianWallet = {
       api: props.api, signer: props.signer,
       network: {
-        apiVersion: "1", networkId: 1, genesisHash: ME, schemes: [scheme], txVersions: [1],
+        apiVersion: "1", chainId: "SNL1_DEVNET", genesisHash: ME, schemes: [scheme], txVersions: [1],
         blockIntervalSeconds: 20, maxFutureTimestampSeconds: 60, fundedAccounts: 2,
         feeParams: PARAMS, nodeCommit: undefined,
       },

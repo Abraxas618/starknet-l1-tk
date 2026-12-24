@@ -98,7 +98,7 @@ function sheetProps(
   return {
     api: new NodeApi("https://node.test/v0", node(nodeAccount, options.error)),
     signer: signer as SignerClient,
-    networkId: 1,
+    chainId: "SNL1_DEVNET",
     scheme,
     feeParams: PARAMS,
     timestamp: 2_000,
@@ -133,7 +133,7 @@ describe("AlertSheet", () => {
     expect(screen.getByText(/minimum duration starts/)).toBeTruthy();
     const request = previewAction.mock.calls[0]?.[1];
     expect(request).toEqual({
-      network: 1,
+      chainId: "SNL1_DEVNET",
       nonce: 4,
       price: "1",
       signingMode: "owner",

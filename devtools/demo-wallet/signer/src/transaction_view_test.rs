@@ -4,11 +4,11 @@ use crate::hex_bytes::to_hex;
 use crate::wallet_account::WalletAccount;
 use starknet_pq_ledger_core::transaction::Transaction;
 use starknet_pq_ledger_core::{
-    Action, Delay, Encode, Metadata, NetworkId, RoleLists, SignatureScheme, SigningKey,
-    TripletIndex, TxBody, decode_exact,
+    Action, ChainId, Delay, Encode, Metadata, RoleLists, SignatureScheme, SigningKey, TripletIndex,
+    TxBody, decode_exact,
 };
 
-const NETWORK: NetworkId = NetworkId(45);
+const NETWORK: ChainId = ChainId::from_static("DEV_45");
 const SCHEME: SignatureScheme = SignatureScheme::SlhDsaSha2_128s;
 
 fn account() -> WalletAccount {
@@ -18,7 +18,7 @@ fn account() -> WalletAccount {
 
 fn request(nonce: u64) -> ActionRequest {
     ActionRequest {
-        network: 45,
+        chain_id: ChainId::from_static("DEV_45"),
         nonce,
         price: "3".to_owned(),
         signing_mode: SigningMode::Owner,
@@ -167,7 +167,9 @@ fn test_names_an_alert_and_its_level() {
 
 #[test]
 fn test_displays_a_policy_change_in_full() {
-    let policy = WalletAccount::funded(45, 5, &[SCHEME]).policy().clone();
+    let policy = WalletAccount::funded(NETWORK, 5, &[SCHEME])
+        .policy()
+        .clone();
     let (raw, _) = signed_body(
         TxBody {
             action: Action::ChangePolicy {
@@ -254,7 +256,7 @@ fn test_refuses_bytes_that_are_not_one_transaction() {
 #[test]
 fn test_another_network_changes_the_hash_and_invalidates_the_signature() {
     let (raw, hash) = signed_payment(7);
-    let view = view_transaction(&raw, NetworkId(46)).unwrap();
+    let view = view_transaction(&raw, ChainId::from_static("DEV_46")).unwrap();
     assert_ne!(view.hash, hash);
     assert!(!view.signatures_verify);
 }

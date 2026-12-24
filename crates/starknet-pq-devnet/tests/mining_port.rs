@@ -30,7 +30,7 @@ use starknet_pq_miner::aux_rpc_credentials::AuxRpcCredentials;
 use starknet_pq_miner::hashing_thread::{AuxWork, ExtraNonceRun, HashingThread, StepOutcome};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 use starknet_pq_producer::runner::RunError;
 use tempfile::TempDir;
@@ -46,7 +46,7 @@ fn config(data_dir: Option<PathBuf>, mining_rpc: MiningRpcConfig) -> DevnetConfi
         peers: vec![],
         peer_names: vec![],
         params: ChainParams {
-            network: NetworkId(46),
+            chain_id: ChainId::from_static("DEV_46"),
             difficulty: 100_000,
             fee_params: DEFAULT_FEE_PARAMS,
             schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),

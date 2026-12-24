@@ -34,7 +34,7 @@ fn run_without_flags_is_a_node_that_produces_blocks() {
     assert_eq!(config.network, NetworkChoice::Testnet);
     assert_eq!(config.params.difficulty, 36_000_000);
     assert_eq!(config.params.fee_params, TESTNET_PARAMS.fee_params);
-    assert_eq!(config.params.network, NetworkId(1));
+    assert_eq!(config.params.chain_id, ChainId::TESTNET);
     assert_eq!(config.params.genesis_timestamp, 1_762_000_000);
     assert_eq!(config.params.schemes, SchemeSet::all());
     assert_eq!(config.params.block_interval_secs, 20);
@@ -85,6 +85,16 @@ fn devnet_alone_keeps_the_default_values() {
 }
 
 #[test]
+fn devnets_cannot_use_public_chain_ids() {
+    for id in [ChainId::MAINNET, ChainId::TESTNET] {
+        assert_eq!(
+            parse(&["run", "--devnet", "--chain-id", id.as_str()]),
+            Err(CliError::ReservedChainId(id))
+        );
+    }
+}
+
+#[test]
 fn every_network_rule_needs_devnet() {
     let fee_params = |min_price: u128, max_price: u128| {
         FeeParams::new(GasPrice(min_price), GasPrice(max_price)).unwrap()
@@ -92,9 +102,9 @@ fn every_network_rule_needs_devnet() {
     // Each rule, and what a devnet given it alone starts from.
     let rules: [(&[&str], ChainParams); 8] = [
         (
-            &["--network", "7"],
+            &["--chain-id", "DEV_7"],
             ChainParams {
-                network: NetworkId(7),
+                chain_id: ChainId::from_static("DEV_7"),
                 ..DEVNET_PARAMS
             },
         ),
@@ -150,7 +160,7 @@ fn every_network_rule_needs_devnet() {
     ];
     // A rule that restates its default, and one whose price bounds a devnet would refuse, are
     // refused for the missing flag too.
-    let refused_alone = [&["--network", "1"][..], &["--max-price", "1"]];
+    let refused_alone = [&["--chain-id", "SNL1_DEVNET"][..], &["--max-price", "1"]];
     for process in ["run", "non-producer"] {
         for rule in rules.iter().map(|(rule, _)| *rule).chain(refused_alone) {
             assert_eq!(
@@ -177,21 +187,21 @@ fn every_network_rule_needs_devnet() {
 #[test]
 fn a_missing_devnet_names_the_first_rule_and_leaves_help() {
     assert_eq!(
-        parse(&["run", "--fixed-difficulty", "--network", "7"]),
+        parse(&["run", "--fixed-difficulty", "--chain-id", "DEV_7"]),
         Err(CliError::NeedsDevnet {
             flag: "--fixed-difficulty".to_string()
         })
     );
     assert_eq!(
         CliError::NeedsDevnet {
-            flag: "--network".to_string()
+            flag: "--chain-id".to_string()
         }
         .to_string(),
-        "`--network` sets a rule of the network, which only a development network (--devnet) \
+        "`--chain-id` sets a rule of the network, which only a development network (--devnet) \
          lets you choose"
     );
     assert_eq!(
-        parse(&["run", "--network", "7", "--help"]),
+        parse(&["run", "--chain-id", "DEV_7", "--help"]),
         Ok(Command::Help)
     );
 }
@@ -302,8 +312,8 @@ fn every_flag_applies() {
         "99",
         "--scheme",
         "slh-dsa-sha2-128s",
-        "--network",
-        "42",
+        "--chain-id",
+        "DEV_42",
         "--genesis-timestamp",
         "1800000000",
         "--status-secs",
@@ -334,7 +344,7 @@ fn every_flag_applies() {
             peers: vec![addr("127.0.0.1:9001"), addr("[::1]:9002")],
             peer_names: vec![],
             params: ChainParams {
-                network: NetworkId(42),
+                chain_id: ChainId::from_static("DEV_42"),
                 genesis_timestamp: 1_800_000_000,
                 difficulty: 1000,
                 fee_params: FeeParams::new(GasPrice(7), GasPrice(99)).unwrap(),

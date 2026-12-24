@@ -11,7 +11,7 @@ use starknet_pq_devnet::local_miner::LocalMiner;
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 
 const WAIT: Duration = Duration::from_secs(120);
 
@@ -21,7 +21,7 @@ fn config(produce_blocks: bool, peer_names: Vec<String>) -> DevnetConfig {
         peers: vec![],
         peer_names,
         params: ChainParams {
-            network: NetworkId(47),
+            chain_id: ChainId::from_static("DEV_47"),
             difficulty: 100_000,
             fee_params: DEFAULT_FEE_PARAMS,
             schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),

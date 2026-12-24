@@ -93,7 +93,7 @@ export function guardianWallet(
   async function resolve(address: string, index?: number, at?: string): Promise<ResolvedGuardian> {
     const { inForce: policy, historyWatchers } = (await api.account(address, at)).policyState;
     const threshold = guardianThreshold(policy);
-    const storage = networkKey(network.networkId, network.genesisHash, "guardian-" + address);
+    const storage = networkKey(network.chainId, network.genesisHash, "guardian-" + address);
     const guess = index ?? funded.get(address) ?? loadJson<number>(storage, -1);
     const account = own.find((a) => a.address === address);
     let label = account?.label ?? shortAddress(address);
@@ -103,7 +103,7 @@ export function guardianWallet(
       .map(({ scheme, seed }) => ({ kind: "seed", scheme, seed }));
     if (account) keys.push({ kind: "seed", scheme: account.scheme, seed: account.seed });
     if (hasDemoAccounts(network) && Number.isSafeInteger(guess) && guess >= 0 && guess <= DEMO_ACCOUNTS.last) {
-      const key = fundedKeyRef(network.networkId, network.schemes, guess);
+      const key = fundedKeyRef(network.chainId, network.schemes, guess);
       if ((await signer.loadKey(key)).address === address) {
         label = "Account " + guess;
         keys.push(key);
@@ -129,7 +129,7 @@ function downloadTransaction(
   tx: Pick<SignedAction, "hash" | "raw">,
   kind: "request" | "approval",
 ) {
-  const json = JSON.stringify({ network: network.networkId, genesis: network.genesisHash, raw: tx.raw });
+  const json = JSON.stringify({ chainId: network.chainId, genesis: network.genesisHash, raw: tx.raw });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
   link.download = "guardian-" + kind + "-" + tx.hash.slice(2, 12) + ".json";
@@ -152,10 +152,10 @@ async function readTransaction({ signer, network }: GuardianWallet, file: File) 
   if (typeof data?.raw !== "string" || data.raw.length % 2 !== 0 || !/^0x[0-9a-f]+$/.test(data.raw)) {
     throw new Error("Invalid guardian file.");
   }
-  if (data.network !== network.networkId || data.genesis !== network.genesisHash) {
+  if (data.chainId !== network.chainId || data.genesis !== network.genesisHash) {
     throw new Error("This file belongs to a different network or devnet.");
   }
-  const tx = await signer.decodeTransaction(data.raw, network.networkId);
+  const tx = await signer.decodeTransaction(data.raw, network.chainId);
   if (tx.version !== WALLET_TX_VERSION) throw new Error("Unsupported transaction version.");
   return { tx, raw: data.raw as string };
 }
@@ -339,7 +339,7 @@ export async function prepareSigning(
     },
     async sign(approval) {
       if (!approval) throw new Error("Import the guardian’s approval first.");
-      await verify(await signer.decodeTransaction(approval, guardians.network.networkId));
+      await verify(await signer.decodeTransaction(approval, guardians.network.chainId));
       return signer.signAction(me.key, request, { owners, guardians: [] }, approval);
     },
   };
@@ -369,7 +369,7 @@ export async function reviewRequest(wallet: GuardianWallet, file: File, me: Acti
   const row = (tx.action === "transfer" ? current.transferTriplets : current.changePolicyTriplets)[tripletIndex];
   if (!row?.guardianRequired) throw new Error("This rule does not support guardian approval.");
   const request: ActionRequest = {
-    network: network.networkId,
+    chainId: network.chainId,
     nonce: tx.nonce,
     price: tx.price,
     signingMode: row.ownerThreshold ? "both" : "guardian",

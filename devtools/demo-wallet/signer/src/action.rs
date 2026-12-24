@@ -9,17 +9,21 @@ use starknet_pq_ledger_core::transaction::{
     MAX_RECIPIENTS, Transaction, TxBodyError, check_recipients, total_amount,
 };
 use starknet_pq_ledger_core::{
-    Action, Address, Amount, BalanceError, BoundedVec, Delay, Encode, GasPrice,
-    MAX_GUARDIAN_SIGNATURES, MAX_LOGICAL_KEYS, Metadata, NetworkId, Nonce, OverCapError, PolicyRef,
-    PublicKey, RoleListError, RoleLists, SigningError, SigningKey, TransactionVersion, Transfer,
-    Transfers, TripletIndex, TxBody, balance_after, decode_exact, inclusion_gas,
-    num_new_recipients,
+    Action, Address, Amount, BalanceError, BoundedVec, ChainId, Delay, Encode, GasPrice,
+    MAX_GUARDIAN_SIGNATURES, MAX_LOGICAL_KEYS, Metadata, Nonce, OverCapError, PolicyRef, PublicKey,
+    RoleListError, RoleLists, SigningError, SigningKey, TransactionVersion, Transfer, Transfers,
+    TripletIndex, TxBody, balance_after, decode_exact, inclusion_gas, num_new_recipients,
 };
 
 use crate::decimal_amount::{AmountError, parse_amount};
 use crate::hex_bytes::{HexError, parse_address, parse_digest, to_hex};
 use crate::policy_fields::{PolicyFieldError, policy_from_view, public_key};
 use crate::transaction_view::{KeyView, PolicyView};
+
+fn deserialize_chain_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ChainId, D::Error> {
+    let name = String::deserialize(input)?;
+    name.parse().map_err(serde::de::Error::custom)
+}
 
 /// An action to sign. Amounts and the price per gas are decimal strings in base units.
 /// Addresses use `0x` hex.
@@ -28,7 +32,8 @@ use crate::transaction_view::{KeyView, PolicyView};
 pub struct ActionRequest {
     /// The id of the network the transaction is for, as `spq_getNetwork` gives it. It is part
     /// of what is signed: a node of another network never includes the transaction.
-    pub network: u64,
+    #[serde(deserialize_with = "deserialize_chain_id")]
+    pub chain_id: ChainId,
     /// The nonce the sender's account is at: the transaction uses it.
     pub nonce: u64,
     /// The signed bid per gas.
@@ -575,7 +580,7 @@ fn preview_signers(
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedAction {
-    /// The transaction's hash, `0x` hex: the hash of the network's ID and its body, under the transaction hash's tag.
+    /// The transaction's hash, `0x` hex: the hash of the chain ID and its body, under the transaction hash's tag.
     pub hash: String,
     /// The transaction's canonical encoding, `0x` hex: the body, then the authorization.
     pub raw: String,
@@ -594,7 +599,7 @@ pub fn unsigned_transaction(body: TxBody) -> Transaction {
     }
 }
 
-/// `transaction` with the signature of `key` over its hash on `network` added to the list of
+/// `transaction` with the signature of `key` over its hash on `chain_id` added to the list of
 /// `role`, where the ledger's order of public keys puts it, so that the lists are in the order a
 /// node requires whatever order the keys sign in. The signatures it already carries are kept
 /// as they are: whether they are valid, and whether the keys may sign for the account, is for
@@ -607,7 +612,7 @@ pub fn unsigned_transaction(body: TxBody) -> Transaction {
 /// signs), and [`ActionError::Signing`] when the key cannot sign.
 pub fn add_signature(
     transaction: Transaction,
-    network: NetworkId,
+    chain_id: ChainId,
     role: SignerRole,
     key: &SigningKey,
 ) -> Result<Transaction, ActionError> {
@@ -628,7 +633,7 @@ pub fn add_signature(
     else {
         return Err(ActionError::DuplicateSigner { role });
     };
-    list.insert(position, key.authorize_tx(&body.tx_hash(network))?);
+    list.insert(position, key.authorize_tx(&body.tx_hash(chain_id))?);
     let authorization = RoleLists::new(
         BoundedVec::new(sender).expect(
             "the owner list: as the transaction held it, or below its cap before one was added",
@@ -644,12 +649,12 @@ pub fn add_signature(
     })
 }
 
-/// The encoding of `transaction`, with its hash on `network`: what a wallet submits, or shares
+/// The encoding of `transaction`, with its hash on `chain_id`: what a wallet submits, or shares
 /// with a guardian in another wallet.
-pub fn encode_action(transaction: &Transaction, network: NetworkId) -> SignedAction {
+pub fn encode_action(transaction: &Transaction, chain_id: ChainId) -> SignedAction {
     let raw = transaction.encode();
     SignedAction {
-        hash: to_hex(transaction.body.tx_hash(network).as_bytes()),
+        hash: to_hex(transaction.body.tx_hash(chain_id).as_bytes()),
         raw: to_hex(&raw),
         body_bytes: transaction.body.encoded_len(),
         transaction_bytes: raw.len(),

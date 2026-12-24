@@ -34,7 +34,7 @@ function loadKey(ref: KeyRef): { key: WalletKey; loadMs: number } {
   const started = performance.now();
   const key =
     ref.kind === "funded"
-      ? WalletKey.funded(BigInt(ref.network), ref.index, [...ref.schemes])
+      ? WalletKey.funded(ref.chainId, ref.index, [...ref.schemes])
       : WalletKey.fromSeed(ref.scheme, ref.seed);
   const loadMs = performance.now() - started;
   keys.set(name, key);
@@ -66,19 +66,19 @@ function handle(request: SignerRequest): unknown {
         ...owners.map((ref) => ({ key: loadKey(ref).key, role: "owner" })),
         ...guardians.map((ref) => ({ key: loadKey(ref).key, role: "guardian" })),
       ];
-      const network = BigInt(request.request.network);
+      const chainId = request.request.chainId;
       let signed: Omit<SignedAction, "signingMs">;
       if (request.approval === undefined) {
         if (signers.length === 0) throw new Error("no key signs this action");
         signed = JSON.parse(loadKey(request.key).key.unsignedAction(JSON.stringify(request.request)));
       } else {
         // A guardian's approval of an action it signs alone is the action, signed.
-        const { hash, bodyBytes, transactionBytes }: TransactionView = JSON.parse(decodeTransaction(request.approval, network));
+        const { hash, bodyBytes, transactionBytes }: TransactionView = JSON.parse(decodeTransaction(request.approval, chainId));
         signed = { hash, raw: request.approval, bodyBytes, transactionBytes };
       }
       const started = performance.now();
       for (const { key, role } of signers) {
-        signed = JSON.parse(key.addSignature(signed.raw, network, role));
+        signed = JSON.parse(key.addSignature(signed.raw, chainId, role));
       }
       return { ...signed, signingMs: performance.now() - started };
     }
@@ -100,7 +100,7 @@ function handle(request: SignerRequest): unknown {
       })));
     }
     case "decodeTransaction":
-      return JSON.parse(decodeTransaction(request.raw, BigInt(request.network)));
+      return JSON.parse(decodeTransaction(request.raw, request.chainId));
     case "seedLength":
       return seedLength(request.scheme);
     case "blockGasLimit":

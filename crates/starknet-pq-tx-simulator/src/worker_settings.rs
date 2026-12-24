@@ -52,7 +52,7 @@ impl WorkerSettings {
                 guardian_tag.map_or(index, |tag_byte| (usize::from(tag_byte) << 16) | index);
             let seed = seeds.seed(
                 tag,
-                params.network.0,
+                params.chain_id,
                 simulator_index(instance, key_position),
                 scheme,
             );
@@ -122,8 +122,8 @@ impl WorkerSettings {
             return params.funded_account(account_index(index)).0;
         };
         let input = [
-            params.network.0.to_be_bytes(),
-            simulator_index(instance, index).to_be_bytes(),
+            params.chain_id.as_bytes().as_slice(),
+            simulator_index(instance, index).to_be_bytes().as_slice(),
         ]
         .concat();
         let digest = LedgerHasher::hash(SCHEME_DRAW, &input);

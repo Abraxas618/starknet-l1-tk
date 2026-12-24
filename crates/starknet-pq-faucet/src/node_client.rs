@@ -11,7 +11,7 @@ use starknet_pq_api::rpc_methods::{
 use starknet_pq_json_rpc_client::json_rpc_client::{TransportFailure, exchange};
 use starknet_pq_json_rpc_client::json_rpc_endpoint::{EndpointError, JsonRpcEndpoint};
 use starknet_pq_ledger_core::{
-    Address, Amount, BlockHash, Digest, Encode, FeeParams, GasPrice, NetworkId, Nonce, Transaction,
+    Address, Amount, BlockHash, ChainId, Digest, Encode, FeeParams, GasPrice, Nonce, Transaction,
     TxHash, to_prefixed_hex,
 };
 
@@ -31,8 +31,8 @@ const HEAD_MOVED: i64 = 28;
 /// The network a node is on, as `spq_getNetwork` gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeNetwork {
-    pub network_id: NetworkId,
-    /// With `network_id`, what tells one chain from another.
+    pub chain_id: ChainId,
+    /// With `chain_id`, what tells one chain from another.
     pub genesis_hash: BlockHash,
     /// The target interval between blocks, at least 1.
     pub block_interval_secs: u64,
@@ -272,7 +272,7 @@ fn result_of(body: &[u8]) -> Result<Value, NodeCallError> {
 fn network_of(result: &Value) -> Option<NodeNetwork> {
     let fee_params = &result["fee_params"];
     Some(NodeNetwork {
-        network_id: NetworkId(decimal_of(&result["network_id"])?),
+        chain_id: result["chain_id"].as_str()?.parse().ok()?,
         genesis_hash: BlockHash(digest_of(&result["genesis_hash"])?),
         block_interval_secs: decimal_of(&result["block_interval_seconds"])
             .filter(|&interval_secs| interval_secs > 0)?,

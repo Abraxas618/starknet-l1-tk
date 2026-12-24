@@ -8,7 +8,7 @@ use std::io;
 
 use starknet_pq_ledger_core::{Decode, DecodeError, Encode, Reader, decode_exact};
 use starknet_pq_p2p::message::{MAX_MESSAGE_BYTES, Message};
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Identifies the protocol before either peer reads a message.
@@ -56,18 +56,18 @@ impl From<DecodeError> for FrameError {
 /// The first bytes on a connection, from the side that dialed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preamble {
-    pub network: NetworkId,
+    pub chain_id: ChainId,
 }
 
 impl Preamble {
     /// Encoded size, in bytes.
-    pub const ENCODED_BYTES: usize = 4 + 8;
+    pub const ENCODED_BYTES: usize = 4 + ChainId::ENCODED_BYTES;
 }
 
 impl Encode for Preamble {
     fn encode_to(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&MAGIC);
-        self.network.encode_to(out);
+        self.chain_id.encode_to(out);
     }
 }
 
@@ -81,7 +81,7 @@ impl Decode for Preamble {
             });
         }
         Ok(Self {
-            network: NetworkId::decode_from(reader)?,
+            chain_id: ChainId::decode_from(reader)?,
         })
     }
 }

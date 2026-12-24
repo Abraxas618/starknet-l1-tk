@@ -32,7 +32,7 @@ import { NodeAnswer } from "./NodeAnswer";
 interface AlertSheetProps {
   api: NodeApi;
   signer: SignerClient;
-  networkId: number;
+  chainId: string;
   scheme: string;
   feeParams: FeeParams;
   timestamp: number;
@@ -107,7 +107,7 @@ export function AlertSheet(props: AlertSheetProps) {
       const unavailable = alertFaultUnavailable(fault, read.nonce, nowActive);
       if (unavailable !== undefined) return fail(unavailable);
       const draft = applyAlertFault(fault, built, read.nonce, nowActive);
-      const request = withSender(props.me, actionOf(draft, props.networkId, props.feeParams.minPrice));
+      const request = withSender(props.me, actionOf(draft, props.chainId, props.feeParams.minPrice));
       const plan = await prepareSigning(props, read, request);
       const preview = await plan.preview();
       if (preview.signersPending) return fail("The signing keys are unavailable.");
@@ -330,9 +330,9 @@ function ReviewStep(props: {
   );
 }
 
-function actionOf(draft: AlertDraft, networkId: number, price: string): ActionRequest {
+function actionOf(draft: AlertDraft, chainId: string, price: string): ActionRequest {
   return {
-    network: networkId,
+    chainId,
     nonce: draft.nonce,
     price,
     signingMode: "owner",

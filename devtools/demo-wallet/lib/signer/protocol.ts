@@ -9,7 +9,7 @@ import type { KeyRef } from "../accounts";
 /** What the wallet asks to send: a payment the owner signs from the key's own account. */
 export interface TransferRequest {
   /** The id of the network the transaction is for, from spq_getNetwork: it is part of what is signed. */
-  network: number;
+  chainId: string;
   /** The nonce the sender is at. */
   nonce: number;
   price: string;
@@ -41,7 +41,7 @@ export type ActionKindRequest =
 
 /** What the wallet asks an account to do (the signer crate's `ActionRequest`). */
 export interface ActionRequest {
-  network: number;
+  chainId: string;
   /** The sender's nonce. */
   nonce: number;
   price: string;
@@ -232,7 +232,7 @@ export type SignerRequest =
   | { id: number; op: "encodeInvalidPolicy"; request: ActionRequest }
   | { id: number; op: "checkPolicy"; policy: PolicyView }
   | { id: number; op: "previewAction"; key: KeyRef; request: ActionRequest; context: PreviewContext }
-  | { id: number; op: "decodeTransaction"; raw: string; network: number }
+  | { id: number; op: "decodeTransaction"; raw: string; chainId: string }
   | { id: number; op: "seedLength"; scheme: string }
   | { id: number; op: "blockGasLimit" }
   | { id: number; op: "maxTxGas" };

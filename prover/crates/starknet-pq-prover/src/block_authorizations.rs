@@ -6,7 +6,7 @@ use itertools::zip_eq;
 use starknet_pq_circuit_proofs::TxSignature;
 use starknet_pq_p2p::authorization_record::{AuthorizationRecord, SignerKeys, record_of};
 use starknet_pq_p2p::transaction::Transaction;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 
 use crate::chain_prover::PROVEN_SCHEME;
 
@@ -24,7 +24,7 @@ pub(crate) struct BlockAuthorizations {
 /// whose keys that signed each are `block_signer_keys`, as the node found them when it
 /// executed the block, one per transaction: the caller checks that, and a mismatch panics here.
 pub(crate) fn block_authorizations(
-    network: NetworkId,
+    chain_id: ChainId,
     transactions: &[Transaction],
     block_signer_keys: &[SignerKeys],
 ) -> BlockAuthorizations {
@@ -41,7 +41,7 @@ pub(crate) fn block_authorizations(
     let signatures = zip_eq(transactions, &records)
         .filter(|(_, record)| **record != AuthorizationRecord::NotCovered)
         .flat_map(|(transaction, _)| {
-            let tx_hash = transaction.tx_hash(network);
+            let tx_hash = transaction.tx_hash(chain_id);
             transaction
                 .authorization
                 .entries()

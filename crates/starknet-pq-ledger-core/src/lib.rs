@@ -11,6 +11,7 @@ pub mod account_policy;
 pub mod account_policy_state;
 pub mod authorization;
 pub mod block_time;
+pub mod chain_id;
 pub mod delay;
 pub mod delay_params;
 pub mod delayed_transfer;
@@ -53,6 +54,7 @@ pub use authorization::{
     Signature, SignatureScheme, SigningError, SigningKey,
 };
 pub use block_time::{MAX_BLOCK_TIMESTAMP, due, read_block_timestamp};
+pub use chain_id::{ChainId, InvalidChainIdError};
 pub use delay::Delay;
 pub use delay_params::{DelayParams, DelayParamsError};
 pub use delayed_transfer::{
@@ -74,8 +76,8 @@ pub use quantities::{GasAmount, GasPrice};
 pub use role_lists::{MAX_SIGNATURES, RoleListError, RoleLists, SignaturePosition};
 pub use scheme_set::{SchemeSet, SchemeSetError};
 pub use transaction::{
-    Action, Amount, KeyHash, NetworkId, Nonce, Transaction, TransactionDecodeError,
-    TransactionVersion, Transfer, Transfers, TxBody, TxBodyError, TxHash, UNIT_DECIMALS,
+    Action, Amount, KeyHash, Nonce, Transaction, TransactionDecodeError, TransactionVersion,
+    Transfer, Transfers, TxBody, TxBodyError, TxHash, UNIT_DECIMALS,
 };
 pub use triplet::{MAX_LOGICAL_KEYS, MAX_TRIPLETS, Triplet, TripletError, TripletIndex};
 pub use watcher_alert::{AlertTransitionError, WatcherAlert};

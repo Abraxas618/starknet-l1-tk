@@ -43,7 +43,7 @@ use starknet_pq_p2p::interval_size::IntervalSize;
 use starknet_pq_p2p::node::{ProvenEndProof, ProvenHead};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::{SignatureScheme, Transaction};
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_proof_verifier::{AuthorizationVerifier, ProofFormat};
 use starknet_pq_prover::chain_prover::{ChainProver, PROVEN_SCHEME};
 use starknet_pq_prover::range_policy::RangePolicy;
@@ -73,7 +73,7 @@ const UNPROVEN_SCHEME: SignatureScheme = SignatureScheme::SlhDsaSha2_128f;
 
 fn params() -> ChainParams {
     ChainParams {
-        network: NetworkId(44),
+        chain_id: ChainId::from_static("DEV_44"),
         difficulty: TEST_DIFFICULTY,
         fee_params: DEFAULT_FEE_PARAMS,
         schemes: SchemeSet::new(&[PROVEN_SCHEME, UNPROVEN_SCHEME]).expect("two distinct schemes"),
@@ -179,7 +179,7 @@ fn is_covered(transaction: &Transaction) -> bool {
 
 /// The blocks of the node's chain that hold transactions, in chain order.
 async fn blocks_with_txs(handle: &NodeHandle) -> Vec<BlockWithTxs> {
-    let network = params().network;
+    let chain_id = params().chain_id;
     let head = handle.head().await.unwrap();
     let mut blocks = Vec::new();
     for height in 1..=head.height.0 {
@@ -196,7 +196,7 @@ async fn blocks_with_txs(handle: &NodeHandle) -> Vec<BlockWithTxs> {
             let entries = covered
                 .into_iter()
                 .flat_map(|transaction| {
-                    let tx_hash = transaction.tx_hash(network);
+                    let tx_hash = transaction.tx_hash(chain_id);
                     transaction
                         .authorization
                         .entries()
@@ -330,7 +330,7 @@ async fn a_prover_proves_its_node_s_chain_into_one_chain_proof() {
     };
     let prover = tokio::spawn(
         ChainProver {
-            network: params().network,
+            chain_id: params().chain_id,
             handle: handle.clone(),
             pool,
             policy: RangePolicy {

@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use starknet_pq_p2p::peer::Direction;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use tokio::net::{TcpListener, TcpStream};
 use tracing::warn;
 
@@ -42,7 +42,7 @@ pub enum TransportError {
     Timeout,
     Frame(FrameError),
     /// The preamble named another network.
-    OtherNetwork(NetworkId),
+    OtherNetwork(ChainId),
 }
 
 impl fmt::Display for TransportError {
@@ -51,7 +51,7 @@ impl fmt::Display for TransportError {
             Self::Io(error) => write!(formatter, "i/o: {error}"),
             Self::Timeout => write!(formatter, "timed out"),
             Self::Frame(error) => write!(formatter, "{error}"),
-            Self::OtherNetwork(network) => write!(formatter, "network {}", network.0),
+            Self::OtherNetwork(chain_id) => write!(formatter, "chain {chain_id}"),
         }
     }
 }
@@ -98,22 +98,22 @@ impl SessionAuthenticator for NoSessionAuth {
 /// Opens the connection to `addr` and sends the preamble, within `timeout` in all.
 pub async fn dial(
     addr: SocketAddr,
-    network: NetworkId,
+    chain_id: ChainId,
     timeout: Duration,
 ) -> Result<PeerLink, TransportError> {
-    dial_with(TcpStream::connect(addr), addr, network, timeout).await
+    dial_with(TcpStream::connect(addr), addr, chain_id, timeout).await
 }
 
 async fn dial_with(
     connection: impl Future<Output = io::Result<TcpStream>>,
     addr: SocketAddr,
-    network: NetworkId,
+    chain_id: ChainId,
     timeout: Duration,
 ) -> Result<PeerLink, TransportError> {
     let connect = async {
         let mut stream = connection.await?;
         tune(&stream)?;
-        write_preamble(&mut stream, &Preamble { network }).await?;
+        write_preamble(&mut stream, &Preamble { chain_id }).await?;
         Ok::<PeerLink, TransportError>(PeerLink {
             stream,
             addr,
@@ -140,19 +140,19 @@ pub async fn accept_stream(listener: &TcpListener) -> (TcpStream, SocketAddr) {
 }
 
 /// Reads the preamble of an accepted connection, within `timeout`: the connection of a peer on
-/// `network`, or an error if it names another network, is not ours, or is silent. The caller
+/// `chain_id`, or an error if it names another network, is not ours, or is silent. The caller
 /// has already decided that the address may connect.
 pub async fn accept_peer(
     mut stream: TcpStream,
     addr: SocketAddr,
-    network: NetworkId,
+    chain_id: ChainId,
     timeout: Duration,
 ) -> Result<PeerLink, TransportError> {
     let preamble = tokio::time::timeout(timeout, read_preamble(&mut stream))
         .await
         .map_err(|_| TransportError::Timeout)??;
-    if preamble.network != network {
-        return Err(TransportError::OtherNetwork(preamble.network));
+    if preamble.chain_id != chain_id {
+        return Err(TransportError::OtherNetwork(preamble.chain_id));
     }
     tune(&stream)?;
     Ok(PeerLink {

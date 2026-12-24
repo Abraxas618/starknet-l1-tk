@@ -176,7 +176,7 @@ them (Q-d).
    | A signer, in the registry | The SNL2 account | Its SNL1 key and the key's scheme, and whether it was removed or revoked |
    | A signature, in the registry | Its kind, a release or a NOP; the burn's `burn_seq` or the NOP's SNBL1 nonce; the signer | The signature's hash, and the hash of the SNL2 transaction that posted it |
    | The counters | | The next `burn_seq` and the next SNBL1 nonce |
-   | The config | | SNL1's network ID, the SNBL1's address and the triplet index of its releases (D3, item 2), `price`, F, `min_burn`, k, the registry, and the address it mints and burns through. The registry's config is the bridge's address. Each scheme's signature length is a constant of the registry's code, not a record |
+   | The config | | SNL1's chain ID, the SNBL1's address and the triplet index of its releases (D3, item 2), `price`, F, `min_burn`, k, the registry, and the address it mints and burns through. The registry's config is the bridge's address. Each scheme's signature length is a constant of the registry's code, not a record |
 
 3. **The calls of users and signers.** Views on both contracts give every record above by its key, so a
    restarted signer sends only what is missing.
@@ -281,7 +281,7 @@ items 5, 6 and 8 are new.
    | `transfers` | One: the burn's recipient, its amount minus F | The burn |
    | `metadata` | The burn's `burn_seq`, as 32 bytes, big-endian | The burn |
 
-   SNL1's network ID, from the SNBL2's config, is no field of the body: it goes into the hash that the
+   SNL1's chain ID, from the SNBL2's config, is no field of the body: it goes into the hash that the
    signers sign. The row fixes whether the SNBL1's guardian signs too, how many owner keys sign, and the
    delay of the release (Q-b).
 

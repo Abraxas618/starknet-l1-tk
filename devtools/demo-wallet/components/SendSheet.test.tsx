@@ -110,7 +110,7 @@ function renderSheet(
     <SendSheet
       api={new NodeApi("https://node.test/v0", fetchImpl)}
       signer={signer as SignerClient}
-      networkId={1}
+      chainId="SNL1_DEVNET"
       scheme={scheme}
       schemes={[scheme]}
 
@@ -155,7 +155,7 @@ describe("SendSheet", () => {
     expect(signAction.mock.calls[0]?.[0]).toEqual(me.key);
     expect(signAction.mock.calls[0]?.[1]).toEqual(
       paymentAction({
-        network: 1,
+        chainId: "SNL1_DEVNET",
         nonce: 2,
         price: "1",
         transfers: [{ recipient, amount: "1" }],
@@ -220,7 +220,7 @@ describe("SendSheet", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
     const request = {
-      ...paymentAction({ network: 1, nonce: 2, price: "1", transfers: [{ recipient, amount: "1" }] }),
+      ...paymentAction({ chainId: "SNL1_DEVNET", nonce: 2, price: "1", transfers: [{ recipient, amount: "1" }] }),
       sender: me.address,
     };
     expect(previewAction.mock.calls[0]?.[1]).toEqual(request);
@@ -248,7 +248,7 @@ describe("SendSheet", () => {
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
 
     const withMetadata = paymentAction({
-      network: 1,
+      chainId: "SNL1_DEVNET",
       nonce: 2,
       price: "1",
       transfers: [{ recipient, amount: "1" }],
@@ -412,7 +412,7 @@ describe("SendSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
     expect(signAction.mock.calls[0]?.[1]).toEqual(
-      paymentAction({ network: 1, nonce: 2, price: "1", transfers: [] }),
+      paymentAction({ chainId: "SNL1_DEVNET", nonce: 2, price: "1", transfers: [] }),
     );
   });
 
@@ -476,7 +476,7 @@ describe("SendSheet with the checks off", () => {
     // byte (here 0x0c), went out flipped.
     expect(signAction.mock.calls[0]?.[1]).toEqual(
       paymentAction({
-        network: 1,
+        chainId: "SNL1_DEVNET",
         nonce: 2,
         price: "1",
         transfers: [{ recipient, amount: "1" }],
@@ -500,7 +500,7 @@ describe("SendSheet with the checks off", () => {
     fillAndReview();
     await screen.findByRole("button", { name: "Send unchecked" });
     // The balance read now, 999,893,903, plus 1; not the polled 1,000,000,000.
-    const faulted = { network: 1, nonce: 2, price: "1", transfers: [{ recipient, amount: "999893904" }] };
+    const faulted = { chainId: "SNL1_DEVNET", nonce: 2, price: "1", transfers: [{ recipient, amount: "999893904" }] };
     expect(previewAction.mock.calls[0]?.[1]).toEqual(paymentAction(faulted));
     expect(screen.getByText("0.000000000999893904 STRK")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Send unchecked" }));
@@ -524,7 +524,7 @@ describe("SendSheet with the checks off", () => {
     await screen.findByRole("button", { name: "Send unchecked" });
     expect(previewAction.mock.calls[0]?.[1]).toEqual(
       paymentAction({
-        network: 1,
+        chainId: "SNL1_DEVNET",
         nonce: 2,
         price: "1",
         transfers: [{ recipient, amount: "999893904" }],
@@ -618,14 +618,14 @@ describe("SendSheet with the checks off", () => {
 
 describe("SendSheet on an account with a guardian", () => {
   const guardianAddress = "0x" + "00".repeat(32);
-  const guardianKey = { kind: "funded", network: 1, schemes: [scheme], index: 0 } as const;
+  const guardianKey = { kind: "funded", chainId: "SNL1_DEVNET", schemes: [scheme], index: 0 } as const;
   const guarded: ActiveAccount = {
     label: "Account 501",
     keySlot: { schemeType: 2, publicKey: "0x" + "ab".repeat(32) },
     badge: "501",
     address: "0x" + "01f5".repeat(16),
-    key: { kind: "funded", network: 1, schemes: [scheme], index: 501 },
-    ownerKeys: [{ kind: "funded", network: 1, schemes: [scheme], index: 501 }],
+    key: { kind: "funded", chainId: "SNL1_DEVNET", schemes: [scheme], index: 501 },
+    ownerKeys: [{ kind: "funded", chainId: "SNL1_DEVNET", schemes: [scheme], index: 501 }],
     guardian: { address: guardianAddress, label: "Account 0", keys: [guardianKey] },
   };
   const policy = (publicKey: string, delayLevel: number, guardian: string | null) => ({
@@ -882,7 +882,7 @@ describe("SendSheet on an account that follows a watchtower", () => {
       <SendSheet
         api={new NodeApi("https://node.test/v0", followerNode(watcherDelayLevel, delayLevel))}
         signer={{ previewAction } as SignerClient}
-        networkId={1}
+        chainId="SNL1_DEVNET"
         scheme={scheme}
         schemes={[scheme]}
 

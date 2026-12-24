@@ -36,7 +36,7 @@ use starknet_pq_net::service::NodeHandle;
 use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::node::ProvenEndProof;
 use starknet_pq_p2p::scheme_set::SchemeSet;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_proof_verifier::{AuthorizationVerifier, ProofFormat};
 use starknet_pq_prover::chain_prover::{ChainProver, PROVEN_SCHEME};
 use starknet_pq_prover::range_policy::RangePolicy;
@@ -55,7 +55,7 @@ const PAYMENT_INTERVAL: Duration = Duration::from_secs(2);
 const LEAD: u64 = 3;
 
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(45),
+    chain_id: ChainId::from_static("DEV_45"),
     difficulty: TEST_DIFFICULTY,
     fee_params: DEFAULT_FEE_PARAMS,
     schemes: SchemeSet::single(PROVEN_SCHEME),
@@ -149,7 +149,7 @@ async fn blocks_with_txs(handle: &NodeHandle) -> Vec<(BlockHash, Height, Vec<Aut
             let entries = transactions
                 .iter()
                 .flat_map(|transaction| {
-                    let tx_hash = transaction.tx_hash(PARAMS.network);
+                    let tx_hash = transaction.tx_hash(PARAMS.chain_id);
                     transaction
                         .authorization
                         .entries()
@@ -214,7 +214,7 @@ async fn a_prover_resumes_from_the_chain_proof_it_kept_at_the_range_end_before_a
     let worker = tokio::spawn(async move { run_worker(&worker_config).await });
     let prover = tokio::spawn(
         ChainProver {
-            network: PARAMS.network,
+            chain_id: PARAMS.chain_id,
             handle: handle.clone(),
             pool,
             // One range per block with transactions, each taken once a block is above it.

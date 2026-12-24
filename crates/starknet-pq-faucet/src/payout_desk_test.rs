@@ -1,6 +1,6 @@
 use std::net::Ipv4Addr;
 
-use starknet_pq_ledger_core::{Digest, GasPrice, NetworkId, Nonce, SignatureScheme, SigningKey};
+use starknet_pq_ledger_core::{ChainId, Digest, GasPrice, Nonce, SignatureScheme, SigningKey};
 
 use super::*;
 use crate::{MAX_PAYOUTS_PER_CLIENT, MAX_QUEUED, PAYOUT_INTERVAL_SECS};
@@ -10,7 +10,7 @@ const NOW_SECS: u64 = 5;
 fn desk() -> PayoutDesk {
     let scheme = SignatureScheme::SlhBlake2s128s;
     let key = SigningKey::from_seed(scheme, &vec![1; scheme.seed_bytes()]).unwrap();
-    PayoutDesk::new(faucet(), Payer::new(key, NetworkId(1), GasPrice(1)))
+    PayoutDesk::new(faucet(), Payer::new(key, ChainId::DEVNET, GasPrice(1)))
 }
 
 fn address(number: u32) -> Address {
@@ -135,7 +135,7 @@ fn an_included_payout_is_forgotten_a_day_after_its_request() {
     let Ok(NextStep::Submit(transaction)) = desk.next_step(head(1, 0)) else {
         panic!("a queued payout is submitted");
     };
-    let tx_hash = transaction.tx_hash(NetworkId(1));
+    let tx_hash = transaction.tx_hash(ChainId::DEVNET);
     desk.submitted(tx_hash, SubmitAnswer::Accepted, head(1, 0).hash);
     assert_eq!(
         desk.next_step(head(2, 1)),

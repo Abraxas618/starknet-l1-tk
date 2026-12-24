@@ -7,8 +7,8 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use starknet_pq_ledger_core::domain_tags::{BLOCK_HASH_TAG, TX_HASH_TAG};
 use starknet_pq_ledger_core::{
-    AccountPolicy, BoundedVec, Delay, DelayParams, FeeParams, GasAmount, GasPrice, LogicalKey,
-    MAX_TXS_PER_BLOCK, METADATA_BYTES, Metadata, NetworkId, PublicKey, RoleLists, SignatureScheme,
+    AccountPolicy, BoundedVec, ChainId, Delay, DelayParams, FeeParams, GasAmount, GasPrice,
+    LogicalKey, MAX_TXS_PER_BLOCK, METADATA_BYTES, Metadata, PublicKey, RoleLists, SignatureScheme,
     TransactionVersion, Triplet, TripletIndex,
 };
 use starknet_pq_ledger_core::{Decode, decode_exact};
@@ -429,11 +429,11 @@ fn a_block_lists_its_hashes_and_its_bodies_only_when_asked() {
     let contents = |bodies| BlockContents {
         bodies,
         ..block_contents(vec![TxListEntry {
-            tx_hash: body.tx_hash(NetworkId(1)),
+            tx_hash: body.tx_hash(ChainId::DEVNET),
             keys: RoleLists::from_single_signers(Some(block_key(0xc1)), Some(block_key(0xc2))),
         }])
     };
-    let tx_hash = to_prefixed_hex(body.tx_hash(NetworkId(1)).as_bytes());
+    let tx_hash = to_prefixed_hex(body.tx_hash(ChainId::DEVNET).as_bytes());
     let without = json!({
         "hash": hex_of(0xbb),
         "height": "12",
@@ -764,7 +764,7 @@ fn the_raw_bodies_are_null_and_the_raw_header_is_there_when_the_node_holds_no_bo
     assert_eq!(header_of_raw(&result), header());
     assert_eq!(
         result["tx_entries"][0]["tx_hash"],
-        json!(to_prefixed_hex(body().tx_hash(NetworkId(1)).as_bytes()))
+        json!(to_prefixed_hex(body().tx_hash(ChainId::DEVNET).as_bytes()))
     );
 }
 
@@ -869,7 +869,7 @@ fn block_of(header: BlockHeader, bodies: Vec<TxBody>) -> BlockContents {
     let tx_list = bodies
         .iter()
         .map(|body| TxListEntry {
-            tx_hash: body.tx_hash(NetworkId(1)),
+            tx_hash: body.tx_hash(ChainId::DEVNET),
             keys: RoleLists::from_single_signers(Some(block_key(0xc1)), None),
         })
         .collect();
@@ -935,7 +935,11 @@ fn assert_raw_form_hashes_to_the_decoded_one(result: &Value) {
             json!(to_prefixed_hex(
                 LedgerHasher::hash(
                     TX_HASH_TAG,
-                    &[1u64.to_le_bytes().as_slice(), &bytes_of_hex(raw_body)].concat(),
+                    &[
+                        ChainId::DEVNET.as_bytes().as_slice(),
+                        &bytes_of_hex(raw_body)
+                    ]
+                    .concat(),
                 )
                 .as_bytes()
             ))
@@ -1070,7 +1074,7 @@ const NUMBER_FIELDS: [&str; 14] = [
 
 /// The fields wider than 32 bits that the results of this test hold, none of which is a
 /// number.
-const WIDE_FIELDS: [&str; 23] = [
+const WIDE_FIELDS: [&str; 22] = [
     "amount",
     "balance",
     "block_interval_seconds",
@@ -1086,7 +1090,6 @@ const WIDE_FIELDS: [&str; 23] = [
     "max_price",
     "min_price",
     "max_future_timestamp_seconds",
-    "network_id",
     "nonce",
     "own_due_at",
     "price",
@@ -1100,7 +1103,7 @@ const WIDE_FIELDS: [&str; 23] = [
 fn test_no_result_writes_an_integer_wider_than_32_bits_as_a_json_number() {
     let network = NetworkInfo {
         api_version: API_VERSION,
-        network_id: NetworkId(u64::MAX),
+        chain_id: ChainId::from_static("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
         genesis_hash: BlockHash(Digest([1; 32])),
         schemes: vec![SignatureScheme::SlhBlake2s128s],
         tx_versions: &[1],
@@ -1166,7 +1169,7 @@ fn test_no_result_writes_an_integer_wider_than_32_bits_as_a_json_number() {
             effect: None,
         })]),
         ..block_contents(vec![TxListEntry {
-            tx_hash: body.tx_hash(NetworkId(1)),
+            tx_hash: body.tx_hash(ChainId::DEVNET),
             keys: RoleLists::from_single_signers(Some(block_key(0xc1)), Some(block_key(0xc2))),
         }])
     };

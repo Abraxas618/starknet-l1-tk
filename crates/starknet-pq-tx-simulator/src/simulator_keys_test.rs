@@ -4,7 +4,7 @@ use std::fs;
 use starknet_pq_devnet::chain_params::DEVNET_PARAMS;
 use starknet_pq_devnet::testnet_preset::TESTNET_PARAMS;
 use starknet_pq_devnet_accounts::funded_seed;
-use starknet_pq_ledger_core::{NetworkId, PolicyRef, SignatureScheme, to_prefixed_hex};
+use starknet_pq_ledger_core::{ChainId, PolicyRef, SignatureScheme, to_prefixed_hex};
 use tempfile::tempdir;
 
 use super::*;
@@ -15,7 +15,7 @@ use crate::worker_settings::WorkerSettings;
 /// The key of the account at `position` in the genesis of a devnet of `params`.
 fn funded_key(params: &ChainParams, position: u64) -> AccountKeyFile {
     let (scheme, scheme_index) = params.funded_account(position);
-    let seed = funded_seed(params.network.0, scheme_index, scheme);
+    let seed = funded_seed(params.chain_id, scheme_index, scheme);
     AccountKeyFile::from_seed(scheme, &seed).unwrap()
 }
 
@@ -114,7 +114,7 @@ fn without_a_key_file_the_keys_are_the_public_ones() {
 fn a_source_key_of_another_account_is_refused() {
     // A devnet whose genesis is not the testnet's.
     let devnet = ChainParams {
-        network: NetworkId(46),
+        chain_id: ChainId::from_static("DEV_46"),
         ..DEVNET_PARAMS
     };
     for (network, params) in [

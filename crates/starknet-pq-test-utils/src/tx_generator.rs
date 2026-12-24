@@ -1,7 +1,7 @@
 //! Fake signed transactions, and the account records that fund them.
 
 use starknet_pq_ledger_core::{
-    AccountPolicy, AccountRecord, Action, Address, Amount, GasPrice, NetworkId, Nonce,
+    AccountPolicy, AccountRecord, Action, Address, Amount, ChainId, GasPrice, Nonce,
     SignatureScheme, SigningError, Transaction, TransactionVersion, Transfer, Transfers,
     TripletIndex, TxBody, action_max_cost, inclusion_gas::upper_bound_with_signers,
 };
@@ -15,7 +15,7 @@ pub const MIN_FAKE_PRICE: GasPrice = GasPrice(1);
 pub const MAX_FAKE_PRICE: GasPrice = GasPrice(10);
 
 /// The network every generated action is for (ASCII "FAKE"). No devnet runs on it by default.
-pub const FAKE_NETWORK: NetworkId = NetworkId(0x4641_4B45);
+pub const FAKE_NETWORK: ChainId = ChainId::from_static("FAKE");
 
 /// A signed fake action of the account design, with what a state must hold of its sender for
 /// the action to be valid there.

@@ -73,7 +73,7 @@ function accountRead(address: string) {
 /** A network as `spq_getNetwork` gives it. */
 const network = {
   api_version: "0.2.0",
-  network_id: "1",
+  chain_id: "SNL1_DEVNET",
   genesis_hash: hash,
   schemes: ["slh_blake2s_128s"],
   tx_versions: [1],
@@ -88,7 +88,7 @@ describe("response formats in docs/API.md", () => {
   it("read the network, with null for what a node does not know", () => {
     expect(parseNetwork(network)).toEqual({
       apiVersion: "0.2.0",
-      networkId: 1,
+      chainId: "SNL1_DEVNET",
       genesisHash: hash,
       schemes: ["SLH-BLAKE2s-128s"],
       txVersions: [1],
@@ -154,9 +154,12 @@ describe("response formats in docs/API.md", () => {
     expect(() => parseHead({ ...head, timestamp: 1764750000 })).toThrow(
       "the node's head timestamp is not a whole number in decimal",
     );
-    expect(() => parseNetwork({ ...network, network_id: 1 })).toThrow(
-      "the node's network id is not a whole number in decimal",
-    );
+  });
+
+  it("rejects malformed chain IDs", () => {
+    for (const chain_id of [1, "", "a", "DEV-1", "X".repeat(33)]) {
+      expect(() => parseNetwork({ ...network, chain_id })).toThrow("Invalid chain ID");
+    }
   });
 
   it("refuse a network that lacks a field the node always sends, or holds a malformed one", () => {

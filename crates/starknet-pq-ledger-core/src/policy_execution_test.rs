@@ -1,10 +1,9 @@
 use crate::{
     AccountPolicy, AccountPolicyState, Action, Address, AlertTransitionError, Amount, BalanceError,
-    BoundedVec, CancelCount, Delay, DelayedTransfer, GasAmount, GasPrice, LogicalKey,
-    MAX_BLOCK_TIMESTAMP, NetworkId, Nonce, PreparationError, PreparedAction, PublicKey,
-    ReleaseDecision, RoleLists, SchemeSet, SignatureScheme, SignerError, TransactionVersion,
-    Transfer, Transfers, Triplet, TripletIndex, TxBody, WatcherState, balance_after,
-    prepare_action, release_decision,
+    BoundedVec, CancelCount, ChainId, Delay, DelayedTransfer, GasAmount, GasPrice, LogicalKey,
+    MAX_BLOCK_TIMESTAMP, Nonce, PreparationError, PreparedAction, PublicKey, ReleaseDecision,
+    RoleLists, SchemeSet, SignatureScheme, SignerError, TransactionVersion, Transfer, Transfers,
+    Triplet, TripletIndex, TxBody, WatcherState, balance_after, prepare_action, release_decision,
 };
 
 #[test]
@@ -78,7 +77,7 @@ fn test_an_increase_extends_a_due_entry_from_its_request_time_and_a_change_cance
         unreachable!()
     };
     let entry = DelayedTransfer::new(
-        payment.tx_hash(NetworkId(1)),
+        payment.tx_hash(ChainId::DEVNET),
         payment.sender,
         101,
         CancelCount(1),
@@ -165,7 +164,7 @@ fn test_release_after_activation_only_checks_the_new_watchers() {
         }
     );
     let entry = DelayedTransfer::new(
-        payment.tx_hash(NetworkId(1)),
+        payment.tx_hash(ChainId::DEVNET),
         payment.sender,
         7_220,
         CancelCount(2),

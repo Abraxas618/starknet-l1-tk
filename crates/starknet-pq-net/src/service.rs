@@ -35,7 +35,7 @@ use starknet_pq_p2p::storage::{AccountRecord, BlockBody, ChainHead, Storage, Sto
 use starknet_pq_p2p::transaction::Transaction;
 use starknet_pq_p2p::transfer_status::{DelayedStatus, DelayedStatusError};
 use starknet_pq_p2p::tx_list_entry::{TxListEntry, listed_tx_hashes};
-use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, PeerId, PingNonce};
+use starknet_pq_p2p::units::{ChainId, ConnectionNonce, Height, PeerId, PingNonce};
 use starknet_pq_pow::aux_pow::AuxPow;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -79,7 +79,7 @@ const EVENT_QUEUE: usize = 256;
 pub struct ServiceConfig {
     /// Where to accept peers; `None` for a dial-only node.
     pub listen: Option<SocketAddr>,
-    pub network: NetworkId,
+    pub chain_id: ChainId,
     pub peer_manager: PeerManagerConfig,
     pub dial_timeout: Duration,
     /// How long an accepted connection has to send its preamble.
@@ -96,10 +96,10 @@ pub struct ServiceConfig {
 
 impl ServiceConfig {
     /// Listens on `listen` with default limits, and keeps the addresses the internet routes.
-    pub fn new(network: NetworkId, listen: Option<SocketAddr>) -> Self {
+    pub fn new(chain_id: ChainId, listen: Option<SocketAddr>) -> Self {
         Self {
             listen,
-            network,
+            chain_id,
             peer_manager: PeerManagerConfig::default(),
             dial_timeout: Duration::from_secs(5),
             preamble_timeout: Duration::from_secs(5),
@@ -1306,12 +1306,12 @@ where
         self.dispatch_actions();
         let now = now_secs();
         for (addr, failures) in self.manager.next_dials(now) {
-            let network = self.config.network;
+            let chain_id = self.config.chain_id;
             let timeout = self.config.dial_timeout;
             let authenticator = Arc::clone(&self.authenticator);
             let links_tx = self.links_tx.clone();
             tokio::spawn(async move {
-                let event = match dial(addr, network, timeout).await {
+                let event = match dial(addr, chain_id, timeout).await {
                     Ok(mut link) => match authenticator
                         .authenticate(&mut link.stream, Direction::Outbound)
                         .await
@@ -1352,12 +1352,12 @@ where
             self.manager.disconnected(addr, now);
             return;
         }
-        let network = self.config.network;
+        let chain_id = self.config.chain_id;
         let preamble_timeout = self.config.preamble_timeout;
         let authenticator = Arc::clone(&self.authenticator);
         let links_tx = self.links_tx.clone();
         tokio::spawn(async move {
-            let event = match accept_peer(stream, addr, network, preamble_timeout).await {
+            let event = match accept_peer(stream, addr, chain_id, preamble_timeout).await {
                 Ok(mut link) => match authenticator
                     .authenticate(&mut link.stream, Direction::Inbound)
                     .await

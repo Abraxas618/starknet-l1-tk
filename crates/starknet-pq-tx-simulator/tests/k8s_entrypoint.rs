@@ -30,7 +30,7 @@ use starknet_pq_devnet::rpc_miner_config::{
 use starknet_pq_devnet::testnet_preset::{NetworkChoice, TESTNET_PARAMS};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use starknet_pq_proof_verifier::ProofFormat;
 use starknet_pq_tx_simulator::simulator::SimulatorConfig;
 use starknet_pq_tx_simulator::tx_simulator::TxSimulatorConfig;
@@ -132,7 +132,7 @@ fn a_producer_pod_mines_and_dials_the_producers_before_it() {
     assert_eq!(first.data_dir, Some("/data".into()));
     // The testnet's.
     assert_eq!(first.params, TESTNET_PARAMS);
-    assert_eq!(first.params.network, NetworkId(1));
+    assert_eq!(first.params.chain_id, ChainId::TESTNET);
     assert_eq!(first.params.difficulty, 36_000_000);
     assert_eq!(first.params.schemes, SchemeSet::all());
     assert!(first.relay_txs);
@@ -459,12 +459,12 @@ fn a_pod_without_devnet_joins_the_testnet() {
 }
 
 #[test]
-fn a_network_number_without_devnet_does_not_start() {
-    let words = entrypoint(&[("ROLE", "sync"), ("NETWORK", "7")]).unwrap();
+fn a_chain_id_without_devnet_does_not_start() {
+    let words = entrypoint(&[("ROLE", "sync"), ("CHAIN_ID", "DEV_7")]).unwrap();
     assert_eq!(
         parse_args(words.into_iter().map(Into::into)),
         Err(CliError::NeedsDevnet {
-            flag: "--network".to_string()
+            flag: "--chain-id".to_string()
         })
     );
 }
@@ -482,7 +482,7 @@ fn a_devnet_value_other_than_true_or_false_is_refused() {
 fn test_the_network_s_block_interval_and_start_difficulty_reach_every_pod() {
     let settings = [
         ("DEVNET", "true"),
-        ("NETWORK", "7"),
+        ("CHAIN_ID", "DEV_7"),
         ("GENESIS_TIMESTAMP", "1800000000"),
         ("SCHEME", "SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s"),
         ("BLOCK_INTERVAL_SECS", "60"),
@@ -499,7 +499,7 @@ fn test_the_network_s_block_interval_and_start_difficulty_reach_every_pod() {
     let (producer, tx_simulator) = (parsed(&producer_env), parsed(&tx_simulator_env));
     // All are of the same network.
     assert_eq!(producer.params, tx_simulator.params);
-    assert_eq!(producer.params.network, NetworkId(7));
+    assert_eq!(producer.params.chain_id, ChainId::from_static("DEV_7"));
     assert_eq!(producer.params.genesis_timestamp, 1_800_000_000);
     assert_eq!(
         producer.params.schemes,
@@ -568,7 +568,7 @@ fn test_the_network_configuration_sets_twenty_seconds_per_block_without_the_simu
     tx_simulator_env.extend(entries.iter().copied());
     let tx_simulator = parsed(&tx_simulator_env);
     assert_eq!(tx_simulator.network, NetworkChoice::Devnet);
-    assert_eq!(tx_simulator.params.network, NetworkId(1));
+    assert_eq!(tx_simulator.params.chain_id, ChainId::DEVNET);
     assert_eq!(tx_simulator.params.schemes, SchemeSet::all());
     assert_eq!(tx_simulator.params.block_interval_secs, 20);
     assert_eq!(tx_simulator.params.difficulty_half_life_blocks, Some(60));
@@ -907,7 +907,7 @@ fn a_miner_container_mines_on_the_producer_of_its_pod_for_that_producer() {
     for flag in [
         "--listen",
         "--devnet",
-        "--network",
+        "--chain-id",
         "--data-dir",
         "--peer",
         "--mining-rpc",

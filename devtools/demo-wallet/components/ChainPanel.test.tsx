@@ -18,7 +18,7 @@ const controls = {
   onMode: vi.fn(),
   resolveAccount: vi.fn(),
   api: { forks: vi.fn(), blocks: vi.fn(), blockByHash: async () => undefined, transactionStatus: vi.fn(), account: vi.fn() },
-  networkId: 1, unavailable: new Set<number>(), labelOf: String, onClose: () => {},
+  chainId: "SNL1_DEVNET", unavailable: new Set<number>(), labelOf: String, onClose: () => {},
 };
 
 const head: Head = { hash: "0x" + "22".repeat(32), height: 10, timestamp: 1_000 };
@@ -44,7 +44,7 @@ function expandTransaction(hash: string) {
 }
 
 it("shows live block age and the Explorer average on the latest block button", () => {
-  const props = { head, networkId: 1, onLatest: vi.fn(), health: "ok" as const };
+  const props = { head, chainId: "SNL1_DEVNET", onLatest: vi.fn(), health: "ok" as const };
   const { rerender } = render(<StatusStrip {...props} now={1002000} avgIntervalSecs={undefined} />);
   expect(screen.getByText("2s ago")).toBeTruthy();
   expect(screen.getByText("Avg –")).toBeTruthy();

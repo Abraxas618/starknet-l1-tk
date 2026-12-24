@@ -400,7 +400,7 @@ fn execute_transactions(
         signature_type_totals.add_tx(transaction.signers, outcome.gas, outcome.fee);
         signers.push(tx_signers);
         if let Some(release_time) = outcome.release_time {
-            delayed_requests.push((transaction.body.tx_hash(params.network), release_time));
+            delayed_requests.push((transaction.body.tx_hash(params.chain_id), release_time));
         }
     }
     let block_totals = BlockTotals {

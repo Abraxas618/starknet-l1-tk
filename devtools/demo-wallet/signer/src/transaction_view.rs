@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use starknet_pq_ledger_core::{
-    AccountPolicy, Action, Authorization, NetworkId, PolicyRef, Transaction,
-    TransactionDecodeError, Triplet,
+    AccountPolicy, Action, Authorization, ChainId, PolicyRef, Transaction, TransactionDecodeError,
+    Triplet,
 };
 
 use crate::hex_bytes::to_hex;
@@ -98,10 +98,10 @@ pub struct SignerView {
 /// Reports malformed or trailing bytes and the position of a duplicate or out-of-order signer.
 pub fn view_transaction(
     raw: &[u8],
-    network: NetworkId,
+    chain_id: ChainId,
 ) -> Result<TransactionView, TransactionDecodeError> {
     let tx = Transaction::decode_exact(raw)?;
-    let hash = tx.tx_hash(network);
+    let hash = tx.tx_hash(chain_id);
     let body = &tx.body;
     let auth = &tx.authorization;
     let (action, triplet_index, transfers, proposed_policy, alert_level) = match &body.action {

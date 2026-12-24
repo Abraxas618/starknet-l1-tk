@@ -398,7 +398,7 @@ async fn submit_transaction(
     })?;
     let sender = transaction.body.sender;
     let action = transaction.body.action.policy_action();
-    let network = context.network.network_id;
+    let chain_id = context.network.chain_id;
     let rules = context.node.admission_rules();
     rules
         .check_body(&transaction.body)
@@ -409,7 +409,7 @@ async fn submit_transaction(
         .authorization
         .check_schemes(rules.signature_schemes)
         .map_err(|error| signature_error(action, error))?;
-    let tx_hash = transaction.tx_hash(network);
+    let tx_hash = transaction.tx_hash(chain_id);
     // Admission's checks before the authorization (design §4.4 steps 2 and 4) come first, as
     // the node orders them: they read a few rows in one turn of the service loop, where a
     // signature check takes a permit. A transaction the state refuses, such as one from an

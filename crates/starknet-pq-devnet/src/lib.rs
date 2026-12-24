@@ -6,7 +6,7 @@
 //! network adds around it, none of which belongs in a real block producer:
 //!
 //! - [`chain_params`]: the genesis, `NodeConfig` and consensus rules every producer of a
-//!   devnet derives from its network id, genesis timestamp, block interval, starting difficulty,
+//!   devnet derives from its chain ID, genesis timestamp, block interval, starting difficulty,
 //!   gas price bounds and signature schemes.
 //!   Anyone can derive the keys of the accounts funded at genesis.
 //! - [`difficulty_adjustment`]: every block's target, set by how far the chain is from a schedule

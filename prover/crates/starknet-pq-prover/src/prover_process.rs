@@ -72,7 +72,7 @@ pub async fn run(
     writeln!(out, "proving workers on {}", pool.local_addr())
         .map_err(|error| ProverError::Run(RunError::Io(error)))?;
     let policy = config.policy;
-    let network = config.devnet.params.network;
+    let chain_id = config.devnet.params.chain_id;
     let max_ranges_in_flight = config.max_ranges_in_flight;
     let reorg_depth = config.reorg_depth;
     let extras = RunExtras {
@@ -82,7 +82,7 @@ pub async fn run(
         on_launch: Some(Box::new(move |handle| {
             tokio::spawn(async move {
                 let prover = ChainProver {
-                    network,
+                    chain_id,
                     handle,
                     pool,
                     policy,

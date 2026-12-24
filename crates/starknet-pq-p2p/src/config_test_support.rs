@@ -17,7 +17,7 @@ pub(crate) fn delay_params() -> DelayParams {
 /// state.
 pub(crate) fn config() -> NodeConfig {
     NodeConfig {
-        network: NetworkId(1),
+        chain_id: ChainId::DEVNET,
         relay_txs: true,
         min_version: ProtocolVersion::V1,
         max_version: ProtocolVersion::V1,

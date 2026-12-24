@@ -78,18 +78,18 @@ fn a_scheme_is_named_in_any_case() {
 
 #[test]
 fn a_devnet_key_has_the_address_the_genesis_funds() {
-    // The pins of `funded_keys_have_the_pinned_addresses` in starknet-pq-devnet: network 1,
+    // The pins of `funded_keys_have_the_pinned_addresses` in starknet-pq-devnet: SNL1_DEVNET,
     // account 0 of the scheme.
-    let devnet = ["devnet", "--network", "1", "--scheme-index", "0"];
+    let devnet = ["devnet", "--chain-id", "SNL1_DEVNET", "--scheme-index", "0"];
     let (_, address) = key_and_address(&[&devnet[..], &["--scheme", "SLH-DSA-SHA2-128s"]].concat());
     assert_eq!(
         address,
-        "address 0x226b2db38968ce2e5b653e8595c052f822900ef2e2a043cdf74cbda6b5798006\n"
+        "address 0x379644af45a091c91af86d962cfd8cd593f2508a1c96f4ee7f27adff6f7f985d\n"
     );
     let (_, address) = key_and_address(&devnet);
     assert_eq!(
         address,
-        "address 0x117616b21a68d949f5813f8b7589c46a010a69fcf8786ae3b0fc184ad4563aef\n"
+        "address 0x2a10601f03a0bc715ce1a050d1d9d19f8f06ede5de71bab42b03a9e81ce86288\n"
     );
 }
 
@@ -97,7 +97,7 @@ fn a_devnet_key_has_the_address_the_genesis_funds() {
 fn no_key_is_written_to_a_terminal() {
     for args in [
         &[][..],
-        &["devnet", "--network", "1", "--scheme-index", "0"],
+        &["devnet", "--chain-id", "SNL1_DEVNET", "--scheme-index", "0"],
     ] {
         let refused = keygen(args, "", true);
         let Err(error @ KeygenError::TerminalStdout) = refused.result else {
@@ -128,19 +128,25 @@ fn a_command_line_that_is_not_of_the_usage_is_refused_without_repeating_it() {
         &["--scheme"],
         &["--scheme", "SECRETWORD"],
         &["address", "SECRETWORD"],
-        &["devnet", "--network", "1"],
-        &["devnet", "--network", "SECRETWORD", "--scheme-index", "0"],
-        &["devnet", "--network", "1", "--scheme-index", "-1"],
+        &["devnet", "--chain-id", "SNL1_DEVNET"],
+        &["devnet", "--chain-id", "bad-id", "--scheme-index", "0"],
         &[
             "devnet",
-            "--network",
-            "1",
-            "--network",
-            "2",
+            "--chain-id",
+            "SNL1_DEVNET",
+            "--scheme-index",
+            "-1",
+        ],
+        &[
+            "devnet",
+            "--chain-id",
+            "SNL1_DEVNET",
+            "--chain-id",
+            "SNL1_TESTNET",
             "--scheme-index",
             "0",
         ],
-        &["--network", "1"],
+        &["--chain-id", "SNL1_DEVNET"],
     ] {
         let refused = keygen(args, "", false);
         let Err(error @ KeygenError::Usage) = refused.result else {

@@ -27,7 +27,7 @@ use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use tempfile::TempDir;
 
 /// Expected hashes per block: under two of the miner's batches, so a block takes one thread
@@ -47,7 +47,7 @@ fn config(peers: Vec<SocketAddr>, producer_dir: Option<PathBuf>) -> DevnetConfig
         peers,
         peer_names: vec![],
         params: ChainParams {
-            network: NetworkId(49),
+            chain_id: ChainId::from_static("DEV_49"),
             difficulty: TEST_DIFFICULTY,
             fee_params: DEFAULT_FEE_PARAMS,
             schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),

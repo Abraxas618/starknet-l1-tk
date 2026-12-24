@@ -36,7 +36,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         &mut self,
         transaction: &Transaction,
     ) -> Option<SubmitOutcome> {
-        let tx_hash = transaction.tx_hash(self.config.network);
+        let tx_hash = transaction.tx_hash(self.config.chain_id);
         // As in `admit_submitted`: an exact retry keeps its placement, and a copy with another
         // authorization is judged on its own below.
         if let Some(held) = self.pool.transaction(tx_hash) {
@@ -79,7 +79,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         announce: bool,
         now: u64,
     ) -> SubmitOutcome {
-        let tx_hash = transaction.tx_hash(self.config.network);
+        let tx_hash = transaction.tx_hash(self.config.chain_id);
         let offer = Offer {
             from: None,
             announce,
@@ -113,7 +113,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// The rest of [`Self::admit_submitted`], for a copy judged on its own: its checks, its
     /// authorization and its placement (design §4.4 steps 2 to 5).
     fn admit_offered(&mut self, transaction: Transaction, offer: Offer, now: u64) -> SubmitOutcome {
-        let tx_hash = transaction.tx_hash(self.config.network);
+        let tx_hash = transaction.tx_hash(self.config.chain_id);
         let outcome = match self.check_offered_tx(&transaction) {
             Err(not_admitted) => outcome_not_admitted(not_admitted),
             Ok(()) => self.accept_verified(transaction, offer, now),
@@ -190,7 +190,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .map_err(NotAdmitted::NeverIncludable)?;
         // A copy a pending block lists skips the state checks, since the block may hold its
         // sender's earlier transactions.
-        let entry = TxListEntry::of_transaction(transaction, self.config.network);
+        let entry = TxListEntry::of_transaction(transaction, self.config.chain_id);
         if !self.pending.lists_entry(&entry)
             && let Err(refusal) = self.check_state_and_replacement(transaction, entry.tx_hash)
         {
@@ -264,7 +264,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// Check every signature over the same network-bound digest.
     pub(super) fn authorization_verifies(&mut self, transaction: &Transaction) -> bool {
-        let id = transaction.tx_hash(self.config.network);
+        let id = transaction.tx_hash(self.config.chain_id);
         let key = (id, authorization_digest(transaction));
         if self.valid_signatures.contains(&key) {
             return true;
@@ -293,7 +293,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         offer: Offer,
         now: u64,
     ) -> SubmitOutcome {
-        let entry = TxListEntry::of_transaction(&transaction, self.config.network);
+        let entry = TxListEntry::of_transaction(&transaction, self.config.chain_id);
         let tx_hash = entry.tx_hash;
         // After a reorg a verified copy can restore its own proven entry (§8.7).
         // A reply that arrives after proof sync included it leaves the mark in place.
@@ -304,7 +304,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             }]);
         } else if self.pending.lists_entry(&entry) && !self.storage.has_entry(&entry) {
             // Hold a new copy for validation until its block reaches storage (§4.4 step 3).
-            self.pending.hold(transaction.clone(), self.config.network);
+            self.pending.hold(transaction.clone(), self.config.chain_id);
         }
         // The blocks that waited for it go first: if one of them joins the chain, the
         // transaction is included, and is neither pooled nor announced on its own.
@@ -351,7 +351,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         offer: Offer,
         source: CopySource,
     ) -> Result<(), Refusal> {
-        let tx_hash = transaction.tx_hash(self.config.network);
+        let tx_hash = transaction.tx_hash(self.config.chain_id);
         if source != CopySource::Reauthorized && self.pool.contains(tx_hash) {
             return Ok(());
         }
@@ -391,7 +391,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // The pool now serves this copy. Pending blocks may still need other signers.
         self.pending.unhold(&TxListEntry::of_transaction(
             &transaction,
-            self.config.network,
+            self.config.chain_id,
         ));
         self.pool.insert(
             tx_hash,
@@ -473,7 +473,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if let Some(producer) = &mut self.producer
             && !producer.candidates.is_empty()
         {
-            let entry = TxListEntry::of_transaction(&transaction, self.config.network);
+            let entry = TxListEntry::of_transaction(&transaction, self.config.chain_id);
             if producer.candidates.listed_entries().contains(&entry) {
                 producer.candidate_txs.insert(entry, transaction.clone());
             }
@@ -501,7 +501,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             keys: transaction.authorization.signers(),
         };
         if !self.storage.has_entry(&entry) {
-            self.pending.hold(transaction, self.config.network);
+            self.pending.hold(transaction, self.config.chain_id);
         }
     }
 

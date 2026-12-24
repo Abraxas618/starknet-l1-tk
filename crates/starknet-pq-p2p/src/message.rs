@@ -11,7 +11,7 @@ use crate::proven_ranges_reply::{
 use crate::range_digests_reply::{MAX_RANGE_DIGESTS_PER_REPLY, RangeDigestsReply};
 use crate::transaction::{MAX_TX_BODY_BYTES, Transaction, TxBody};
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{ConnectionNonce, NetworkId, PingNonce, ProtocolVersion};
+use crate::units::{ChainId, ConnectionNonce, PingNonce, ProtocolVersion};
 use starknet_pq_authorization_proof::MAX_AUTHORIZATION_PROOF_BYTES;
 use starknet_pq_discovery::SeenAddress;
 use starknet_pq_ledger_core::{
@@ -55,7 +55,7 @@ pub enum Channel {
 pub struct Handshake {
     /// The highest protocol version the sender supports.
     pub version: ProtocolVersion,
-    pub network: NetworkId,
+    pub chain_id: ChainId,
     /// Whether the sender wants transaction announcements: it keeps a transaction pool (a pool
     /// peer). Not a permission: any peer may send transactions.
     pub relay_txs: bool,
@@ -71,14 +71,14 @@ impl Encode for Handshake {
     fn encode_to(&self, out: &mut Vec<u8>) {
         let Self {
             version,
-            network,
+            chain_id,
             relay_txs,
             head,
             work,
             nonce,
         } = self;
         version.encode_to(out);
-        network.encode_to(out);
+        chain_id.encode_to(out);
         out.push(u8::from(*relay_txs));
         head.encode_to(out);
         work.encode_to(out);
@@ -90,7 +90,7 @@ impl Decode for Handshake {
     fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         Ok(Self {
             version: ProtocolVersion::decode_from(reader)?,
-            network: NetworkId::decode_from(reader)?,
+            chain_id: ChainId::decode_from(reader)?,
             relay_txs: decode_flag(reader, "Handshake.relay_txs")?,
             head: BlockHash::decode_from(reader)?,
             work: Work::decode_from(reader)?,

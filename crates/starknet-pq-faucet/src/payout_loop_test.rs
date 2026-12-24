@@ -4,7 +4,7 @@ use std::sync::{Mutex as StdMutex, mpsc};
 use serde_json::{Value, json};
 use starknet_pq_api::hex_param::from_hex;
 use starknet_pq_ledger_core::{
-    Digest, FeeParams, GasPrice, NetworkId, Nonce, SignatureScheme, SigningKey, decode_exact,
+    ChainId, Digest, FeeParams, GasPrice, Nonce, SignatureScheme, SigningKey, decode_exact,
 };
 
 use super::*;
@@ -12,7 +12,7 @@ use crate::client_address::ClientAddress;
 use crate::node_stub::{NodeStub, StubRequest, error_answer, http_answer, result_answer};
 use crate::{Payer, PayoutState};
 
-const NETWORK: NetworkId = NetworkId(7);
+const CHAIN_ID: ChainId = ChainId::from_static("DEV_7");
 const PAID: Address = Address(Digest([0xab; 32]));
 
 fn hex(byte: u8) -> String {
@@ -24,6 +24,7 @@ struct NodeState {
     head: u8,
     nonce: u64,
     balance: u128,
+    chain_id: ChainId,
     genesis: u8,
     /// The answer to a submission. `None` accepts it.
     submit_answer: Option<String>,
@@ -36,7 +37,7 @@ impl NodeState {
         let head = json!({"hash": hex(self.head), "height": "1"});
         match request.method.as_str() {
             "spq_getNetwork" => result_answer(&json!({
-                "network_id": NETWORK.0.to_string(),
+                "chain_id": self.chain_id.as_str(),
                 "genesis_hash": hex(self.genesis),
                 "block_interval_seconds": "20",
                 "fee_params": {"min_price": "1", "max_price": "9"},
@@ -63,7 +64,7 @@ fn submitted_hash(hex: &str) -> TxHash {
     let bytes = from_hex(hex, 1 << 20).unwrap();
     decode_exact::<Transaction>(&bytes)
         .unwrap()
-        .tx_hash(NETWORK)
+        .tx_hash(CHAIN_ID)
 }
 
 /// A loop on a stub's node, with a payout queued for [`PAID`].
@@ -79,6 +80,7 @@ impl Fixture {
             head: 1,
             nonce: 0,
             balance: u128::MAX,
+            chain_id: CHAIN_ID,
             genesis: 9,
             submit_answer: None,
             status_answer: None,
@@ -90,11 +92,11 @@ impl Fixture {
         let scheme = SignatureScheme::SlhBlake2s128s;
         let key = SigningKey::from_seed(scheme, &vec![1; scheme.seed_bytes()]).unwrap();
         let faucet = key.address();
-        let mut desk = PayoutDesk::new(faucet, Payer::new(key, NETWORK, GasPrice(2)));
+        let mut desk = PayoutDesk::new(faucet, Payer::new(key, CHAIN_ID, GasPrice(2)));
         let client = ClientAddress::Known(IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(desk.request(PAID, client, 0), Ok(PayoutState::Queued));
         let network = NodeNetwork {
-            network_id: NETWORK,
+            chain_id: CHAIN_ID,
             genesis_hash: BlockHash(Digest([9; 32])),
             block_interval_secs: 20,
             fee_params: FeeParams::new(GasPrice(1), GasPrice(9)).unwrap(),
@@ -283,7 +285,18 @@ async fn a_payout_whose_nonce_another_transaction_took_is_paid_anew() {
 }
 
 #[tokio::test]
-async fn ends_when_the_node_is_on_another_chain() {
+async fn refuses_a_different_chain_id_before_submitting_a_payout() {
+    let mut fixture = Fixture::new().await;
+    fixture.set(|node| node.chain_id = ChainId::TESTNET);
+    assert_eq!(
+        fixture.payout_loop.round().await,
+        Err(PayoutLoopError::OtherChain)
+    );
+    assert!(fixture.submissions().is_empty());
+}
+
+#[tokio::test]
+async fn ends_when_the_genesis_hash_changes() {
     let mut fixture = Fixture::new().await;
     fixture.round().await;
     fixture.set(|node| (node.head, node.genesis) = (2, 8));

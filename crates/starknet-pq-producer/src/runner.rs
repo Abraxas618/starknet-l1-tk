@@ -209,7 +209,7 @@ where
     R: ConsensusRules + Clone + Send + 'static,
 {
     let produces = config.producer.is_some();
-    let network = config.network;
+    let chain_id = config.chain_id;
     let mut node = Node::new(config, storage, rules, now_secs())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     // Before the service starts: a handshake handled without the verifier syncs by signatures.
@@ -238,7 +238,7 @@ where
         }
     });
     let chain_watch = Arc::new(Mutex::new(ChainWatch::from_main_chain(stored_chain)));
-    let service_config = ServiceConfig::new(network, Some(run.listen));
+    let service_config = ServiceConfig::new(chain_id, Some(run.listen));
     let (handle, service_task) = start(node, service_config, NoSessionAuth).await?;
     for peer in &run.peers {
         handle.add_static_peer(*peer).await?;
@@ -257,7 +257,7 @@ where
         info!(
             target: "producer::runner",
             %listen,
-            network = network.0,
+            chain_id = %chain_id,
             height = start_head.height.0,
             head = %short(start_head.hash),
             "block producer started"
@@ -266,7 +266,7 @@ where
         info!(
             target: "producer::runner",
             %listen,
-            network = network.0,
+            chain_id = %chain_id,
             height = start_head.height.0,
             head = %short(start_head.hash),
             "started without producing blocks"

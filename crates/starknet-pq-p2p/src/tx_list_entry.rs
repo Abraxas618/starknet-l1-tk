@@ -38,10 +38,10 @@ impl TxListEntry {
     /// Collect the keys of the signatures carried by this copy, without verifying them.
     pub fn of_transaction(
         transaction: &Transaction,
-        network: starknet_pq_ledger_core::NetworkId,
+        chain_id: starknet_pq_ledger_core::ChainId,
     ) -> Self {
         Self {
-            tx_hash: transaction.tx_hash(network),
+            tx_hash: transaction.tx_hash(chain_id),
             keys: transaction.authorization.signers(),
         }
     }

@@ -41,17 +41,17 @@ describe("nextOwnLabel", () => {
 describe("fundedKeyRef", () => {
   it("keeps the complete scheme order and index", () => {
     const schemes = ["SLH-BLAKE2s-128s", "SLH-BLAKE2s-128f"];
-    expect(fundedKeyRef(1, schemes, 511)).toEqual({ kind: "funded", network: 1, schemes, index: 511 });
+    expect(fundedKeyRef("SNL1_DEVNET", schemes, 511)).toEqual({ kind: "funded", chainId: "SNL1_DEVNET", schemes, index: 511 });
   });
 
   it("keeps cache entries separate by network and funded index", () => {
-    const name = (network: number, index: number) => keyName(fundedKeyRef(network, ["SLH-BLAKE2s-128s"], index));
-    expect(name(1, 509)).not.toBe(name(1, 511));
-    expect(name(2, 509)).not.toBe(name(1, 509));
+    const name = (chainId: string, index: number) => keyName(fundedKeyRef(chainId, ["SLH-BLAKE2s-128s"], index));
+    expect(name("SNL1_DEVNET", 509)).not.toBe(name("SNL1_DEVNET", 511));
+    expect(name("SNL1_TESTNET", 509)).not.toBe(name("SNL1_DEVNET", 509));
   });
 
   it("keys the worker cache by scheme and key source", () => {
-    expect(keyName(fundedKeyRef(1, ["SLH-BLAKE2s-128s"], 511))).toBe("funded/1/SLH-BLAKE2s-128s/511");
+    expect(keyName(fundedKeyRef("SNL1_DEVNET", ["SLH-BLAKE2s-128s"], 511))).toBe("funded/SNL1_DEVNET/SLH-BLAKE2s-128s/511");
     expect(keyName({ kind: "seed", scheme: "SLH-DSA-SHA2-128s", seed: "0xab" })).toBe("seed/SLH-DSA-SHA2-128s/0xab");
   });
 });

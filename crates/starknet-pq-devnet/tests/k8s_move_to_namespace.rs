@@ -2,7 +2,7 @@
 //! (`deploy/k8s/move-devnet-to-namespace.sh`), run here against stand-ins for `kubectl` and
 //! `docker` that record how they were called: the old namespace is not touched until the new
 //! network is up and the operator confirms, the address moves on one confirmation and the old
-//! namespace is deleted on another, the two networks never share a number, and a certificate's
+//! namespace is deleted on another, the two networks never share a chain ID, and a certificate's
 //! key is on no command line. No cluster is involved.
 
 #![expect(
@@ -58,10 +58,12 @@ case "$1 $2" in
             exit 1
         fi
         case "$namespace $jsonpath" in
-            old\ *METRICS_PORT*) printf '%s' "${STUB_OLD_METRICS_PORT-9464}"; exit 0 ;;
-            *METRICS_PORT*) printf '%s' "${STUB_NEW_METRICS_PORT-9464}"; exit 0 ;;
+            'old jsonpath={.data.METRICS_PORT}') printf '%s' "${STUB_OLD_METRICS_PORT-9464}" ;;
+            'new jsonpath={.data.METRICS_PORT}') printf '%s' "${STUB_NEW_METRICS_PORT-9464}" ;;
+            'old jsonpath={.data.DEVNET}:{.data.CHAIN_ID}') printf '%s:%s' "${STUB_OLD_DEVNET-true}" "${STUB_OLD_CHAIN_ID-7}" ;;
+            'new jsonpath={.data.DEVNET}:{.data.CHAIN_ID}') printf '%s:%s' "${STUB_NEW_DEVNET-true}" "${STUB_NEW_CHAIN_ID-8}" ;;
+            *) echo "unexpected ConfigMap read: $*" >&2; exit 1 ;;
         esac
-        if [ "$namespace" = old ]; then printf '%s' "${STUB_OLD_NETWORK-7}"; else printf '%s' "${STUB_NEW_NETWORK-8}"; fi
         ;;
     "get secret")
         if [ "$namespace" = new ]; then
@@ -95,8 +97,8 @@ case "$1 $2" in
         echo "spq_chain_height $height"
         ;;
     "apply -k")
-        # Whether the applied manifests carry a development network, and its number.
-        grep -E '^  (DEVNET|NETWORK):' "$3/config.yaml" >>"$STUB_DIR/applied-networks" || true
+        # Whether the applied manifests carry a development network, and its chain ID.
+        grep -E '^  (DEVNET|CHAIN_ID):' "$3/config.yaml" >>"$STUB_DIR/applied-networks" || true
         # And the genesis timestamp.
         grep 'GENESIS_TIMESTAMP:' "$3/config.yaml" >>"$STUB_DIR/applied-genesis" || true
         ;;
@@ -452,7 +454,12 @@ fn a_dry_run_prints_every_change_and_makes_none() {
     );
 
     let root = repository_root();
-    let root = root.display();
+    let root = root.display().to_string();
+    let root = if root.contains(' ') {
+        format!("'{root}'")
+    } else {
+        root
+    };
     let mut expected = vec![
         format!(
             "would run: docker build --build-arg SPQ_NODE_COMMIT={COMMIT} --target node -t {IMAGE} {root}"
@@ -492,7 +499,7 @@ fn a_dry_run_prints_every_change_and_makes_none() {
         "context:        test-context",
         "old namespace:  old, network 7, registry.test/spq-devnet:v0",
         "new namespace:  new, which will be made",
-        "new network:    8, registry.test:5000/team/spq-devnet:v1 and registry.test:5000/team/spq-devnet-tools:v1 (commit abc1234)",
+        "new network:    SNL1_DEV_NEW, registry.test:5000/team/spq-devnet:v1 and registry.test:5000/team/spq-devnet-tools:v1 (commit abc1234)",
         "address:        the reserved address 'spq-api-address' moves with the Ingress",
         "    ingress.networking.k8s.io/api",
         "--dry-run: nothing was changed.",
@@ -509,6 +516,21 @@ fn a_dry_run_prints_every_change_and_makes_none() {
 #[test]
 fn a_namespace_that_is_not_named_or_an_option_out_of_range_is_refused_before_anything_runs() {
     let context = ["--context", "test-context"];
+    let with_chain_id = |id| {
+        [
+            &context[..],
+            &[
+                "--old-namespace",
+                "old",
+                "--new-namespace",
+                "new",
+                "--chain-id",
+                id,
+            ],
+            &BUILD_ARGS,
+        ]
+        .concat()
+    };
     let refusals: Vec<(Vec<&str>, Ingress, &str)> = vec![
         (
             [
@@ -565,32 +587,34 @@ fn a_namespace_that_is_not_named_or_an_option_out_of_range_is_refused_before_any
                     "--old-namespace",
                     "old",
                     "--new-namespace",
-                    "new",
-                    "--network",
-                    "08",
+                    "abcdefghijklmnopqrstuvwx",
                 ],
                 &BUILD_ARGS,
             ]
             .concat(),
             Ingress::None,
-            "--network takes a whole number",
+            "exceeds 32 characters. Supply a shorter name with --chain-id",
+        ),
+        (with_chain_id(""), Ingress::None, "--chain-id needs a value"),
+        (
+            with_chain_id("SNL1-DEV"),
+            Ingress::None,
+            "--chain-id needs a devnet name",
         ),
         (
-            [
-                &context[..],
-                &[
-                    "--old-namespace",
-                    "old",
-                    "--new-namespace",
-                    "new",
-                    "--network",
-                    "1234567890123456789",
-                ],
-                &BUILD_ARGS,
-            ]
-            .concat(),
+            with_chain_id("SNL1_MAINNET"),
             Ingress::None,
-            "--network takes a whole number",
+            "'SNL1_MAINNET' is reserved for a public chain",
+        ),
+        (
+            with_chain_id("SNL1_TESTNET"),
+            Ingress::None,
+            "'SNL1_TESTNET' is reserved for a public chain",
+        ),
+        (
+            with_chain_id("123456789012345678901234567890123"),
+            Ingress::None,
+            "--chain-id needs a devnet name",
         ),
         (
             [
@@ -638,13 +662,13 @@ fn a_namespace_that_is_not_named_or_an_option_out_of_range_is_refused_before_any
                     "--new-namespace",
                     "new",
                     "--resume",
-                    "--network",
+                    "--chain-id",
                     "9",
                 ],
             ]
             .concat(),
             Ingress::None,
-            "--network does not go with --resume",
+            "--chain-id does not go with --resume",
         ),
     ];
     for (args, ingress, reason) in refusals {
@@ -671,10 +695,10 @@ fn both_confirmations_start_the_new_network_move_the_address_and_delete_the_old_
     expected.push(DELETION_OF_THE_OLD_NAMESPACE.to_string());
     assert_eq!(run.changes(), expected);
 
-    // The new network has a number of its own, the old one's plus one.
+    // The new network has a chain ID derived from the namespace.
     assert_eq!(
         run.kept("applied-networks"),
-        "  DEVNET: \"true\"\n  NETWORK: \"8\"\n"
+        "  DEVNET: \"true\"\n  CHAIN_ID: \"SNL1_DEV_NEW\"\n"
     );
     // And a genesis block stamped during the run.
     let applied_genesis = run.kept("applied-genesis");
@@ -699,7 +723,7 @@ fn both_confirmations_start_the_new_network_move_the_address_and_delete_the_old_
             row("", "old", "new"),
             row("namespace", "old", "new"),
             row("image", "registry.test/spq-devnet:v0", IMAGE),
-            row("network", "7", "8"),
+            row("network", "7", "SNL1_DEV_NEW"),
             row("height", "500", "3"),
         ]
     );
@@ -711,7 +735,7 @@ fn both_confirmations_start_the_new_network_move_the_address_and_delete_the_old_
     );
     assert!(
         run.stdout.ends_with(&format!(
-            "done: new runs {IMAGE} and {TOOLS_IMAGE} as network 8, and old is gone.\n"
+            "done: new runs {IMAGE} and {TOOLS_IMAGE} as network SNL1_DEV_NEW, and old is gone.\n"
         )),
         "{}",
         run.stdout
@@ -773,7 +797,7 @@ fn a_new_network_that_does_not_come_up_leaves_the_old_one_untouched() {
     assert_eq!(changes_to_the_old_namespace(&run), Vec::<&str>::new());
     assert!(
         run.stderr.ends_with(
-            "old was not touched. To look again later: the same command with --resume. To \
+            "old was not touched. To look again later: rerun with --resume and omit --chain-id. To \
              remove the new network: kubectl --context test-context delete namespace new\n\
              FAIL  wait until the pods of producer are ready\n"
         ),
@@ -897,9 +921,9 @@ fn a_new_namespace_that_holds_a_devnet_is_not_built_over() {
 }
 
 #[test]
-fn the_new_network_never_takes_the_old_networks_number() {
+fn the_new_network_never_takes_the_old_networks_id() {
     let run = move_devnet(
-        &with_build_args(&["--network", "7", "--yes-move-address", "--yes-delete-old"]),
+        &with_build_args(&["--chain-id", "7", "--yes-move-address", "--yes-delete-old"]),
         Ingress::Shipped,
         "",
         &[],
@@ -907,17 +931,17 @@ fn the_new_network_never_takes_the_old_networks_number() {
     assert_eq!(run.exit_code, 1, "{}", run.stderr);
     assert!(
         run.stderr
-            .contains("the new network would have the old one's NETWORK, 7"),
+            .contains("the new network would have the old one's CHAIN_ID, 7"),
         "{}",
         run.stderr
     );
     assert_eq!(run.changes(), Vec::<&str>::new());
 
-    // A number of the operator's is the one applied.
+    // An explicit chain ID at the 32-byte limit reaches the ConfigMap unchanged.
     let run = move_devnet(
         &with_build_args(&[
-            "--network",
-            "42",
+            "--chain-id",
+            "0123456789ABCDEF0123456789ABCDEF",
             "--yes-move-address",
             "--yes-delete-old",
             "--blocks",
@@ -930,28 +954,26 @@ fn the_new_network_never_takes_the_old_networks_number() {
     assert_eq!(run.exit_code, 0, "{}", run.stderr);
     assert_eq!(
         run.kept("applied-networks"),
-        "  DEVNET: \"true\"\n  NETWORK: \"42\"\n"
+        "  DEVNET: \"true\"\n  CHAIN_ID: \"0123456789ABCDEF0123456789ABCDEF\"\n"
     );
 
-    // An old network whose ConfigMap names no NETWORK is of the node's default, 1.
+    // An old network whose ConfigMap names no CHAIN_ID is of the devnet default.
     let run = move_devnet(
         &with_build_args(&["--yes-move-address", "--yes-delete-old", "--blocks", "0"]),
         Ingress::None,
         "",
-        &[("STUB_OLD_NETWORK", "")],
+        &[("STUB_OLD_CHAIN_ID", "")],
     );
     assert_eq!(run.exit_code, 0, "{}", run.stderr);
     assert_eq!(
         run.kept("applied-networks"),
-        "  DEVNET: \"true\"\n  NETWORK: \"2\"\n"
+        "  DEVNET: \"true\"\n  CHAIN_ID: \"SNL1_DEV_NEW\"\n"
     );
 
     // One that names something else, or has no ConfigMap, stops the run.
     for (env, reason) in [
-        (
-            ("STUB_OLD_NETWORK", "seven"),
-            "has no devnet whose NETWORK this script reads",
-        ),
+        (("STUB_OLD_DEVNET", "false"), "old must be a devnet"),
+        (("STUB_OLD_CHAIN_ID", "seven"), "invalid CHAIN_ID"),
         (
             ("STUB_OLD_NO_CONFIGMAP", "1"),
             "not found\nFAIL  read the cluster\n",
@@ -1009,12 +1031,21 @@ fn without_an_ingress_file_the_address_is_left_and_the_old_namespace_still_needs
 }
 
 #[test]
-fn a_resumed_run_stops_on_a_new_network_without_a_number_of_its_own() {
-    // A ConfigMap that names no NETWORK is of the node's default, 1.
-    for (old_network, new_network, reason) in [
-        ("7", "seven", "has no NETWORK this script reads"),
-        ("7", "7", "has the old one's NETWORK, 7"),
-        ("1", "", "has the old one's NETWORK, 1"),
+fn a_resumed_run_requires_a_devnet_with_a_distinct_chain_id() {
+    // A ConfigMap that names no CHAIN_ID is of the devnet default.
+    for (old_id, setting, reason) in [
+        ("7", ("STUB_NEW_DEVNET", "false"), "new must be a devnet"),
+        ("7", ("STUB_NEW_CHAIN_ID", "seven"), "invalid CHAIN_ID"),
+        (
+            "7",
+            ("STUB_NEW_CHAIN_ID", "7"),
+            "has the old one's CHAIN_ID, 7",
+        ),
+        (
+            "SNL1_DEVNET",
+            ("STUB_NEW_CHAIN_ID", ""),
+            "has the old one's CHAIN_ID, SNL1_DEVNET",
+        ),
     ] {
         let run = move_devnet(
             &["--resume", "--yes-move-address", "--yes-delete-old"],
@@ -1023,17 +1054,13 @@ fn a_resumed_run_stops_on_a_new_network_without_a_number_of_its_own() {
             &[
                 ("STUB_NEW_NAMESPACE_EXISTS", "1"),
                 ("STUB_NEW_IMAGE", IMAGE),
-                ("STUB_OLD_NETWORK", old_network),
-                ("STUB_NEW_NETWORK", new_network),
+                ("STUB_OLD_CHAIN_ID", old_id),
+                setting,
             ],
         );
-        assert_eq!(run.exit_code, 1, "{new_network:?}: {}", run.stderr);
-        assert!(
-            run.stderr.contains(reason),
-            "{new_network:?}: {}",
-            run.stderr
-        );
-        assert_eq!(run.changes(), Vec::<&str>::new(), "{new_network:?}");
+        assert_eq!(run.exit_code, 1, "{setting:?}: {}", run.stderr);
+        assert!(run.stderr.contains(reason), "{setting:?}: {}", run.stderr);
+        assert_eq!(run.changes(), Vec::<&str>::new(), "{setting:?}");
     }
 }
 
@@ -1091,7 +1118,7 @@ fn an_issuer_that_is_not_ready_in_the_new_namespace_stops_the_move_before_the_ol
     // The new network came up: the advice is to go on, not to remove it.
     assert!(
         run.stderr.ends_with(
-            "To go on once the cause is fixed: the same command with --resume\n\
+            "To go on once the cause is fixed: rerun with --resume and omit --chain-id\n\
              FAIL  copy the issuer and the certificate to new\n"
         ),
         "{}",

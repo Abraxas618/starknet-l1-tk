@@ -13,12 +13,12 @@ use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::message::{Handshake, Message};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{ConnectionNonce, NetworkId, ProtocolVersion};
+use starknet_pq_p2p::units::{ChainId, ConnectionNonce, ProtocolVersion};
 use starknet_pq_pow::work::Work;
 use starknet_pq_proof_verifier::ProofFormat;
 use tokio::net::TcpListener;
 
-const NETWORK: NetworkId = NetworkId(48);
+const NETWORK: ChainId = ChainId::from_static("DEV_48");
 const WAIT: Duration = Duration::from_secs(60);
 
 fn config(peers: Vec<SocketAddr>) -> DevnetConfig {
@@ -27,7 +27,7 @@ fn config(peers: Vec<SocketAddr>) -> DevnetConfig {
         peers,
         peer_names: vec![],
         params: ChainParams {
-            network: NETWORK,
+            chain_id: NETWORK,
             difficulty: 100_000,
             fee_params: DEFAULT_FEE_PARAMS,
             schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
@@ -73,7 +73,7 @@ async fn a_node_started_with_a_verifier_asks_a_peer_with_more_work_for_its_prove
         .stream;
     let peer_handshake = Handshake {
         version: ProtocolVersion::V1,
-        network: NETWORK,
+        chain_id: NETWORK,
         relay_txs: false,
         head: BlockHash::from([7; 32]),
         work: Work::from(u128::MAX),

@@ -39,15 +39,17 @@ once, counted together for all clients, and returns HTTP 429 beyond them.
 |---|---|
 | Hash or address | `0x` followed by 64 lowercase hex digits |
 | Bytes | `0x` followed by lowercase hex pairs |
-| Amount, price, gas, height, depth, nonce, time, duration, network ID | Unsigned decimal string without leading zeros. Timestamps use Unix seconds. One STRK is 10¹⁸ base units. |
+| Amount, price, gas, height, depth, nonce, time, duration | Unsigned decimal string without leading zeros. Timestamps use Unix seconds. One STRK is 10¹⁸ base units. |
 | Transaction version, threshold, position, index, delay level | JSON integer. Positions and indices start at zero. |
 
 ### spq_getNetwork
 
-Identify the chain by `network_id` and `genesis_hash`. Other fields describe the build and network rules.
+Use `chain_id` when signing. Check `genesis_hash` to identify the expected genesis block.
 
 | Fields | Meaning |
 |---|---|
+| `chain_id` | String of 1–32 uppercase ASCII letters, digits or underscores, e.g. `"SNL1_TESTNET"` |
+| `genesis_hash` | Hash of the genesis block |
 | `api_version`, `node_commit` | API version string and build commit (null if unavailable) |
 | `schemes`, `tx_versions` | Enabled signature schemes in wire order and accepted transaction versions (`[1]`) |
 | `block_interval_seconds`, `max_future_timestamp_seconds` | Target block interval and maximum timestamp lead over the node's clock |
@@ -117,8 +119,8 @@ duration to have elapsed since `level_set_at`. Alerts persist until changed.
 ### spq_submitTransaction
 
 Send `transaction` as the [encoded transaction](agents/ACCOUNT_TX_DESIGN.md#policy-transaction-encoding)
-in hex, including both authorization lists. The signing hash covers the little-endian
-network ID followed by the encoded body under `SNPQ/TX/v0`. The same hash identifies
+in hex, including both authorization lists. The signing hash covers the ASCII chain ID
+padded on the right with zeros to 32 bytes, followed by the encoded body under `SNPQ/TX/v0`. The same hash identifies
 the transaction across different authorizations.
 
 A transfer accepts 0–16 recipients. Combine payments by address, exclude the sender and

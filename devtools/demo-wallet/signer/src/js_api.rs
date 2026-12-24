@@ -1,7 +1,7 @@
 //! What JavaScript calls: a key type, and free functions that take and return JSON strings.
 //! Each is a thin wrapper over the crate's Rust functions, which the native tests cover.
 
-use starknet_pq_ledger_core::{NetworkId, SignatureScheme, Transaction};
+use starknet_pq_ledger_core::{ChainId, SignatureScheme, Transaction};
 use wasm_bindgen::prelude::*;
 
 use crate::action::{
@@ -27,14 +27,14 @@ pub struct WalletKey {
 
 #[wasm_bindgen]
 impl WalletKey {
-    /// Funded account `index` of the devnet with network id `network` and signature
+    /// Funded account `index` of the devnet with chain ID `chain_id` and signature
     /// schemes in the order reported by the node.
     ///
     /// # Errors
     ///
     /// Reject an empty, unordered or unknown scheme list.
     pub fn funded(
-        network: u64,
+        chain_id: &str,
         index: u32,
         scheme_names: Vec<String>,
     ) -> Result<WalletKey, JsError> {
@@ -48,7 +48,11 @@ impl WalletKey {
             ));
         }
         Ok(Self {
-            account: WalletAccount::funded(network, u64::from(index), &schemes),
+            account: WalletAccount::funded(
+                chain_id.parse().map_err(to_js_error)?,
+                u64::from(index),
+                &schemes,
+            ),
         })
     }
 
@@ -102,19 +106,19 @@ impl WalletKey {
     pub fn unsigned_action(&self, request_json: &str) -> Result<String, JsError> {
         let request = parse_json::<ActionRequest>(request_json)?;
         let body = tx_body(self.account.address(), &request).map_err(to_js_error)?;
-        let network = NetworkId(request.network);
-        to_json(&encode_action(&unsigned_transaction(body), network))
+        let chain_id = request.chain_id;
+        to_json(&encode_action(&unsigned_transaction(body), chain_id))
     }
 
     /// The transaction `raw_hex` encodes, with this key's signature over its hash on the network
-    /// with id `network` added to the list of `role` (`owner` or `guardian`), in the order the
+    /// with id `chain_id` added to the list of `role` (`owner` or `guardian`), in the order the
     /// ledger requires: a `SignedAction` as JSON. The signatures it carries are kept as they
     /// are; the page checks an approval it imports before adding to it.
     #[wasm_bindgen(js_name = addSignature)]
     pub fn add_signature(
         &self,
         raw_hex: &str,
-        network: u64,
+        chain_id: &str,
         role: &str,
     ) -> Result<String, JsError> {
         let role = match role {
@@ -124,10 +128,10 @@ impl WalletKey {
         };
         let raw = from_hex_capped(raw_hex, Transaction::MAX_ENCODED_BYTES).map_err(to_js_error)?;
         let transaction = Transaction::decode_exact(&raw).map_err(to_js_error)?;
-        let network = NetworkId(network);
-        let signed = add_signature(transaction, network, role, self.account.signing_key())
+        let chain_id = chain_id.parse::<ChainId>().map_err(to_js_error)?;
+        let signed = add_signature(transaction, chain_id, role, self.account.signing_key())
             .map_err(to_js_error)?;
-        to_json(&encode_action(&signed, network))
+        to_json(&encode_action(&signed, chain_id))
     }
 
     /// The cost of the action `request_json` (an `ActionRequest`) asks for, in the state
@@ -178,9 +182,10 @@ pub fn encode_invalid_policy(request_json: &str) -> Result<String, JsError> {
 
 /// The transaction `raw_hex` encodes, as a `TransactionView` in JSON.
 #[wasm_bindgen(js_name = decodeTransaction)]
-pub fn decode_transaction_json(raw_hex: &str, network: u64) -> Result<String, JsError> {
+pub fn decode_transaction_json(raw_hex: &str, chain_id: &str) -> Result<String, JsError> {
     let raw = from_hex_capped(raw_hex, Transaction::MAX_ENCODED_BYTES).map_err(to_js_error)?;
-    let view = view_transaction(&raw, NetworkId(network)).map_err(to_js_error)?;
+    let view = view_transaction(&raw, chain_id.parse::<ChainId>().map_err(to_js_error)?)
+        .map_err(to_js_error)?;
     to_json(&view)
 }
 

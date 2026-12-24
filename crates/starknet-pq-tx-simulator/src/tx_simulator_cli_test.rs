@@ -239,15 +239,15 @@ fn the_source_key_file_is_the_simulator_s_own_flag() {
 fn the_node_s_flags_reach_the_simulator_s_node() {
     let config = parsed(&[
         "--devnet",
-        "--network",
-        "42",
+        "--chain-id",
+        "DEV_42",
         "--metrics-listen",
         "[::]:9100",
         "--no-proofs",
         "--seed",
         "3",
     ]);
-    assert_eq!(config.node.params.network.0, 42);
+    assert_eq!(config.node.params.chain_id.as_str(), "DEV_42");
     assert_eq!(
         config.node.metrics_listen,
         Some("[::]:9100".parse().unwrap())

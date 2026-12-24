@@ -7,7 +7,7 @@ use super::*;
 
 fn preamble() -> Preamble {
     Preamble {
-        network: NetworkId(5),
+        chain_id: ChainId::from_static("DEV_5"),
     }
 }
 

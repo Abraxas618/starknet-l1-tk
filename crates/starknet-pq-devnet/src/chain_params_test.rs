@@ -5,14 +5,15 @@ use super::*;
 use starknet_pq_pow::compact_target::CompactTarget;
 use starknet_pq_pow::work::Work;
 
-fn params(network: u64, difficulty: u64) -> ChainParams {
+const CHAIN_ID: ChainId = ChainId::from_static("DEV_7");
+
+fn params(chain_id: ChainId, difficulty: u64) -> ChainParams {
     ChainParams {
-        network: NetworkId(network),
+        chain_id,
         genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP,
         difficulty,
         fee_params: DEFAULT_FEE_PARAMS,
         schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
-
         block_interval_secs: 10,
         difficulty_half_life_blocks: None,
         ..DEVNET_PARAMS
@@ -26,12 +27,21 @@ fn compact(bits: u32) -> CompactTarget {
 #[test]
 fn the_target_is_2_to_the_256_over_the_difficulty_rounded_down_to_compact() {
     // (2^256 - 1) / 2 is 2^255 - 1, and its compact form is the easiest target.
-    assert_eq!(params(1, MIN_DIFFICULTY).target(), CompactTarget::EASIEST);
-    assert_eq!(params(1, 3).target(), compact(0x2055_5555));
-    assert_eq!(params(1, 10).target(), compact(0x2019_9999));
-    assert_eq!(params(1, 1_000_000).target(), compact(0x1e10_c6f7));
+    assert_eq!(
+        params(ChainId::DEVNET, MIN_DIFFICULTY).target(),
+        CompactTarget::EASIEST
+    );
+    assert_eq!(params(ChainId::DEVNET, 3).target(), compact(0x2055_5555));
+    assert_eq!(params(ChainId::DEVNET, 10).target(), compact(0x2019_9999));
+    assert_eq!(
+        params(ChainId::DEVNET, 1_000_000).target(),
+        compact(0x1e10_c6f7)
+    );
     // The largest difficulty gives 2^192, far above the hardest target.
-    assert_eq!(params(1, u64::MAX).target(), compact(0x1901_0000));
+    assert_eq!(
+        params(ChainId::DEVNET, u64::MAX).target(),
+        compact(0x1901_0000)
+    );
 }
 
 #[test]
@@ -39,7 +49,7 @@ fn a_block_at_the_target_takes_at_least_the_difficulty_in_hashes() {
     // Rounding down to the compact form makes the target harder, by less than one part in
     // 2^15.
     for difficulty in [2, 3, 10, 500, 1_000_000, 75_000_000, u64::MAX] {
-        let work = params(1, difficulty).target().work();
+        let work = params(ChainId::DEVNET, difficulty).target().work();
         let asked = Work::from(u128::from(difficulty));
         let slack = Work::from(u128::from(difficulty >> 15) + 1);
         assert!(work >= asked, "difficulty {difficulty}: {work}");
@@ -50,46 +60,46 @@ fn a_block_at_the_target_takes_at_least_the_difficulty_in_hashes() {
 #[test]
 #[should_panic(expected = "a difficulty is at least 2")]
 fn a_difficulty_below_the_least_has_no_target() {
-    params(1, MIN_DIFFICULTY - 1).target();
+    params(ChainId::DEVNET, MIN_DIFFICULTY - 1).target();
 }
 
 #[test]
 fn genesis_differs_per_network_and_carries_the_target_and_no_transactions() {
-    let genesis_7 = params(7, 10).genesis_header(Vec::new());
-    let genesis_8 = params(8, 10).genesis_header(Vec::new());
+    let genesis_7 = params(CHAIN_ID, 10).genesis_header(Vec::new());
+    let genesis_8 = params(ChainId::from_static("DEV_8"), 10).genesis_header(Vec::new());
     assert_ne!(genesis_7.hash(), genesis_8.hash());
     assert_eq!(genesis_7.difficulty_target, compact(0x2019_9999));
     assert_eq!(genesis_7.timestamp, DEFAULT_GENESIS_TIMESTAMP);
     let later = ChainParams {
         genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP + 1,
-        ..params(7, 10)
+        ..params(CHAIN_ID, 10)
     }
     .genesis_header(Vec::new());
     assert_eq!(later.timestamp, DEFAULT_GENESIS_TIMESTAMP + 1);
     assert_ne!(later.hash(), genesis_7.hash());
     assert_eq!(genesis_7.tx_list_commitment, tx_list_root(&[]));
     assert_eq!(genesis_7.gas_used, GasAmount(0));
-    assert_eq!(params(7, 10).genesis_header(Vec::new()), genesis_7);
+    assert_eq!(params(CHAIN_ID, 10).genesis_header(Vec::new()), genesis_7);
 }
 
 #[test]
 fn test_genesis_differs_per_funded_accounts_and_schemes() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
-    let funded = params(7, 10).genesis_header(accounts.genesis_accounts());
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
+    let funded = params(CHAIN_ID, 10).genesis_header(accounts.genesis_accounts());
     assert_ne!(
         funded.hash(),
-        params(7, 10).genesis_header(Vec::new()).hash()
+        params(CHAIN_ID, 10).genesis_header(Vec::new()).hash()
     );
-    let more_accounts = FundedAccounts::derive(&params(7, 10), 9, None);
+    let more_accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 9, None);
     assert_ne!(
-        params(7, 10)
+        params(CHAIN_ID, 10)
             .genesis_header(more_accounts.genesis_accounts())
             .hash(),
         funded.hash()
     );
     let two_schemes = ChainParams {
         schemes: SchemeSet::new(&[SLH_BLAKE2S, SLH_SHA2]).unwrap(),
-        ..params(7, 10)
+        ..params(CHAIN_ID, 10)
     };
     assert_ne!(
         two_schemes
@@ -101,7 +111,7 @@ fn test_genesis_differs_per_funded_accounts_and_schemes() {
 
 #[test]
 fn funded_accounts_are_distinct_reproducible_and_differ_per_network() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
     assert_eq!(accounts.len(), 8);
     assert!(!accounts.is_empty());
     let genesis = accounts.genesis_accounts();
@@ -118,11 +128,11 @@ fn funded_accounts_are_distinct_reproducible_and_differ_per_network() {
     assert_eq!(accounts.key(3).scheme(), SignatureScheme::SlhBlake2s128s);
     // The same network gives the same accounts; another network, others.
     assert_eq!(
-        FundedAccounts::derive(&params(7, 99), 8, None).address(3),
+        FundedAccounts::derive(&params(CHAIN_ID, 99), 8, None).address(3),
         accounts.address(3)
     );
     assert_ne!(
-        FundedAccounts::derive(&params(8, 10), 8, None).address(3),
+        FundedAccounts::derive(&params(ChainId::from_static("DEV_8"), 10), 8, None).address(3),
         accounts.address(3)
     );
 }
@@ -133,19 +143,19 @@ const SLH_BLAKE2S: SignatureScheme = SignatureScheme::SlhBlake2s128s;
 const SLH_BLAKE2S_128F: SignatureScheme = SignatureScheme::SlhBlake2s128f;
 
 /// Funded key hashes by network, scheme and account index.
-const PINNED_FUNDED_ADDRESSES: &[(u64, SignatureScheme, u64, &str)] =
+const PINNED_FUNDED_ADDRESSES: &[(ChainId, SignatureScheme, u64, &str)] =
     include!("funded_addresses.in");
 
 #[test]
 fn funded_keys_have_the_pinned_addresses() {
-    for &(network, scheme, index, address_hex) in PINNED_FUNDED_ADDRESSES {
-        let params = params(network, 10);
+    for &(chain_id, scheme, index, address_hex) in PINNED_FUNDED_ADDRESSES {
+        let params = params(chain_id, 10);
         let key = SigningKey::from_seed(scheme, &params.funded_seed(scheme, index)).unwrap();
         let hex = key.address().to_string();
         assert_eq!(
             hex,
             address_hex,
-            "network {network}, {}, account {index}",
+            "network {chain_id}, {}, account {index}",
             scheme.name()
         );
     }
@@ -156,7 +166,7 @@ fn the_pinned_addresses_are_the_ones_the_genesis_state_funds() {
     let accounts = FundedAccounts::new(&ChainParams {
         schemes: SchemeSet::single(SLH_BLAKE2S),
 
-        ..params(1, 10)
+        ..params(ChainId::DEVNET, 10)
     });
     let funded: Vec<(String, Amount)> = accounts
         .genesis_accounts()
@@ -165,7 +175,9 @@ fn the_pinned_addresses_are_the_ones_the_genesis_state_funds() {
         .collect();
     let pinned: Vec<(String, Amount)> = PINNED_FUNDED_ADDRESSES
         .iter()
-        .filter(|&&(network, scheme, index, _)| network == 1 && scheme == SLH_BLAKE2S && index < 2)
+        .filter(|&&(chain_id, scheme, index, _)| {
+            chain_id == ChainId::DEVNET && scheme == SLH_BLAKE2S && index < 2
+        })
         .map(|&(_, _, _, address_hex)| {
             (
                 address_hex.to_owned(),
@@ -178,7 +190,7 @@ fn the_pinned_addresses_are_the_ones_the_genesis_state_funds() {
 
 #[test]
 fn funded_accounts_start_at_their_key_hash_and_odd_accounts_install_a_policy() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
     assert_eq!(
         accounts.policy(4),
         &AccountPolicy::single_key(accounts.key(4).public_key().clone())
@@ -204,7 +216,7 @@ fn funded_accounts_start_at_their_key_hash_and_odd_accounts_install_a_policy() {
 
 #[test]
 fn test_account_5_alone_has_recovery_on_with_a_recovery_key_anyone_can_derive() {
-    let params = params(7, 10);
+    let params = params(CHAIN_ID, 10);
     let accounts = FundedAccounts::derive(&params, 8, None);
     let with_recovery: Vec<usize> = (0..accounts.len())
         .filter(|&index| {
@@ -225,11 +237,16 @@ fn test_account_5_alone_has_recovery_on_with_a_recovery_key_anyone_can_derive() 
         ]
     );
     // Its recovery key's seed: the first 48 bytes of the blocks
-    // H("SNPQ/DEVNET-RECOVERY-KEY/v0", network id, index, counter) for counters 0 and 1.
+    // H("SNPQ/DEVNET-RECOVERY-KEY/v0", chain ID, index, counter) for counters 0 and 1.
     let block = |counter: u64| {
         LedgerHasher::hash(
             DomainTag::new("SNPQ/DEVNET-RECOVERY-KEY/v0"),
-            &[7u64, 5, counter].map(u64::to_be_bytes).concat(),
+            &[
+                CHAIN_ID.as_bytes().as_slice(),
+                &5u64.to_be_bytes(),
+                &counter.to_be_bytes(),
+            ]
+            .concat(),
         )
     };
     let seed = [block(0).as_bytes().as_slice(), &block(1).as_bytes()[..16]].concat();
@@ -266,7 +283,7 @@ fn seeds_have_the_length_of_every_scheme() {
         let params = ChainParams {
             block_interval_secs: 10,
             difficulty_half_life_blocks: None,
-            ..params(7, 10)
+            ..params(CHAIN_ID, 10)
         };
         assert_eq!(params.funded_seed(scheme, 0).len(), scheme.seed_bytes());
         assert_ne!(params.funded_seed(scheme, 0), params.funded_seed(scheme, 1));
@@ -275,18 +292,18 @@ fn seeds_have_the_length_of_every_scheme() {
 
 #[test]
 fn node_config_validates_for_a_relay_node_and_a_producer() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
-    let relay = params(7, 10).node_config(accounts.genesis_accounts(), true, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
+    let relay = params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), true, None);
     assert_eq!(relay.validate(), Ok(()));
     assert_eq!(relay.producer, None);
     assert!(relay.relay_txs);
-    let tx_simulator = params(7, 10).node_config(accounts.genesis_accounts(), false, None);
+    let tx_simulator = params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), false, None);
     assert_eq!(tx_simulator.validate(), Ok(()));
     assert!(!tx_simulator.relay_txs);
-    assert_eq!(relay.genesis, params(7, 10).genesis_params());
+    assert_eq!(relay.genesis, params(CHAIN_ID, 10).genesis_params());
     assert_eq!(
         relay.genesis_header(),
-        params(7, 10).genesis_header(accounts.genesis_accounts())
+        params(CHAIN_ID, 10).genesis_header(accounts.genesis_accounts())
     );
     assert_eq!(relay.genesis_accounts, accounts.genesis_accounts());
     assert_eq!(
@@ -307,7 +324,8 @@ fn node_config_validates_for_a_relay_node_and_a_producer() {
     assert_eq!(relay.pending_forget_intervals, 6);
 
     let producer = ChainParams::producer_config();
-    let producing = params(7, 10).node_config(accounts.genesis_accounts(), true, Some(producer));
+    let producing =
+        params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), true, Some(producer));
     assert_eq!(producing.validate(), Ok(()));
     assert_eq!(producing.producer, Some(producer));
     assert_eq!(producer.rebuild_interval_secs, REBUILD_INTERVAL_SECS);
@@ -328,7 +346,7 @@ fn reward_address_puts_the_id_in_the_last_bytes() {
 
 #[test]
 fn test_growing_a_simulator_keeps_its_keys_and_separates_instances() {
-    let params = params(7, 10);
+    let params = params(CHAIN_ID, 10);
     let genesis = FundedAccounts::derive(&params, 8, None);
     let mut first = FundedAccounts::default();
     first.extend_workers(&params, &SeedSource::Public, 1, 2);
@@ -350,8 +368,8 @@ fn test_growing_a_simulator_keeps_its_keys_and_separates_instances() {
 
 #[test]
 fn a_stored_chain_is_bound_to_its_difficulty_adjustment() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
-    let config = params(7, 10).node_config(accounts.genesis_accounts(), true, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
+    let config = params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), true, None);
     let fixed = network_params(&config, None);
     // A chain of a fixed difficulty is bound by its genesis hash alone.
     assert_eq!(fixed, format!("genesis={}", config.genesis_header().hash()));
@@ -371,8 +389,8 @@ fn a_stored_chain_is_bound_to_its_difficulty_adjustment() {
     assert_ne!(network_params(&config, adjustment(180, 3_600)), minute);
     assert_ne!(network_params(&config, adjustment(60, 1_800)), minute);
     // So is another number of funded accounts.
-    let more_accounts = FundedAccounts::derive(&params(7, 10), 9, None);
-    let more = params(7, 10).node_config(more_accounts.genesis_accounts(), true, None);
+    let more_accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 9, None);
+    let more = params(CHAIN_ID, 10).node_config(more_accounts.genesis_accounts(), true, None);
     assert_ne!(network_params(&more, None), fixed);
 }
 
@@ -380,12 +398,12 @@ fn a_stored_chain_is_bound_to_its_difficulty_adjustment() {
 fn a_stored_chain_of_several_schemes_is_bound_to_all_of_them() {
     let two_schemes = ChainParams {
         schemes: SchemeSet::new(&[SLH_BLAKE2S, SLH_SHA2]).unwrap(),
-        ..params(7, 10)
+        ..params(CHAIN_ID, 10)
     };
     let accounts = FundedAccounts::derive(&two_schemes, 5, None);
     let config = two_schemes.node_config(accounts.genesis_accounts(), true, None);
     // The same accounts under one scheme alone are another network.
-    let one_scheme = params(7, 10).node_config(accounts.genesis_accounts(), true, None);
+    let one_scheme = params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), true, None);
     assert_ne!(
         network_params(&config, None),
         network_params(&one_scheme, None)
@@ -397,7 +415,7 @@ fn the_schemes_take_the_funded_accounts_in_turn() {
     let two_schemes = ChainParams {
         schemes: SchemeSet::new(&[SLH_BLAKE2S, SLH_SHA2]).unwrap(),
 
-        ..params(1, 10)
+        ..params(ChainId::DEVNET, 10)
     };
     let expected = [
         (SLH_SHA2, 0),
@@ -418,8 +436,8 @@ fn the_schemes_take_the_funded_accounts_in_turn() {
     let pinned = |scheme, index| {
         PINNED_FUNDED_ADDRESSES
             .iter()
-            .find(|&&(network, pinned_scheme, pinned_index, _)| {
-                network == 1 && pinned_scheme == scheme && pinned_index == index
+            .find(|&&(chain_id, pinned_scheme, pinned_index, _)| {
+                chain_id == ChainId::DEVNET && pinned_scheme == scheme && pinned_index == index
             })
             .map(|&(_, _, _, address_hex)| address_hex)
             .unwrap()
@@ -441,7 +459,7 @@ fn the_schemes_take_the_funded_accounts_in_turn() {
         );
     }
     // A network of one scheme has account `position` at index `position`.
-    let one_scheme = params(1, 10);
+    let one_scheme = params(ChainId::DEVNET, 10);
     for position in 0..5 {
         assert_eq!(one_scheme.funded_account(position), (SLH_BLAKE2S, position));
     }
@@ -449,7 +467,7 @@ fn the_schemes_take_the_funded_accounts_in_turn() {
 
 #[test]
 fn the_rules_are_the_network_s_target_adjustment_and_reward() {
-    let fixed = params(7, 10);
+    let fixed = params(CHAIN_ID, 10);
     assert_eq!(fixed.difficulty_adjustment(), None);
     assert_eq!(
         fixed.rules(),
@@ -481,11 +499,11 @@ fn the_rules_are_the_network_s_target_adjustment_and_reward() {
 
 #[test]
 fn a_transaction_stays_in_the_pool_an_hour_or_sixty_intervals() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
     let pool_ttl = |block_interval_secs: u64| {
         ChainParams {
             block_interval_secs,
-            ..params(7, 10)
+            ..params(CHAIN_ID, 10)
         }
         .node_config(accounts.genesis_accounts(), true, None)
         .pool_tx_ttl_secs
@@ -499,7 +517,7 @@ fn a_transaction_stays_in_the_pool_an_hour_or_sixty_intervals() {
 
 #[test]
 fn test_funded_accounts_require_explicit_watcher_opt_in() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
     for index in 0..accounts.len() {
         let active = PolicyRef::Stored(accounts.policy(index));
         assert!(active.watchers().is_empty());
@@ -510,18 +528,18 @@ fn test_funded_accounts_require_explicit_watcher_opt_in() {
 
 #[test]
 fn test_every_node_of_a_devnet_has_the_devnet_s_delay_parameters() {
-    let delay_params = params(7, 10).delay_params;
+    let delay_params = params(CHAIN_ID, 10).delay_params;
     assert_eq!(delay_params.block_release_gas_limit(), BLOCK_GAS_LIMIT);
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
     for relay_txs in [true, false] {
-        let config = params(7, 10).node_config(accounts.genesis_accounts(), relay_txs, None);
+        let config = params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), relay_txs, None);
         assert_eq!(config.delay_params, delay_params);
     }
 }
 
 #[test]
 fn test_guarded_accounts_use_the_two_funded_delays() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
     for index in 0..accounts.len() {
         let active = PolicyRef::Stored(accounts.policy(index));
         let delay = match index % 4 {
@@ -542,8 +560,8 @@ fn test_guarded_accounts_use_the_two_funded_delays() {
 
 #[test]
 fn test_a_stored_chain_is_bound_to_price_bounds_and_release_limit() {
-    let accounts = FundedAccounts::derive(&params(7, 10), 8, None);
-    let config = params(7, 10).node_config(accounts.genesis_accounts(), true, None);
+    let accounts = FundedAccounts::derive(&params(CHAIN_ID, 10), 8, None);
+    let config = params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), true, None);
     let line = network_params(&config, None);
     let mut changed = config.clone();
     changed.fee_params = FeeParams::new(GasPrice(1), GasPrice(1_000)).unwrap();
@@ -559,7 +577,7 @@ fn test_long_delay_does_not_depend_on_the_block_interval() {
         let accounts = FundedAccounts::derive(
             &ChainParams {
                 block_interval_secs,
-                ..params(7, 10)
+                ..params(CHAIN_ID, 10)
             },
             4,
             None,

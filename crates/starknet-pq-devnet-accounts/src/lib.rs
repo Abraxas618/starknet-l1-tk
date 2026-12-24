@@ -1,5 +1,5 @@
 //! The accounts a devnet funds at genesis: the key seed of each, which anyone can derive from
-//! the network ID and the account's index, and the policy it starts with.
+//! the chain ID and the account's index, and the policy it starts with.
 //!
 //! The devnet node builds its genesis from them, and the demo wallet's signer, compiled to
 //! WebAssembly, derives the same keys in a browser, so this crate depends on little beside

@@ -75,11 +75,11 @@ impl Faucet {
         info!(
             target: "faucet",
             address = to_prefixed_hex(faucet.as_bytes()),
-            network = network.network_id.0,
+            chain_id = %network.chain_id,
             price = price.0,
             "faucet started"
         );
-        let payer = Payer::new(key, network.network_id, price);
+        let payer = Payer::new(key, network.chain_id, price);
         let desk = Arc::new(Mutex::new(PayoutDesk::new(faucet, payer)));
         let methods = faucet_methods(faucet, Arc::clone(&desk))
             .map_err(FaucetError::Methods)?

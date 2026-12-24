@@ -17,7 +17,7 @@ use starknet_pq_p2p::node::{Node, ProvenEndProof, ProvenHead};
 use starknet_pq_p2p::proven_range::ProvenRange;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::{MemoryStorage, Storage, WriteOp};
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_proof_verifier::ProofFormat;
 
 use crate::chain_proof_window::HeldChainProof;
@@ -28,7 +28,7 @@ use crate::worker_pool::WorkerPool;
 const FORMAT: ProofFormat = ProofFormat::InsecureTest;
 
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(46),
+    chain_id: ChainId::from_static("DEV_46"),
     difficulty: 100_000,
     fee_params: DEFAULT_FEE_PARAMS,
     schemes: SchemeSet::single(PROVEN_SCHEME),
@@ -88,7 +88,7 @@ async fn prover_on(rows: impl FnOnce(BlockHash) -> Vec<WriteOp>) -> ChainProver 
     let node = Node::new(config, storage, PARAMS.rules(), 0).unwrap();
     let (handle, _service) = start(
         node,
-        ServiceConfig::new(PARAMS.network, None),
+        ServiceConfig::new(PARAMS.chain_id, None),
         NoSessionAuth,
     )
     .await
@@ -97,7 +97,7 @@ async fn prover_on(rows: impl FnOnce(BlockHash) -> Vec<WriteOp>) -> ChainProver 
         .await
         .expect("a free port");
     ChainProver {
-        network: PARAMS.network,
+        chain_id: PARAMS.chain_id,
         handle,
         pool,
         policy: RangePolicy::DEFAULT,

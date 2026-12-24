@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use starknet_pq_ledger_core::{
-    AccountPolicy, AccountRecord, Amount, BoundedVec, Delay, Digest, GasPrice, KeyHash, LogicalKey,
-    NetworkId, Nonce, PendingPolicyChange, PolicyRef, SigningKey, Transfer, Transfers, Triplet,
+    AccountPolicy, AccountRecord, Amount, BoundedVec, ChainId, Delay, Digest, GasPrice, KeyHash,
+    LogicalKey, Nonce, PendingPolicyChange, PolicyRef, SigningKey, Transfer, Transfers, Triplet,
     TripletIndex,
 };
 use starknet_pq_p2p::node::{PolicyStateAtHead, Refusal, TxInclusion};
@@ -107,7 +107,7 @@ async fn test_a_different_hash_at_the_same_nonce_does_not_hold_the_sender() {
     let hash = wallet
         .send(0, payment(), 1_000)
         .unwrap()
-        .tx_hash(CONFIG.network);
+        .tx_hash(CONFIG.chain_id);
     let wallet = Arc::new(Mutex::new(wallet));
     // Reserving the displaced payment of 100 would block this account.
     let mut node = ScriptedNode {
@@ -162,7 +162,7 @@ async fn test_a_different_hash_at_the_same_nonce_does_not_hold_the_sender() {
     assert!(!wallet.may_send(0));
     let due = wallet.due_rebroadcasts(1_000 + CONFIG.rebroadcast_after_secs);
     assert_eq!(due.len(), 1);
-    assert_eq!(due[0].1.tx_hash(CONFIG.network), hash);
+    assert_eq!(due[0].1.tx_hash(CONFIG.chain_id), hash);
 }
 
 #[tokio::test]
@@ -442,7 +442,7 @@ fn wallet_with_two_delayed_transfers() -> (SharedWallet, [TxHash; 2]) {
         *transfer = wallet
             .send(0, payment(), 1_000)
             .unwrap()
-            .tx_hash(CONFIG.network);
+            .tx_hash(CONFIG.chain_id);
     }
     wallet.observe_account(0, record(2), 1_001, |_| true);
     (Arc::new(Mutex::new(wallet)), transfers)
@@ -512,7 +512,7 @@ fn status_of(state: DelayedState) -> DelayedStatus {
 const NONE_FAILED: [Option<Nonce>; 3] = [None; 3];
 
 const CONFIG: WalletConfig = WalletConfig {
-    network: NetworkId(5),
+    chain_id: ChainId::from_static("DEV_5"),
     rebroadcast_after_secs: 30,
     keep_nonces: 2,
 };

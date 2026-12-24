@@ -16,9 +16,9 @@ use starknet_pq_p2p::units::Height;
 
 use super::*;
 
-const NETWORK: NetworkId = NetworkId(5);
+const NETWORK: ChainId = ChainId::from_static("DEV_5");
 const CONFIG: WalletConfig = WalletConfig {
-    network: NETWORK,
+    chain_id: NETWORK,
     rebroadcast_after_secs: 30,
     keep_nonces: 2,
 };
@@ -1692,7 +1692,7 @@ fn node_check(storage: &MemoryStorage, timestamp: u64, tx: &Transaction) -> Resu
 /// delay of 2 seconds.
 fn execution_params() -> ExecutionParams {
     ExecutionParams {
-        network: NETWORK,
+        chain_id: NETWORK,
         signature_schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
         fee_params: FeeParams::new(GasPrice(1), GasPrice(1_000)).unwrap(),
         delay_params: DelayParams::new(BLOCK_GAS_LIMIT).unwrap(),
@@ -2021,7 +2021,7 @@ fn most_fees(body: &TxBody) -> u128 {
 
 fn chain_params() -> ChainParams {
     ChainParams {
-        network: NetworkId(7),
+        chain_id: ChainId::from_static("DEV_7"),
         difficulty: 10,
         fee_params: DEFAULT_FEE_PARAMS,
         schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),

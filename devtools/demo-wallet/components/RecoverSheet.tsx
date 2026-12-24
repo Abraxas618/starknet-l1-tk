@@ -36,7 +36,7 @@ interface RecoverSheetProps {
   guardians?: GuardianWallet | undefined;
   api: NodeApi;
   signer: SignerClient;
-  networkId: number;
+  chainId: string;
   /** The recovered account's scheme, which the new keys are of unless another is picked. */
   scheme: string;
   /** The schemes the network accepts, which the new keys may be of. */
@@ -148,7 +148,7 @@ export function RecoverSheet(props: RecoverSheetProps) {
       // of keys, so the recovered policy keeps the account's rules and thresholds as they are.
       const { newKeys, logicalKeys } = await makeNewKeys(props.signer, choice.primary, current.keys.length, choice.backup);
       const request: ActionRequest = {
-        network: props.networkId,
+        chainId: props.chainId,
         nonce: mine.nonce,
         price: props.feeParams.minPrice,
         signingMode: "guardian",

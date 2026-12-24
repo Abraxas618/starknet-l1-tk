@@ -47,7 +47,7 @@ use starknet_pq_p2p::transaction::{
     Action, Amount, Nonce, Transaction, Transfer, Transfers, TxBody,
 };
 use starknet_pq_p2p::tx_list_entry::listed_tx_hashes;
-use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, ProtocolVersion};
+use starknet_pq_p2p::units::{ChainId, ConnectionNonce, Height, ProtocolVersion};
 use starknet_pq_pow::aux_pow::{AuxPow, AuxPowError};
 use starknet_pq_pow::bitcoin_job::BitcoinJob;
 use starknet_pq_pow::work::Work;
@@ -429,9 +429,9 @@ async fn other_network_peers_are_dropped_after_the_handshake() {
         .unwrap()
         .as_secs();
     let mut stranger_config = node_config(true, false);
-    stranger_config.network = NetworkId(8);
+    stranger_config.chain_id = ChainId::from_static("DEV_8");
     let stranger = Node::new(stranger_config, MemoryStorage::new(), rules(), now).unwrap();
-    // The stranger speaks on our transport network id but claims another in its handshake.
+    // The stranger speaks on our transport chain ID but claims another in its handshake.
     let (stranger_handle, _task) =
         start(stranger, ServiceConfig::new(NETWORK, None), NoSessionAuth)
             .await
@@ -488,7 +488,7 @@ async fn a_burst_of_requests_larger_than_the_send_queue_is_answered_in_full() {
     let genesis_hash = genesis().hash();
     let handshake = Message::Handshake(Handshake {
         version: ProtocolVersion::V1,
-        network: NETWORK,
+        chain_id: NETWORK,
         relay_txs: false,
         head: genesis_hash,
         work: Work::default(),

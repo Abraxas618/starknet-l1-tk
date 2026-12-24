@@ -3,14 +3,14 @@ use starknet_pq_p2p::config::{GenesisParams, NodeConfig};
 use starknet_pq_p2p::pool::PoolLimits;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{NetworkId, ProtocolVersion};
+use starknet_pq_p2p::units::{ChainId, ProtocolVersion};
 use starknet_pq_pow::compact_target::CompactTarget;
 
-pub(super) const NETWORK: NetworkId = NetworkId(7);
+pub(super) const NETWORK: ChainId = ChainId::from_static("DEV_7");
 
 pub(super) fn default_node_config() -> NodeConfig {
     NodeConfig {
-        network: NETWORK,
+        chain_id: NETWORK,
         relay_txs: true,
         min_version: ProtocolVersion::V1,
         max_version: ProtocolVersion::V1,

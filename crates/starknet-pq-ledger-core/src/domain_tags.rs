@@ -11,7 +11,7 @@
 use crate::hash::DomainTag;
 use crate::slh_blake2s::{F_TAG, H_MSG_MGF1_TAG, H_MSG_TAG, H_TAG, PRF_MSG_TAG, PRF_TAG, T_TAG};
 
-/// Domain tag of the transaction hash, over the network's ID and then the encoded body.
+/// Domain tag of the transaction hash, over the chain ID and then the encoded body.
 pub const TX_HASH_TAG: DomainTag = DomainTag::new("SNPQ/TX/v0");
 /// Domain tag of an address: addr = H(`ADDRESS_TAG`, scheme tag || public key bytes).
 pub const ADDRESS_TAG: DomainTag = DomainTag::new("SNPQ/ADDRESS/v0");

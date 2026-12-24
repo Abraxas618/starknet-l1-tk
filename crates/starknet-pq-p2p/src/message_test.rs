@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 fn sample_handshake() -> Handshake {
     Handshake {
         version: ProtocolVersion::V1,
-        network: NetworkId(7),
+        chain_id: ChainId::from_static("DEV_7"),
         relay_txs: true,
         head: BlockHash::from([3; 32]),
         work: Work::from(1234),
@@ -222,8 +222,8 @@ fn unknown_tags_are_rejected() {
         })
     );
     let mut bytes = Message::Handshake(sample_handshake()).encode();
-    // version (2) + network (8) after the tag.
-    bytes[1 + 2 + 8] = 2;
+    // version (2) + chain ID (32) after the tag.
+    bytes[1 + 2 + ChainId::ENCODED_BYTES] = 2;
     assert_eq!(
         decode_exact::<Message>(&bytes),
         Err(DecodeError::UnknownTag {
@@ -315,8 +315,11 @@ fn the_handshake_flag_is_one_byte_after_the_network() {
         ..sample_handshake()
     })
     .encode();
-    assert_eq!(bytes[1 + 2 + 8], 1);
-    assert_eq!(bytes.len(), 1 + 2 + 8 + 1 + 32 + 32 + 8);
+    assert_eq!(bytes[1 + 2 + ChainId::ENCODED_BYTES], 1);
+    assert_eq!(
+        bytes.len(),
+        1 + 2 + ChainId::ENCODED_BYTES + 1 + 32 + 32 + 8
+    );
     // The connection's number ends the message, little-endian.
     assert_eq!(bytes[bytes.len() - 8..], [8, 7, 6, 5, 4, 3, 2, 1]);
 }
@@ -326,7 +329,7 @@ fn a_handshake_with_an_extra_flag_does_not_decode() {
     let bytes = Message::Handshake(sample_handshake()).encode();
     for extra_flag in [0, 1] {
         let mut with_extra_flag = bytes.clone();
-        with_extra_flag.insert(1 + 2 + 8 + 1, extra_flag);
+        with_extra_flag.insert(1 + 2 + ChainId::ENCODED_BYTES + 1, extra_flag);
         assert_eq!(
             decode_exact::<Message>(&with_extra_flag),
             Err(DecodeError::TrailingBytes { num_bytes: 1 })

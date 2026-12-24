@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use starknet_pq_ledger_core::{
-    Authorization, GasAmount, GasPrice, KeyHash, NetworkId, RoleLists, SigningKey,
+    Authorization, ChainId, GasAmount, GasPrice, KeyHash, RoleLists, SigningKey,
     TransactionVersion, TripletIndex,
     inclusion_gas::{self, InclusionGasContext},
 };
@@ -24,7 +24,7 @@ use starknet_pq_ledger_core::{
 };
 
 /// The network of the test transactions: the one of the test config.
-pub(crate) const TEST_NETWORK: NetworkId = NetworkId(1);
+pub(crate) const TEST_NETWORK: ChainId = ChainId::DEVNET;
 
 pub(crate) const TEST_SCHEME: SignatureScheme = SignatureScheme::SlhBlake2s128s;
 /// The signing key of test account `seed`, derived on the first call.

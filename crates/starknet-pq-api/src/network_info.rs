@@ -2,7 +2,7 @@
 //! while the process runs, which the process supplies when it starts the API.
 
 use serde::Serialize;
-use starknet_pq_ledger_core::{DelayParams, FeeParams, NetworkId, SignatureScheme};
+use starknet_pq_ledger_core::{ChainId, DelayParams, FeeParams, SignatureScheme};
 
 use starknet_pq_p2p::hash::BlockHash;
 
@@ -18,8 +18,9 @@ pub const API_VERSION: &str = "0.1.0";
 pub struct NetworkInfo {
     /// [`API_VERSION`].
     pub api_version: &'static str,
-    pub network_id: NetworkId,
-    /// The hash of the genesis block: with `network_id`, what tells one devnet from another.
+    /// The chain ID used to sign transactions.
+    pub chain_id: ChainId,
+    /// The hash of the genesis block: with `chain_id`, what tells one devnet from another.
     pub genesis_hash: BlockHash,
     /// Enabled signature schemes in strictly increasing wire order, at least one.
     pub schemes: Vec<SignatureScheme>,

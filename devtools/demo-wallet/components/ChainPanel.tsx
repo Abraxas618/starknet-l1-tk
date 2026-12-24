@@ -66,7 +66,7 @@ function percent(share: number): string {
 interface StripProps {
   avgIntervalSecs: number | undefined;
   health: HeadHealth;
-  networkId: number | undefined;
+  chainId: string | undefined;
   head: Head | undefined;
   now: number;
   onLatest: () => void;
@@ -114,7 +114,7 @@ export function StatusStrip(props: StripProps) {
       onClick={props.onLatest}
     >
       <span className={health === "late" ? "dot late" : "dot"} aria-hidden="true" />
-      <span className="network-id">Network {props.networkId ?? "…"}</span>
+      <span className="network-id">Network {props.chainId ?? "…"}</span>
       <span className="sep" aria-hidden="true">
         |
       </span>
@@ -156,7 +156,7 @@ interface PanelProps {
   exact?: BlockInfo;
   api: Pick<NodeApi, "forks" | "blocks" | "blockByHash" | "transactionStatus" | "account">;
   unavailable: ReadonlySet<number>;
-  networkId: number | undefined;
+  chainId: string | undefined;
   labelOf: (address: string) => string;
   onClose: () => void;
   /** The account the wallet acts as, whose transactions the panel marks. */
@@ -465,7 +465,7 @@ function Network(props: PanelProps) {
   return (
     <div className="network-info">
       <div>
-        <h3>Network {props.networkId ?? "…"}</h3>
+        <h3>Network {props.chainId ?? "…"}</h3>
         <div className="hint">Last {counted(props.window.length, "block")}</div>
         {spark.length > 0 && (
           <span className="spark" aria-hidden="true">

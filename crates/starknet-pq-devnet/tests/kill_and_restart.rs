@@ -56,8 +56,8 @@ impl Process {
             [
                 // Fast blocks at a low difficulty: the adjustment would slow them to seconds.
                 "--devnet",
-                "--network",
-                "46",
+                "--chain-id",
+                "DEV_46",
                 "--difficulty",
                 DIFFICULTY,
                 "--fixed-difficulty",

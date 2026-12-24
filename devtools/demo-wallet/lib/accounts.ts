@@ -7,7 +7,7 @@ import type { PolicyView, KeySlot } from "./signer/protocol";
 export type KeyRef =
   | {
       kind: "funded";
-      network: number;
+      chainId: string;
       schemes: readonly string[];
       index: number;
     }
@@ -163,14 +163,14 @@ export interface ResolvedGuardian extends Guardian {
 }
 
 /** The funded key depends only on the network, enabled schemes and account index. */
-export function fundedKeyRef(network: number, schemes: readonly string[], index: number): KeyRef {
-  return { kind: "funded", network, schemes, index };
+export function fundedKeyRef(chainId: string, schemes: readonly string[], index: number): KeyRef {
+  return { kind: "funded", chainId, schemes, index };
 }
 
 /** The map key of a key in the signer worker. */
 export function keyName(ref: KeyRef): string {
   return ref.kind === "funded"
-    ? `funded/${ref.network}/${ref.schemes.join(",")}/${ref.index}`
+    ? `funded/${ref.chainId}/${ref.schemes.join(",")}/${ref.index}`
     : `seed/${ref.scheme}/${ref.seed}`;
 }
 

@@ -7,7 +7,7 @@ use starknet_pq_ledger_core::{
 use super::*;
 use crate::node_stub::{NodeStub, StubRequest, error_answer, http_answer, result_answer};
 
-const NETWORK: NetworkId = NetworkId(7);
+const CHAIN_ID: ChainId = ChainId::from_static("DEV_7");
 
 fn digest(byte: u8) -> Digest {
     Digest([byte; 32])
@@ -51,14 +51,14 @@ async fn submission_answered(answer: Option<String>) -> Result<(), NodeCallError
     let transaction = transaction();
     let (_stub, client) = stub_and_client(answer).await;
     client
-        .submit(&transaction, transaction.tx_hash(NETWORK))
+        .submit(&transaction, transaction.tx_hash(CHAIN_ID))
         .await
 }
 
 fn network_result() -> Value {
     json!({
         "api_version": "0.1.0",
-        "network_id": "7",
+        "chain_id": CHAIN_ID.as_str(),
         "genesis_hash": hex(9),
         "block_interval_seconds": "20",
         "fee_params": {"min_price": "3", "max_price": "340282366920938463463374607431768211455"},
@@ -101,7 +101,7 @@ async fn reads_the_network() {
     assert_eq!(
         client.network().await,
         Ok(NodeNetwork {
-            network_id: NetworkId(7),
+            chain_id: CHAIN_ID,
             genesis_hash: BlockHash(digest(9)),
             block_interval_secs: 20,
             fee_params: FeeParams::new(GasPrice(3), GasPrice(u128::MAX)).unwrap(),
@@ -120,9 +120,9 @@ async fn reads_the_network() {
 #[tokio::test]
 async fn refuses_a_network_out_of_range() {
     for (field, value) in [
-        ("network_id", json!("18446744073709551616")),
-        ("network_id", json!(7)),
-        ("network_id", json!("07")),
+        ("chain_id", json!("A".repeat(33))),
+        ("chain_id", json!(7)),
+        ("chain_id", json!("DEV-7")),
         ("genesis_hash", json!("0x09")),
         ("block_interval_seconds", json!("0")),
         ("fee_params", json!({"min_price": "0", "max_price": "1"})),
@@ -242,7 +242,7 @@ async fn only_a_null_inclusion_at_the_head_asked_for_means_not_included() {
 #[tokio::test]
 async fn a_submission_goes_to_its_own_path_as_hex() {
     let transaction = transaction();
-    let tx_hash = transaction.tx_hash(NETWORK);
+    let tx_hash = transaction.tx_hash(CHAIN_ID);
     for status in ["pool", "included"] {
         let (stub, client) = stub_and_client(Some(result_answer(
             &json!({"hash": tx_hash, "status": status}),
@@ -354,7 +354,7 @@ fn only_the_codes_that_refuse_a_transaction_are_refusals() {
 
 #[tokio::test]
 async fn a_submission_without_a_refusal_is_unconfirmed() {
-    let tx_hash = transaction().tx_hash(NETWORK);
+    let tx_hash = transaction().tx_hash(CHAIN_ID);
     let held = json!({"hash": tx_hash, "status": "pool"});
     let refusal = json!({"code": 12, "message": "INSUFFICIENT_FUNDS"});
     let ok_answers = [

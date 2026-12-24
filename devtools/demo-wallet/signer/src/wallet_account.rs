@@ -1,6 +1,8 @@
 //! A signing key and the policy requested for its account. Only the key determines its address.
 
-use starknet_pq_ledger_core::{AccountPolicy, Address, PolicyRef, SignatureScheme, SigningKey};
+use starknet_pq_ledger_core::{
+    AccountPolicy, Address, ChainId, PolicyRef, SignatureScheme, SigningKey,
+};
 use zeroize::Zeroizing;
 
 use crate::seed_key::{SeedKeyError, key_from_seed_hex};
@@ -26,13 +28,13 @@ impl WalletAccount {
     /// # Panics
     ///
     /// If the scheme list is empty. The caller validates the network list.
-    pub fn funded(network: u64, index: u64, schemes: &[SignatureScheme]) -> Self {
+    pub fn funded(chain_id: ChainId, index: u64, schemes: &[SignatureScheme]) -> Self {
         let num_schemes = u64::try_from(schemes.len()).expect("at most four signature schemes");
         let position =
             usize::try_from(index % num_schemes).expect("position is below the list length");
-        let signing_key = funded_key(network, index / num_schemes, schemes[position]);
+        let signing_key = funded_key(chain_id, index / num_schemes, schemes[position]);
         let policy = funded_policy(index, signing_key.public_key().clone(), || {
-            funded_key(network, 0, schemes[0]).address()
+            funded_key(chain_id, 0, schemes[0]).address()
         });
         Self {
             signing_key,
@@ -70,9 +72,9 @@ impl WalletAccount {
 }
 
 /// The key of funded account `index`.
-fn funded_key(network: u64, index: u64, scheme: SignatureScheme) -> SigningKey {
+fn funded_key(chain_id: ChainId, index: u64, scheme: SignatureScheme) -> SigningKey {
     // A funded seed is public, but `from_seed` leaves wiping it to its caller all the same.
-    let seed = Zeroizing::new(funded_seed(network, index, scheme));
+    let seed = Zeroizing::new(funded_seed(chain_id, index, scheme));
     SigningKey::from_seed(scheme, &seed).expect("funded_seed gives a seed of the scheme's length")
 }
 

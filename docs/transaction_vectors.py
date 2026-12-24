@@ -128,9 +128,9 @@ def encode_body(body):
     )
 
 
-def tx_hash(network, encoding):
-    """The hash both roles sign: the network's ID comes before the body and is not in it."""
-    return ledger_hash(TX_HASH_TAG, uint(network, 8) + encoding)
+def tx_hash(chain_id, encoding):
+    """The hash both roles sign: the chain ID comes before the body and is not in it."""
+    return ledger_hash(TX_HASH_TAG, chain_id.encode("ascii").ljust(32, b"\0") + encoding)
 
 
 def address(byte):
@@ -232,14 +232,14 @@ LARGEST_POLICY = policy(
     delayed_fee_cap=str(U128_MAX),
 )
 
-# name: (the network's ID, the body).
+# name: (the chain ID, the body).
 BODIES = {
-    "one_transfer": ("1", body(ONE_TRANSFER)),
-    "one_transfer_on_network_2": ("2", body(ONE_TRANSFER)),
-    "one_transfer_with_metadata": ("1", body(ONE_TRANSFER, metadata=to_hex(bytes(range(32))))),
-    "one_transfer_with_metadata_of_zeros": ("1", body(ONE_TRANSFER, metadata=to_hex(bytes(32)))),
+    "one_transfer": ("SNL1_DEVNET", body(ONE_TRANSFER)),
+    "one_transfer_on_testnet": ("SNL1_TESTNET", body(ONE_TRANSFER)),
+    "one_transfer_with_metadata": ("SNL1_DEVNET", body(ONE_TRANSFER, metadata=to_hex(bytes(range(32))))),
+    "one_transfer_with_metadata_of_zeros": ("SNL1_DEVNET", body(ONE_TRANSFER, metadata=to_hex(bytes(32)))),
     "sixteen_transfers_by_the_last_row": (
-        str(U64_MAX),
+        "A" * 32,
         body(
             transfer(
                 5,
@@ -252,16 +252,16 @@ BODIES = {
             price=str(U128_MAX),
         ),
     ),
-    "change_to_the_initial_policy": ("1", body(change_policy(0, policy()))),
-    "change_to_a_zero_fee_cap": ("1", body(change_policy(0, policy(delayed_fee_cap="0")))),
-    "change_to_a_guarded_policy": ("1", body(change_policy(2, GUARDED_POLICY))),
+    "change_to_the_initial_policy": ("SNL1_DEVNET", body(change_policy(0, policy()))),
+    "change_to_a_zero_fee_cap": ("SNL1_DEVNET", body(change_policy(0, policy(delayed_fee_cap="0")))),
+    "change_to_a_guarded_policy": ("SNL1_DEVNET", body(change_policy(2, GUARDED_POLICY))),
     "change_to_the_largest_policy": (
-        "1",
+        "SNL1_DEVNET",
         body(change_policy(5, LARGEST_POLICY), metadata=to_hex(bytes([0xFF]) * 32)),
     ),
-    "alert_cleared": ("1", body({"alert_seconds": 0})),
-    "alert_of_two_hours": ("1", body({"alert_seconds": 2 * HOUR})),
-    "alert_of_two_weeks": ("1", body({"alert_seconds": 2 * WEEK})),
+    "alert_cleared": ("SNL1_DEVNET", body({"alert_seconds": 0})),
+    "alert_of_two_hours": ("SNL1_DEVNET", body({"alert_seconds": 2 * HOUR})),
+    "alert_of_two_weeks": ("SNL1_DEVNET", body({"alert_seconds": 2 * WEEK})),
 }
 
 # Bytes of the largest body: a full policy change with metadata.
@@ -499,15 +499,15 @@ def undecodable():
 
 def main():
     vectors = []
-    for name, (network, fields) in BODIES.items():
+    for name, (chain_id, fields) in BODIES.items():
         encoding = encode_body(fields)
         vectors.append(
             {
                 "name": name,
-                "network": network,
+                "chain_id": chain_id,
                 "body": fields,
                 "body_encoding": to_hex(encoding),
-                "tx_hash": to_hex(tx_hash(network, encoding)),
+                "tx_hash": to_hex(tx_hash(chain_id, encoding)),
             }
         )
     largest = encode_body(BODIES["change_to_the_largest_policy"][1])

@@ -5,7 +5,7 @@ use serde::{Serialize, Serializer};
 
 /// A 64-bit number written as a decimal string. A JSON number is exact only up to 2^53 in
 /// most clients, so the API writes no integer wider than 32 bits as one: the ledger's own
-/// 64-bit types (`Height`, `Nonce`, `GasAmount`, `NetworkId`) serialize the same way.
+/// 64-bit types (`Height`, `Nonce`, `GasAmount`) serialize the same way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecimalU64(pub u64);
 

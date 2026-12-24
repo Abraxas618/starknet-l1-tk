@@ -15,7 +15,7 @@ import { waitForNewHead } from "@/lib/waitForHead";
 interface MintSheetProps {
   api: NodeApi;
   signer: SignerClient;
-  networkId: number;
+  chainId: string;
   feeParams: FeeParams;
   schemes: readonly string[];
   /** The funded index of the faucet that pays the mint. */
@@ -39,7 +39,7 @@ type Step =
  * derives, to the person's own account. The faucet pays the fee.
  */
 export function MintSheet(props: MintSheetProps) {
-  const faucetKey = fundedKeyRef(props.networkId, props.schemes, props.faucetIndex);
+  const faucetKey = fundedKeyRef(props.chainId, props.schemes, props.faucetIndex);
   const [amountText, setAmountText] = useState(formatStrkValue(DEFAULT_MINT_AMOUNT));
   const [faucet, setFaucet] = useState<{ address: string; state: AccountState | undefined }>();
   const [step, setStep] = useState<Step>({ kind: "form", error: undefined });
@@ -102,7 +102,7 @@ export function MintSheet(props: MintSheetProps) {
         const states = await props.api.accounts([faucet.address, props.me.address], head.hash);
         const faucetState = accountIn(states, faucet.address);
         const request = {
-          network: props.networkId,
+          chainId: props.chainId,
           nonce: faucetState.nonce,
           price: props.feeParams.minPrice,
           transfers: [{ recipient: props.me.address, amount: parsed.amount }],

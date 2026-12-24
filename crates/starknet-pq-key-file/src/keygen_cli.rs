@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::{self, Read, Write};
 
 use starknet_pq_devnet_accounts::funded_seed;
-use starknet_pq_ledger_core::SignatureScheme;
+use starknet_pq_ledger_core::{ChainId, SignatureScheme};
 use zeroize::Zeroizing;
 
 use crate::account_key_file::{AccountKeyFile, KeyFileError};
@@ -15,8 +15,8 @@ pub const USAGE: &str = "Usage:
       Make a new key: the key line goes to stdout, its address to stderr
   spq-keygen address
       Print the address of the key line on stdin
-  spq-keygen devnet --network N --scheme-index I [--scheme NAME]
-      Write the key line of account I, among those of its scheme, of devnet N, whether or
+  spq-keygen devnet --chain-id ID --scheme-index I [--scheme NAME]
+      Write the key line of account I, among those of its scheme, on chain ID, whether or
       not that devnet funds it. Anyone can derive it: for tests only
 
 NAME is SLH-BLAKE2s-128s (the default), SLH-BLAKE2s-128f, SLH-DSA-SHA2-128s or SLH-DSA-SHA2-128f.";
@@ -30,7 +30,7 @@ enum Command {
     },
     DevnetKey {
         scheme: SignatureScheme,
-        network: u64,
+        chain_id: ChainId,
         scheme_index: u64,
     },
     Address,
@@ -60,10 +60,10 @@ pub fn run_keygen(
         }
         Command::DevnetKey {
             scheme,
-            network,
+            chain_id,
             scheme_index,
         } => {
-            let seed = Zeroizing::new(funded_seed(network, scheme_index, scheme));
+            let seed = Zeroizing::new(funded_seed(chain_id, scheme_index, scheme));
             let key_file =
                 AccountKeyFile::from_seed(scheme, &seed).map_err(KeygenError::KeyFile)?;
             write_key(stdout, stdout_is_terminal, &key_file)
@@ -128,13 +128,13 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
         ["devnet", flags @ ..] => (true, flags),
         flags => (false, flags),
     };
-    let (mut scheme, mut network, mut scheme_index) = (None, None, None);
+    let (mut scheme, mut chain_id, mut scheme_index) = (None, None, None);
     while let [flag, value, rest @ ..] = flags {
         let is_repeated = match *flag {
             "--scheme" => scheme
                 .replace(SignatureScheme::from_name_ignoring_case(value)?)
                 .is_some(),
-            "--network" if is_devnet => network.replace(value.parse().ok()?).is_some(),
+            "--chain-id" if is_devnet => chain_id.replace(value.parse().ok()?).is_some(),
             "--scheme-index" if is_devnet => scheme_index.replace(value.parse().ok()?).is_some(),
             _ => return None,
         };
@@ -150,7 +150,7 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     Some(if is_devnet {
         Command::DevnetKey {
             scheme,
-            network: network?,
+            chain_id: chain_id?,
             scheme_index: scheme_index?,
         }
     } else {

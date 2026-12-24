@@ -19,7 +19,7 @@ import type { TransferRequest } from "./signer/protocol";
 const recipient = "0x" + "bb".repeat(32);
 const other = "0x" + "cc".repeat(32);
 const request: TransferRequest = {
-  network: 1,
+  chainId: "SNL1_DEVNET",
   nonce: 4,
   price: "2",
   transfers: [

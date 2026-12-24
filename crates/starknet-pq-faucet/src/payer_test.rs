@@ -5,7 +5,7 @@ use std::sync::Arc;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use starknet_pq_ledger_core::{
-    Action, Address, BlockHash, Digest, Encode, GasPrice, NetworkId, Nonce, SignatureScheme,
+    Action, Address, BlockHash, ChainId, Digest, Encode, GasPrice, Nonce, SignatureScheme,
     SigningKey, Transaction, TransactionVersion, Transfer, Transfers, TripletIndex, TxBody, TxHash,
 };
 
@@ -15,7 +15,7 @@ use crate::{
     SubmitAnswer,
 };
 
-const NETWORK: NetworkId = NetworkId(7);
+const CHAIN_ID: ChainId = ChainId::from_static("DEV_7");
 const PRICE: GasPrice = GasPrice(3);
 
 /// Addresses order as their numbers do.
@@ -45,7 +45,7 @@ fn payer_and_queue(numbers: impl IntoIterator<Item = u16>) -> (Payer, PayoutQueu
     for number in numbers {
         assert_eq!(queue.request(address(number), 0), Ok(PayoutState::Queued));
     }
-    (Payer::new(key, NETWORK, PRICE), queue)
+    (Payer::new(key, CHAIN_ID, PRICE), queue)
 }
 
 fn next_submission(
@@ -70,10 +70,10 @@ fn check(
     assert_eq!(
         payer.next_step(head, queue),
         Ok(NextStep::CheckInclusion {
-            tx_hash: transaction.tx_hash(NETWORK),
+            tx_hash: transaction.tx_hash(CHAIN_ID),
         })
     );
-    payer.inclusion_checked(transaction.tx_hash(NETWORK), depth, head.hash, queue);
+    payer.inclusion_checked(transaction.tx_hash(CHAIN_ID), depth, head.hash, queue);
 }
 
 /// Answers a submission of `transaction` at the head `block`.
@@ -85,7 +85,7 @@ fn answer(
     queue: &mut PayoutQueue,
 ) {
     payer.submitted(
-        transaction.tx_hash(NETWORK),
+        transaction.tx_hash(CHAIN_ID),
         answer,
         block_hash(block),
         queue,
@@ -94,14 +94,14 @@ fn answer(
 
 fn sent(transaction: &Transaction) -> Option<PayoutState> {
     Some(PayoutState::Sent {
-        tx_hash: transaction.tx_hash(NETWORK),
+        tx_hash: transaction.tx_hash(CHAIN_ID),
         nonce: transaction.nonce(),
     })
 }
 
 fn included(transaction: &Transaction) -> Option<PayoutState> {
     Some(PayoutState::Included {
-        tx_hash: transaction.tx_hash(NETWORK),
+        tx_hash: transaction.tx_hash(CHAIN_ID),
         nonce: transaction.nonce(),
     })
 }
@@ -136,7 +136,7 @@ fn one_transaction_per_block() {
     );
     let authorization = first.sole_signature().unwrap();
     assert_eq!(authorization.public_key().address(), sender);
-    assert!(authorization.is_valid_signature(&first.tx_hash(NETWORK)));
+    assert!(authorization.is_valid_signature(&first.tx_hash(CHAIN_ID)));
     assert_eq!(queue.state(&address(16)), sent(&first));
     answer(&mut payer, &first, SubmitAnswer::Accepted, 1, &mut queue);
     assert_eq!(payer.next_step(head(1, 0), &mut queue), Ok(NextStep::Wait));
@@ -356,7 +356,7 @@ fn a_late_check_from_an_older_head_is_ignored() {
     for late_depth in [None, Some(100)] {
         let (mut payer, mut queue) = payer_and_queue([1]);
         let first = next_submission(&mut payer, head(1, 0), &mut queue);
-        let first_hash = first.tx_hash(NETWORK);
+        let first_hash = first.tx_hash(CHAIN_ID);
         let step = NextStep::CheckInclusion {
             tx_hash: first_hash,
         };
@@ -376,7 +376,7 @@ fn a_late_check_is_ignored_while_the_payer_waits() {
     // Another transaction has nonce 0, and the batch nonce 1.
     let (mut payer, mut queue) = payer_and_queue([1]);
     let first = next_submission(&mut payer, head(1, 1), &mut queue);
-    let first_hash = first.tx_hash(NETWORK);
+    let first_hash = first.tx_hash(CHAIN_ID);
     assert_eq!(
         payer.next_step(head(2, 2), &mut queue),
         Ok(NextStep::CheckInclusion {
@@ -576,7 +576,7 @@ impl ModelChain {
                     .transactions
                     .iter()
                     .flatten()
-                    .any(|transaction| transaction.tx_hash(NETWORK) == tx_hash)
+                    .any(|transaction| transaction.tx_hash(CHAIN_ID) == tx_hash)
             })
             .map(|num_blocks_above| u64::try_from(num_blocks_above).unwrap() + 1)
     }
@@ -635,7 +635,7 @@ impl Caller {
                 NextStep::Wait => return Ok(()),
                 NextStep::Submit(transaction) => {
                     prop_assert_eq!(transaction.nonce(), head.nonce);
-                    let tx_hash = transaction.tx_hash(NETWORK);
+                    let tx_hash = transaction.tx_hash(CHAIN_ID);
                     let (is_taken, answer) = match fate {
                         Fate::Done | Fate::TakenUnanswered => (true, SubmitAnswer::Accepted),
                         Fate::TakenUnconfirmed => (true, SubmitAnswer::Unconfirmed),

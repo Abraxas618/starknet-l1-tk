@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 use starknet_pq_ledger_core::{
-    BlockHash, Digest, GasPrice, NetworkId, SignatureScheme, SigningKey, to_prefixed_hex,
+    BlockHash, ChainId, Digest, GasPrice, SignatureScheme, SigningKey, to_prefixed_hex,
 };
 
 use super::*;
 use crate::{FaucetHead, MAX_PAYOUTS_PER_CLIENT, NextStep, Payer, SubmitAnswer};
 
-const NETWORK: NetworkId = NetworkId(7);
+const CHAIN_ID: ChainId = ChainId::from_static("DEV_7");
 const FAUCET: Address = Address(Digest([0xfa; 32]));
 
 fn hex(byte: u8) -> String {
@@ -16,7 +16,7 @@ fn hex(byte: u8) -> String {
 fn desk() -> Arc<Mutex<PayoutDesk>> {
     let scheme = SignatureScheme::SlhBlake2s128s;
     let key = SigningKey::from_seed(scheme, &vec![1; scheme.seed_bytes()]).unwrap();
-    let payer = Payer::new(key, NETWORK, GasPrice(1));
+    let payer = Payer::new(key, CHAIN_ID, GasPrice(1));
     Arc::new(Mutex::new(PayoutDesk::new(FAUCET, payer)))
 }
 
@@ -81,7 +81,7 @@ async fn a_payout_is_queued_then_sent_then_included() {
     let Ok(NextStep::Submit(transaction)) = desk.lock().await.next_step(head(1, 0)) else {
         panic!("a queued payout is submitted");
     };
-    let tx_hash = transaction.tx_hash(NETWORK);
+    let tx_hash = transaction.tx_hash(CHAIN_ID);
     let hash = to_prefixed_hex(tx_hash.as_bytes());
     let sent = json!({"state": "sent", "hash": hash, "nonce": "0"});
     assert_eq!(request().await, sent);

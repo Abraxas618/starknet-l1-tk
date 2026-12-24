@@ -11,41 +11,50 @@ fn secret(byte: u8) -> SeedSource {
 }
 
 #[test]
-fn public_seeds_are_unchanged() {
+fn public_seeds_bind_the_chain_and_index() {
     let block = |counter: u64| {
         LedgerHasher::hash(
             FUNDED_KEY_TAG,
-            &[7u64, 3, counter].map(u64::to_be_bytes).concat(),
+            &[
+                ChainId::DEVNET.as_bytes().as_slice(),
+                &3u64.to_be_bytes(),
+                &counter.to_be_bytes(),
+            ]
+            .concat(),
         )
     };
     let blocks = [block(0).0, block(1).0].concat();
     for scheme in SignatureScheme::ALL {
         let expected = &blocks[..scheme.seed_bytes()];
         assert_eq!(
-            *SeedSource::Public.seed(FUNDED_KEY_TAG, 7, 3, scheme),
+            *SeedSource::Public.seed(FUNDED_KEY_TAG, ChainId::DEVNET, 3, scheme),
             expected
         );
-        assert_eq!(devnet_seed(FUNDED_KEY_TAG, 7, 3, scheme), expected);
-        assert_eq!(funded_seed(7, 3, scheme), expected);
+        assert_eq!(
+            devnet_seed(FUNDED_KEY_TAG, ChainId::DEVNET, 3, scheme),
+            expected
+        );
+        assert_eq!(funded_seed(ChainId::DEVNET, 3, scheme), expected);
     }
 }
 
 #[test]
 fn secret_seeds_differ_by_secret_tag_network_index_and_scheme() {
-    let mut seeds = vec![SeedSource::Public.seed(FUNDED_KEY_TAG, 7, 3, SignatureScheme::ALL[0])];
+    let mut seeds =
+        vec![SeedSource::Public.seed(FUNDED_KEY_TAG, ChainId::DEVNET, 3, SignatureScheme::ALL[0])];
     for scheme in SignatureScheme::ALL {
-        let seed = secret(1).seed(FUNDED_KEY_TAG, 7, 3, scheme);
+        let seed = secret(1).seed(FUNDED_KEY_TAG, ChainId::DEVNET, 3, scheme);
         assert_eq!(
-            secret(1).seed(FUNDED_KEY_TAG, 7, 3, scheme),
+            secret(1).seed(FUNDED_KEY_TAG, ChainId::DEVNET, 3, scheme),
             seed,
             "the same inputs give the same seed"
         );
         seeds.extend([
             seed,
-            secret(2).seed(FUNDED_KEY_TAG, 7, 3, scheme),
-            secret(1).seed(WORKER_TAG, 7, 3, scheme),
-            secret(1).seed(FUNDED_KEY_TAG, 8, 3, scheme),
-            secret(1).seed(FUNDED_KEY_TAG, 7, 4, scheme),
+            secret(2).seed(FUNDED_KEY_TAG, ChainId::DEVNET, 3, scheme),
+            secret(1).seed(WORKER_TAG, ChainId::DEVNET, 3, scheme),
+            secret(1).seed(FUNDED_KEY_TAG, ChainId::TESTNET, 3, scheme),
+            secret(1).seed(FUNDED_KEY_TAG, ChainId::DEVNET, 4, scheme),
         ]);
     }
     // Every 16-byte part of a key's seed depends on each input, not only the seed as a whole.
@@ -61,10 +70,15 @@ fn secret_seeds_differ_by_secret_tag_network_index_and_scheme() {
 #[test]
 fn a_secret_seed_has_its_pinned_value() {
     let source = SeedSource::Secret(Zeroizing::new((0..48).collect()));
-    let seed = source.seed(FUNDED_KEY_TAG, 7, 3, SignatureScheme::SlhBlake2s128s);
+    let seed = source.seed(
+        FUNDED_KEY_TAG,
+        ChainId::DEVNET,
+        3,
+        SignatureScheme::SlhBlake2s128s,
+    );
     assert_eq!(
         to_prefixed_hex(&seed),
-        "0x90c1d939249869aa4d5ab26372c658a4d229bd5396a705fa9a2d18f797923038\
-         8aca683ff783b824a6d3f47e48d2df3e"
+        "0x23ce935d849630dae9befd57014785d775918a0c15af353946a0557011cfbc66\
+         16df3d43abf1d28c3a5efa28d5f32332"
     );
 }

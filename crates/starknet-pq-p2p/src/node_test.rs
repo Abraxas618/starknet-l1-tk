@@ -1,10 +1,10 @@
 //! Scenario tests for the node state machine, one per flow of the design.
 
 use starknet_pq_ledger_core::{
-    AccountPolicy, AccountPolicyState, BLOCK_GAS_LIMIT, BoundedVec, DecodeError, Delay,
+    AccountPolicy, AccountPolicyState, BLOCK_GAS_LIMIT, BoundedVec, ChainId, DecodeError, Delay,
     Encode as _, FeeParams, GasAmount, GasPrice, LogicalKey, MAX_TXS_PER_BLOCK, Metadata,
-    NetworkId, PreparationError, RoleLists, SignaturePosition, SignatureScheme, SignerError,
-    SigningKey, Triplet, TripletIndex, TxBodyError, decode_exact,
+    PreparationError, RoleLists, SignaturePosition, SignatureScheme, SignerError, SigningKey,
+    Triplet, TripletIndex, TxBodyError, decode_exact,
 };
 use starknet_pq_test_utils::{FAKE_NETWORK, FakeTxGenerator};
 use std::collections::{HashSet, VecDeque};
@@ -134,7 +134,7 @@ pub(super) fn handshake<S: Storage>(
 ) -> Message {
     Message::Handshake(Handshake {
         version: ProtocolVersion::V1,
-        network: node.config().network,
+        chain_id: node.config().chain_id,
         relay_txs,
         head: node.head().hash,
         work,
@@ -242,7 +242,7 @@ pub(super) fn deliver<S: Storage>(
     peer: PeerId,
     tx: &Transaction,
 ) -> Vec<Action> {
-    let tx_hash = tx.tx_hash(node.config.network);
+    let tx_hash = tx.tx_hash(node.config.chain_id);
     node.handle_message(peer, Message::TxAnnounce(vec![tx_hash]), NOW);
     let asked = node.drain_actions();
     assert_eq!(
@@ -498,7 +498,7 @@ fn handshake_is_sent_first_and_mismatches_disconnect() {
     node.peer_connected(PeerId(2), ip(2), Direction::Inbound, OUR_NONCE, NOW);
     let wrong_network = Message::Handshake(Handshake {
         version: ProtocolVersion::V1,
-        network: NetworkId(99),
+        chain_id: ChainId::from_static("DEV_99"),
         relay_txs: true,
         head: node.head().hash,
         work: Work::from(2),
@@ -510,7 +510,7 @@ fn handshake_is_sent_first_and_mismatches_disconnect() {
         vec![(
             PeerId(2),
             DisconnectReason::WrongNetwork {
-                theirs: NetworkId(99)
+                theirs: ChainId::from_static("DEV_99")
             }
         )]
     );
@@ -530,7 +530,7 @@ fn a_peer_of_an_earlier_version_is_refused_and_a_later_one_speaks_this_one() {
     let says = |node: &TestNode, version: u16| {
         Message::Handshake(Handshake {
             version: ProtocolVersion(version),
-            network: node.config().network,
+            chain_id: node.config().chain_id,
             relay_txs: true,
             head: node.head().hash,
             work: Work::from(2),
@@ -6891,9 +6891,9 @@ fn headers_hash_lists_and_transactions_are_served_from_the_chain() {
 fn the_first_block_is_empty_and_its_reward_is_the_first_balance() {
     // An empty genesis state: nobody can pay, so block 1 holds no transaction.
     let reward = 2 * gas_creating() + 400;
-    let mut network = rules();
-    network.reward = Amount(reward);
-    let mut node = Node::new(with_producer(config()), MemoryStorage::new(), network, NOW).unwrap();
+    let mut rules = rules();
+    rules.reward = Amount(reward);
+    let mut node = Node::new(with_producer(config()), MemoryStorage::new(), rules, NOW).unwrap();
     let template = node.request_template(NOW + 1).unwrap().clone();
     assert_eq!(template.height, Height(1));
     assert!(template.tx_list.is_empty());
@@ -8048,7 +8048,7 @@ fn node_resuming_a_sync_past_forgotten_headers() -> (
         peer,
         Message::Handshake(Handshake {
             version: config.max_version,
-            network: config.network,
+            chain_id: config.chain_id,
             relay_txs: true,
             head: genesis,
             work: Work::from(u128::MAX),
@@ -10153,7 +10153,7 @@ fn test_a_fake_guarded_accounts_co_signed_transfer_waits_and_is_released() {
     let owner = owner.with_policy(policy);
     let (owner_address, guardian_address) = (owner.address(), guardian.address());
     let mut config = with_producer(funded(&[]));
-    config.network = FAKE_NETWORK;
+    config.chain_id = FAKE_NETWORK;
     config.genesis_accounts = vec![
         (owner_address, Amount(FUNDS)),
         (guardian_address, Amount(FUNDS)),

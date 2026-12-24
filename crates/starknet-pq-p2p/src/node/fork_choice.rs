@@ -325,7 +325,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             (
                 tx.body.nonce,
                 core::cmp::Reverse(tx.body.price),
-                tx.tx_hash(self.config.network),
+                tx.tx_hash(self.config.chain_id),
             )
         });
         for transaction in returned {

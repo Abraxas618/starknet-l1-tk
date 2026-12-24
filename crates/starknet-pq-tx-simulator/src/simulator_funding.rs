@@ -120,7 +120,7 @@ impl Funding {
             },
             metadata: None,
         };
-        let hash = body.tx_hash(self.params.network);
+        let hash = body.tx_hash(self.params.chain_id);
         let signed = tokio::task::spawn_blocking(move || key.authorize_tx(&hash))
             .await
             .expect("devnet signer does not panic");
@@ -158,7 +158,7 @@ pub(crate) fn distributor_keys(
         .map(|index| {
             let seed = seeds.seed(
                 DISTRIBUTOR_TAG,
-                params.network.0,
+                params.chain_id,
                 simulator_index(instance, index),
                 scheme,
             );

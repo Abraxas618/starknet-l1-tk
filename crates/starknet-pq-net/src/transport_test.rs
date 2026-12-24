@@ -7,7 +7,7 @@ use tokio::time::{Instant, sleep};
 use super::*;
 use crate::framing::{MAGIC, read_message, write_message};
 
-const NETWORK: NetworkId = NetworkId(1);
+const NETWORK: ChainId = ChainId::DEVNET;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 async fn listener() -> TcpListener {
@@ -61,13 +61,13 @@ async fn another_network_and_silence_are_refused() {
     let addr = listener.local_addr().unwrap();
 
     let (other, accepted) = tokio::join!(
-        dial(addr, NetworkId(2), TIMEOUT),
+        dial(addr, ChainId::TESTNET, TIMEOUT),
         accept(&listener, TIMEOUT)
     );
     other.unwrap();
     assert!(matches!(
         accepted,
-        Err(TransportError::OtherNetwork(NetworkId(2)))
+        Err(TransportError::OtherNetwork(ChainId::TESTNET))
     ));
 
     let _silent = TcpStream::connect(addr).await.unwrap();

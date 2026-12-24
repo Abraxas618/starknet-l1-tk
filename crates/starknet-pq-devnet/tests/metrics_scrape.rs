@@ -34,7 +34,7 @@ use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -81,7 +81,7 @@ fn relay_config() -> DevnetConfig {
         peers: vec![],
         peer_names: vec![],
         params: ChainParams {
-            network: NetworkId(77),
+            chain_id: ChainId::from_static("DEV_77"),
             difficulty: 100_000,
             fee_params: DEFAULT_FEE_PARAMS,
             // One scheme: the assertions below name it.
@@ -149,7 +149,7 @@ async fn scrape_a_relay_at_genesis(printed: Printed) {
     assert_eq!(
         sample(
             exposition,
-            "spq_info{network=\"77\",scheme=\"SLH-BLAKE2s-128s\",role=\"node\"}"
+            "spq_info{chain_id=\"DEV_77\",scheme=\"SLH-BLAKE2s-128s\",role=\"node\"}"
         ),
         "1"
     );
@@ -320,7 +320,7 @@ async fn a_process_built_on_the_devnet_adds_its_role_its_lines_its_status_and_it
     assert_eq!(
         sample(
             &exposition,
-            "spq_info{network=\"77\",scheme=\"SLH-BLAKE2s-128s\",role=\"prover\"}"
+            "spq_info{chain_id=\"DEV_77\",scheme=\"SLH-BLAKE2s-128s\",role=\"prover\"}"
         ),
         "1"
     );
@@ -541,7 +541,7 @@ async fn scrape_a_producer_on_disk(printed: Printed, storage_file: std::path::Pa
     assert_eq!(
         sample(
             &exposition,
-            "spq_info{network=\"77\",scheme=\"SLH-BLAKE2s-128s\",role=\"node\"}"
+            "spq_info{chain_id=\"DEV_77\",scheme=\"SLH-BLAKE2s-128s\",role=\"node\"}"
         ),
         "1"
     );

@@ -8,11 +8,11 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use starknet_pq_ledger_core::{ChainId, InvalidChainIdError};
 use starknet_pq_ledger_core::{FeeParams, GasPrice, MAX_BLOCK_TIMESTAMP, PriceBoundsError};
 use starknet_pq_p2p::checkpoint_cap::{CheckpointCap, MAX_CHECKPOINT_CAP, MIN_CHECKPOINT_CAP};
 use starknet_pq_p2p::scheme_set::{SchemeSet, SchemeSetError};
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::NetworkId;
 use starknet_pq_proof_verifier::ProofFormat;
 
 use crate::chain_params::{
@@ -40,7 +40,7 @@ const KEEP_ALL_CHECKPOINTS: &str = "all";
 /// Every flag [`parse_flags`] writes to the devnet's parameters is here: one left out would be
 /// ignored without `--devnet`, not refused.
 const NETWORK_RULE_FLAGS: [&str; 8] = [
-    "--network",
+    "--chain-id",
     "--genesis-timestamp",
     "--scheme",
     "--difficulty",
@@ -72,7 +72,7 @@ macro_rules! node_flags {
         "  --data-dir DIR        keep the chain, the state and the pool in DIR and continue from them
                         on the next run; without it they are in memory and every run starts
                         from genesis. One directory per process
-  --devnet              join a development network, whose rules --network, --genesis-timestamp,
+  --devnet              join a development network, whose rules --chain-id, --genesis-timestamp,
                         --block-interval-secs, --min-price, --max-price, --difficulty,
                         --fixed-difficulty and --scheme set; without one of them a rule keeps
                         its default. Without --devnet the node joins the testnet, whose rules
@@ -96,7 +96,8 @@ macro_rules! node_flags {
                         all four), separated by commas with no space, as in
                         --scheme SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s. The simulator workers
                         take them in turn
-  --network N           network id (default 1)
+  --chain-id ID         devnet ID, 1 to 32 uppercase letters, digits or underscores
+                        (default SNL1_DEVNET)
   --inbound-tx-wait-secs N
                         seconds a new inbound peer waits before the node asks it for the
                         transactions it announces, 0 to 3600 (default 20); 0 for no wait
@@ -148,7 +149,7 @@ macro_rules! network_rule {
     () => {
         "\
 A process joins the testnet unless it is given --devnet. Every process of a development
-network must be started with --devnet and the same --network, --genesis-timestamp,
+network must be started with --devnet and the same --chain-id, --genesis-timestamp,
 --block-interval-secs, --difficulty, --fixed-difficulty, --min-price, --max-price and --scheme.
 Logs go to stderr, status lines to stdout. Ctrl-C or SIGTERM stops the process.
 "
@@ -160,7 +161,7 @@ pub const USAGE: &str = concat!(
     "\
 usage: spq-devnet run [--listen ADDR] [--peer ADDR]... [--data-dir DIR]
                       [--devnet] [--block-interval-secs N] [--difficulty N] [--fixed-difficulty]
-                      [--min-price N] [--max-price N] [--scheme NAME[,NAME]] [--network N]
+                      [--min-price N] [--max-price N] [--scheme NAME[,NAME]] [--chain-id ID]
                       [--genesis-timestamp N]
                       [--metrics-listen ADDR] [--api-listen ADDR] [--status-secs N]
                       [--mining-listen ADDR] [--mining-user USER --mining-password PW]
@@ -226,6 +227,10 @@ pub enum Command<C = DevnetConfig> {
 pub enum CliError {
     /// No command was given.
     MissingCommand,
+    /// The chain ID is malformed.
+    InvalidChainId(InvalidChainIdError),
+    /// The devnet names a public chain.
+    ReservedChainId(ChainId),
     /// The minimum is zero or exceeds the maximum.
     PriceBounds(PriceBoundsError),
     /// The price exceeds the largest encodable bid.
@@ -277,6 +282,8 @@ impl fmt::Display for CliError {
             Self::PriceOverflow { flag } => {
                 write!(formatter, "`{flag}` cannot exceed {}", u128::MAX)
             }
+            Self::InvalidChainId(error) => write!(formatter, "`--chain-id`: {error}"),
+            Self::ReservedChainId(id) => write!(formatter, "`{id}` is reserved for a public chain"),
             Self::MissingCommand => write!(formatter, "missing command"),
             Self::UnknownCommand(command) => write!(formatter, "unknown command `{command}`"),
             Self::UnknownFlag(flag) => write!(formatter, "unknown flag `{flag}`"),
@@ -487,7 +494,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             "--max-price" => RunFlag::MaxPrice,
             "--scheme" => RunFlag::Scheme,
             "--api-listen" => RunFlag::ApiListen,
-            "--network" => RunFlag::Network,
+            "--chain-id" => RunFlag::ChainId,
             "--genesis-timestamp" => RunFlag::GenesisTimestamp,
             "--block-interval-secs" => RunFlag::BlockIntervalSecs,
             "--metrics-listen" => RunFlag::MetricsListen,
@@ -541,8 +548,12 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
                 devnet_params.block_interval_secs =
                     parse_in_range(flag, value, 1, MAX_BLOCK_INTERVAL_SECS)?;
             }
-            RunFlag::Network => {
-                devnet_params.network = NetworkId(parse_in_range(flag, value, 0, u64::MAX)?);
+            RunFlag::ChainId => {
+                let id = value.parse().map_err(CliError::InvalidChainId)?;
+                if matches!(id, ChainId::MAINNET | ChainId::TESTNET) {
+                    return Err(CliError::ReservedChainId(id));
+                }
+                devnet_params.chain_id = id;
             }
             RunFlag::GenesisTimestamp => {
                 devnet_params.genesis_timestamp =
@@ -663,7 +674,7 @@ enum RunFlag {
     MaxPrice,
     Scheme,
     ApiListen,
-    Network,
+    ChainId,
     GenesisTimestamp,
     BlockIntervalSecs,
     MetricsListen,

@@ -6,7 +6,7 @@ use starknet_pq_devnet::cli::default_config;
 use starknet_pq_ledger_core::FeeParams;
 use starknet_pq_ledger_core::GasPrice;
 use starknet_pq_ledger_core::{
-    AccountRecord, Action, Amount, NetworkId, Nonce, RoleLists, SchemeSet, SignatureScheme,
+    AccountRecord, Action, Amount, ChainId, Nonce, RoleLists, SchemeSet, SignatureScheme,
 };
 use std::fs;
 use tempfile::tempdir;
@@ -370,7 +370,7 @@ fn weighted_workers_keep_their_scheme_on_growth_and_restart_and_sign_alone() {
     let blake = SignatureScheme::SlhBlake2s128f;
     let sha = SignatureScheme::SlhDsaSha2_128f;
     let params = ChainParams {
-        network: NetworkId(1),
+        chain_id: ChainId::DEVNET,
         schemes: SchemeSet::new(&[blake, sha]).unwrap(),
         ..default_config().params
     };
@@ -393,7 +393,7 @@ fn weighted_workers_keep_their_scheme_on_growth_and_restart_and_sign_alone() {
             .iter()
             .map(|account| account.key().scheme())
             .collect::<Vec<_>>(),
-        [blake, blake, blake, sha, sha, sha]
+        [sha, blake, blake, sha, blake, sha]
     );
     workload.payments.recipients = addresses(&accounts);
     let owner = accounts[5].key().public_key().clone();
@@ -419,6 +419,6 @@ fn weighted_workers_keep_their_scheme_on_growth_and_restart_and_sign_alone() {
     );
     payment
         .authorization
-        .verify_signatures(&payment.tx_hash(params.network), params.schemes)
+        .verify_signatures(&payment.tx_hash(params.chain_id), params.schemes)
         .unwrap();
 }

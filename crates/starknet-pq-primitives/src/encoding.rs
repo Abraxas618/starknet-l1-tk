@@ -15,7 +15,7 @@
 //! 6. A decoder must consume its whole input; trailing bytes are an error.
 //!
 //! These rules, each type's field order and caps, and the ledger's `domain_tags` define
-//! the wire format and hashes. For example, `TxBody::tx_hash` hashes the network ID
+//! the wire format and hashes. For example, `TxBody::tx_hash` hashes the chain ID
 //! followed by the encoded body under `TX_HASH_TAG`. There is no external specification.
 //! Other implementations, including circuits, must match these rules.
 //!

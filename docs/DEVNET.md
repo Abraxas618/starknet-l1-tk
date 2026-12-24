@@ -12,10 +12,12 @@ chain is from one block per `BLOCK_INTERVAL_SECS` since genesis.
 
 A node, the transaction simulator's and the prover's included, joins the testnet unless it is
 given `--devnet`. Only with `--devnet` does it take the flags that set the network's rules:
-`--network`, `--genesis-timestamp`, `--scheme`, `--difficulty`, `--fixed-difficulty`,
-`--block-interval-secs`, `--min-price` and `--max-price`. Without overrides, a devnet shares testnet's genesis
-and can peer with it. Choose a distinct `--network` ID to isolate a devnet.
-`scripts/devnet.sh` passes `--devnet`.
+`--chain-id`, `--genesis-timestamp`, `--scheme`, `--difficulty`, `--fixed-difficulty`,
+`--block-interval-secs`, `--min-price` and `--max-price`. Testnet uses `SNL1_TESTNET`. A devnet defaults
+to `SNL1_DEVNET`. Give each independent devnet a distinct `--chain-id` of 1–32 uppercase ASCII
+letters, digits or underscores so signatures are specific to that chain. `SNL1_MAINNET` and
+`SNL1_TESTNET` are reserved.
+`scripts/devnet.sh` passes `--devnet` and accepts the ID through `CHAIN_ID`.
 
 Genesis funds the demo faucet (account 0) and simulator source (account 1) with 10 billion
 STRK each. The [transaction simulator](#simulator-workload) (`spq-tx-simulator`) funds its
@@ -69,7 +71,7 @@ docker run -d -v snl1:/data -p 9000:9000 <registry>/spq-devnet:<tag> --peer <hos
 ```
 
 Any flag of `spq-devnet run` goes after the image's name the same way; a `--data-dir` there
-replaces `/data`. The network's flags, which need `--devnet` (`--network`, `--genesis-timestamp`,
+replaces `/data`. The network's flags, which need `--devnet` (`--chain-id`, `--genesis-timestamp`,
 `--scheme`, `--difficulty`, ...) must match its peers'. `-p 9000:9000` reaches the node, which
 listens on `0.0.0.0:9000` unless `--listen` says otherwise. The image runs as user
 10001, which owns `/data`: a new named volume takes that owner, and a host directory mounted
@@ -217,7 +219,7 @@ spend from the demo faucet.
 
 Anyone can derive the keys of the source, the distributors and the workers from public values.
 With `--source-key-file FILE` the simulator reads the source's private key from a file, as
-[`spq-keygen`](#making-an-account-key) writes it, and derives all its other keys from that key's
+[`spq-keygen devnet`](#genesis-account-keys) writes it, and derives all its other keys from that key's
 seed, so only a holder of the key can derive them. Its distributors and workers are then other
 accounts than without the flag. It reads the file once, at startup, and refuses to start with the
 key of any account but the one the genesis funds for it, naming the two addresses. For now anyone
@@ -282,10 +284,25 @@ the address of the stored key, which must be the same.
 <command that writes the stored secret to stdout> | target/release/spq-keygen address
 ```
 
-`--scheme NAME` picks another scheme than SLH-BLAKE2s-128s. For tests only,
-`spq-keygen devnet --network N --scheme-index I` writes the key of a devnet's account, which anyone
-can derive. `I` counts only the accounts of the chosen scheme. A devnet funds two accounts, of its
-schemes in turn, and the command does not check that this is one of them.
+`--scheme NAME` selects the signing scheme. The default is SLH-BLAKE2s-128s.
+
+## Genesis account keys
+
+Anyone can derive these keys. Use them only for testing. For the simulator source or the
+genesis faucet, pipe the output of
+`spq-keygen devnet --chain-id ID --scheme NAME --scheme-index I` into the secret store.
+Use the chain's actual ID, including `SNL1_TESTNET` for the current testnet.
+
+Read the enabled schemes in [wire order](API.md#spq_getnetwork). The CLI names in that order
+are `SLH-DSA-SHA2-128s`, `SLH-BLAKE2s-128s`, `SLH-BLAKE2s-128f` and `SLH-DSA-SHA2-128f`.
+Skip disabled schemes. The index counts accounts within a scheme.
+The command does not check whether genesis funds the account.
+
+| Account | Scheme | Index |
+| --- | --- | --- |
+| Faucet | First enabled | 0 |
+| Simulator source with one enabled scheme | Only enabled | 1 |
+| Simulator source with multiple enabled schemes | Second enabled | 0 |
 
 ## A faucet
 
@@ -295,9 +312,9 @@ API does (`POST /v0`, `GET /health`, CORS for any origin). To run it beside a de
 with the key of the account the devnet funds as its faucet, account 0:
 
 ```bash
-API_PORT=9545 scripts/devnet.sh    # In another terminal; its network ID is 1.
+API_PORT=9545 scripts/devnet.sh    # In another terminal, using the default SNL1_DEVNET.
 cargo build --release -p starknet-pq-key-file -p starknet-pq-faucet
-(umask 077 && target/release/spq-keygen devnet --network 1 --scheme SLH-DSA-SHA2-128s \
+(umask 077 && target/release/spq-keygen devnet --chain-id SNL1_DEVNET --scheme SLH-DSA-SHA2-128s \
     --scheme-index 0 > faucet-key)
 target/release/spq-faucet --key-file faucet-key --node-url http://127.0.0.1:9545/v0 \
     --listen 127.0.0.1:9600
@@ -306,7 +323,7 @@ curl -s -H 'Content-Type: application/json' http://127.0.0.1:9600/v0 \
 ```
 
 Its `faucet started` log line must show the address
-`0x226b2db38968ce2e5b653e8595c052f822900ef2e2a043cdf74cbda6b5798006`. Without `--scheme` the key is
+`0x379644af45a091c91af86d962cfd8cd593f2508a1c96f4ee7f27adff6f7f985d`. Without `--scheme` the key is
 another account's, the one the transaction simulator pays from. The demo wallet's Mint pays from
 account 0 too, so do not use both on one devnet: two senders would take each other's nonces. Set the
 wallet's `NEXT_PUBLIC_SPQ_FAUCET_URL` to this faucet's URL (`http://127.0.0.1:9600/v0`), and Mint
@@ -365,10 +382,10 @@ A test network accepts all this.
 If the node refuses a transaction, no payout is sent until it takes one: the log has a warning with
 the transaction's hash and the node's [error code](API.md#rpc-errors), once per head. Code 12
 (`INSUFFICIENT_FUNDS`) means the faucet's account needs funds. A balance under 10,000 STRK is logged
-before that. The faucet exits if the node changes to a chain with another genesis block. A chain
-started over with the same parameters has the same one, so restart the faucet with the chain:
-otherwise it still counts the payouts of the old chain, and answers `included` for the oldest of
-them.
+before that. The faucet exits if the node reports a different chain ID or genesis hash.
+With a fresh data directory, `scripts/devnet.sh` uses the current time for genesis. A different
+timestamp changes the hash. Restart the faucet on every reset, even if you reuse the exact
+genesis block, so it forgets payouts from the old chain.
 
 ## Reading the logs
 
@@ -404,7 +421,7 @@ The others are gauges.
 
 | Metric | Meaning |
 |---|---|
-| `spq_info{network, scheme, role}` | always 1; `scheme` is the names of the network's schemes joined by commas; `role` is `node` (every `spq-devnet run` node), `tx-simulator`, `prover` or `miner`. A miner's has `role` alone: it runs no node and knows no network id or scheme |
+| `spq_info{chain_id, scheme, role}` | always 1; `scheme` is the names of the network's schemes joined by commas; `role` is `node` (every `spq-devnet run` node), `tx-simulator`, `prover` or `miner`. A miner's has `role` alone: it runs no node and knows no signing chain ID or scheme |
 | `spq_process_start_time_seconds` | when the process started |
 | `spq_difficulty_hashes`, `spq_block_interval_target_seconds` | expected hashes per block at the head's target; the network's block interval, which the difficulty adjustment holds and the timeouts are multiples of |
 | `spq_chain_height`, `spq_chain_head_hash_prefix` | the head: its height, and the first six bytes of its hash as a number, equal on processes with the same head |

@@ -7,11 +7,11 @@
 const PREFIX = "spq-demo-wallet";
 
 /**
- * The storage key of `name` on the network with `networkId` whose chain is `chainTag`: its
+ * The storage key of `name` on the network with `chainId` whose chain is `chainTag`: its
  * genesis hash, so a devnet that starts over starts with an empty wallet.
  */
-export function networkKey(networkId: number, chainTag: string, name: string): string {
-  return `${PREFIX}:${networkId}:${chainTag}:${name}`;
+export function networkKey(chainId: string, chainTag: string, name: string): string {
+  return `${PREFIX}:${chainId}:${chainTag}:${name}`;
 }
 
 /** The key of a setting that does not depend on the network. */

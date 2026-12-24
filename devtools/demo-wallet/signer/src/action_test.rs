@@ -1,10 +1,10 @@
 use starknet_pq_ledger_core::transaction::Transaction;
 use starknet_pq_ledger_core::{
-    AccountPolicy, Action, Address, Amount, BoundedVec, Delay, Digest, Encode, GasPrice,
-    LogicalKey, MAX_GUARDIAN_SIGNATURES, MAX_LOGICAL_KEYS, Metadata, NetworkId, Nonce,
-    OverCapError, PolicyAction, PolicyRef, PublicKey, RoleListError, RoleLists, SchemeSet,
-    SignaturePosition, SignatureScheme, SigningKey, TransactionVersion, Transfer, Transfers,
-    Triplet, TripletIndex, TxBody, TxBodyError, decode_exact,
+    AccountPolicy, Action, Address, Amount, BoundedVec, ChainId, Delay, Digest, Encode, GasPrice,
+    LogicalKey, MAX_GUARDIAN_SIGNATURES, MAX_LOGICAL_KEYS, Metadata, Nonce, OverCapError,
+    PolicyAction, PolicyRef, PublicKey, RoleListError, RoleLists, SchemeSet, SignaturePosition,
+    SignatureScheme, SigningKey, TransactionVersion, Transfer, Transfers, Triplet, TripletIndex,
+    TxBody, TxBodyError, decode_exact,
 };
 
 use super::{
@@ -17,7 +17,7 @@ use crate::hex_bytes::{HexError, from_hex, to_hex};
 use crate::transaction_view::{KeyView, policy_view};
 use crate::wallet_account::WalletAccount;
 
-const NETWORK: u64 = 45;
+const NETWORK: ChainId = ChainId::from_static("DEV_45");
 const LATER_NONCE: u64 = 7;
 
 fn address(byte: u8) -> Address {
@@ -40,7 +40,7 @@ fn check_signatures(
     assert_eq!(
         transaction
             .authorization
-            .verify_signatures(&transaction.tx_hash(NetworkId(NETWORK)), schemes()),
+            .verify_signatures(&transaction.tx_hash(NETWORK), schemes()),
         Ok(())
     );
     let public_key = |key: &SigningKey| key.public_key().clone();
@@ -57,7 +57,7 @@ fn sender() -> Address {
 /// A payment the owner signs alone, from the signing key's own account.
 fn request(nonce: u64, transfers: &[(u8, &str)]) -> ActionRequest {
     ActionRequest {
-        network: NETWORK,
+        chain_id: NETWORK,
         nonce,
         price: "2".to_owned(),
         signing_mode: SigningMode::Owner,
@@ -126,7 +126,7 @@ fn preview_transfer(
 /// `body` signed by `signing_key` alone, as the owner.
 fn sign_transfer(signing_key: &SigningKey, body: TxBody) -> SignedAction {
     let signed = signed_by(unsigned_transaction(body), SignerRole::Owner, [signing_key]);
-    encode_action(&signed, NetworkId(NETWORK))
+    encode_action(&signed, NETWORK)
 }
 
 /// `transaction` with the signature of each of `keys` added to the list of `role`, in turn.
@@ -136,7 +136,7 @@ fn signed_by<'a>(
     keys: impl IntoIterator<Item = &'a SigningKey>,
 ) -> Transaction {
     keys.into_iter().fold(transaction, |partial, key| {
-        add_signature(partial, NetworkId(NETWORK), role, key).unwrap()
+        add_signature(partial, NETWORK, role, key).unwrap()
     })
 }
 
@@ -307,7 +307,7 @@ fn test_a_request_carries_the_metadata_it_names_and_none_otherwise() {
     );
     // The page sends it as the field `metadata`, and may leave it out.
     let json = format!(
-        r#"{{"network":45,"nonce":7,"price":"2","signingMode":"owner","action":{{"kind":"transfers","tripletIndex":0,"transfers":[{{"recipient":"{}","amount":"250000"}}]}},"metadata":"{METADATA_HEX}"}}"#,
+        r#"{{"chainId":"DEV_45","nonce":7,"price":"2","signingMode":"owner","action":{{"kind":"transfers","tripletIndex":0,"transfers":[{{"recipient":"{}","amount":"250000"}}]}},"metadata":"{METADATA_HEX}"}}"#,
         address_hex(2)
     );
     assert_eq!(serde_json::from_str::<ActionRequest>(&json).unwrap(), with);
@@ -325,10 +325,7 @@ fn test_a_request_carries_the_metadata_it_names_and_none_otherwise() {
     let account = slh_sha2_account();
     let body = tx_body(account.address(), &with).unwrap();
     let signed = sign_transfer(account.signing_key(), body.clone());
-    assert_eq!(
-        signed.hash,
-        to_hex(body.tx_hash(NetworkId(NETWORK)).as_bytes())
-    );
+    assert_eq!(signed.hash, to_hex(body.tx_hash(NETWORK).as_bytes()));
     assert_eq!(signed.body_bytes, 141);
     let transaction = decoded(&signed.raw);
     assert_eq!(transaction.body, body);
@@ -384,7 +381,7 @@ fn test_refuses_metadata_that_is_not_32_bytes_of_hex() {
 #[test]
 fn test_reads_the_request_the_page_sends_and_no_other_field() {
     let json = format!(
-        r#"{{"network":45,"nonce":7,"price":"2","signingMode":"owner","action":{{"kind":"transfers","tripletIndex":0,"transfers":[{{"recipient":"{}","amount":"250000"}}]}}}}"#,
+        r#"{{"chainId":"DEV_45","nonce":7,"price":"2","signingMode":"owner","action":{{"kind":"transfers","tripletIndex":0,"transfers":[{{"recipient":"{}","amount":"250000"}}]}}}}"#,
         address_hex(2)
     );
     assert_eq!(
@@ -392,12 +389,12 @@ fn test_reads_the_request_the_page_sends_and_no_other_field() {
         request(LATER_NONCE, &[(2, "250000")])
     );
     // A request without the network names no transaction: the network is part of what is signed.
-    let without_network = json.replace(r#""network":45,"#, "");
+    let without_network = json.replace(r#""chainId":"DEV_45","#, "");
     assert!(
         serde_json::from_str::<ActionRequest>(&without_network)
             .unwrap_err()
             .to_string()
-            .contains("missing field `network`")
+            .contains("missing field `chainId`")
     );
     let with_extra = json.replace(r#""nonce":7"#, r#""nonce":7,"from":"0x00""#);
     assert!(
@@ -509,10 +506,7 @@ fn test_signs_a_first_payment_the_node_decodes_and_verifies() {
     let account = slh_sha2_account();
     let body = tx_body(account.address(), &request(0, &[(2, "250000")])).unwrap();
     let signed = sign_transfer(account.signing_key(), body.clone());
-    assert_eq!(
-        signed.hash,
-        to_hex(body.tx_hash(NetworkId(NETWORK)).as_bytes())
-    );
+    assert_eq!(signed.hash, to_hex(body.tx_hash(NETWORK).as_bytes()));
     let raw = from_hex(&signed.raw).unwrap();
     assert_eq!(raw.len(), signed.transaction_bytes);
     assert_eq!(signed.body_bytes, 109);
@@ -528,8 +522,8 @@ fn test_signs_a_first_payment_the_node_decodes_and_verifies() {
     assert_eq!(transaction.body, body);
     assert_eq!(transaction.sender(), account.address());
     assert_ne!(
-        transaction.tx_hash(NetworkId(NETWORK + 1)),
-        transaction.tx_hash(NetworkId(NETWORK))
+        transaction.tx_hash(ChainId::from_static("OTHER")),
+        transaction.tx_hash(NETWORK)
     );
     assert_eq!(transaction.num_signatures(), 1);
     check_signatures(&transaction, Some(account.signing_key()), None);
@@ -608,7 +602,7 @@ fn test_builds_a_zero_amount_only_when_the_request_allows_it() {
 
 #[test]
 fn test_reads_allow_zero_amounts_from_json_and_takes_its_absence_as_false() {
-    let base = r#"{"network":1,"nonce":1,"price":"2","signingMode":"owner","action":{"kind":"transfers","tripletIndex":0,"transfers":[{"recipient":"0x0101010101010101010101010101010101010101010101010101010101010101","amount":"0"}]"#;
+    let base = r#"{"chainId":"SNL1_DEVNET","nonce":1,"price":"2","signingMode":"owner","action":{"kind":"transfers","tripletIndex":0,"transfers":[{"recipient":"0x0101010101010101010101010101010101010101010101010101010101010101","amount":"0"}]"#;
     let allows = |json: &str| match serde_json::from_str::<ActionRequest>(json)
         .map(|request| request.action)
     {
@@ -640,7 +634,7 @@ fn test_owner_signature_precedes_the_guardian_count() {
     assert_eq!(
         transaction
             .authorization
-            .verify_signatures(&transaction.tx_hash(NetworkId(NETWORK)), schemes()),
+            .verify_signatures(&transaction.tx_hash(NETWORK), schemes()),
         Err(RoleListError::InvalidSignature(SignaturePosition::Sender(
             0
         )))
@@ -828,7 +822,7 @@ fn test_adds_each_signature_where_the_ledger_orders_its_key_whatever_order_keys_
         assert_eq!(
             transaction
                 .authorization
-                .verify_signatures(&transaction.tx_hash(NetworkId(NETWORK)), schemes()),
+                .verify_signatures(&transaction.tx_hash(NETWORK), schemes()),
             Ok(())
         );
         assert_eq!(transaction.body, unsigned.body);
@@ -878,8 +872,8 @@ fn test_takes_every_signature_a_policy_can_ask_and_no_more() {
         &guardian_keys,
     );
     assert_eq!(signed.num_signatures(), 18);
-    let network = NetworkId(NETWORK);
-    let hash = signed.tx_hash(network);
+    let chain_id = NETWORK;
+    let hash = signed.tx_hash(chain_id);
     assert_eq!(
         signed.authorization.verify_signatures(&hash, schemes()),
         Ok(())
@@ -925,13 +919,18 @@ fn test_takes_every_signature_a_policy_can_ask_and_no_more() {
 
     // Each list is full: a thirteenth owner and a seventh guardian are refused, unsigned.
     assert_eq!(
-        add_signature(signed.clone(), network, SignerRole::Owner, &fast_key(13)),
+        add_signature(signed.clone(), chain_id, SignerRole::Owner, &fast_key(13)),
         Err(ActionError::TooManySignatures {
             role: SignerRole::Owner
         })
     );
     assert_eq!(
-        add_signature(signed.clone(), network, SignerRole::Guardian, &fast_key(27)),
+        add_signature(
+            signed.clone(),
+            chain_id,
+            SignerRole::Guardian,
+            &fast_key(27)
+        ),
         Err(ActionError::TooManySignatures {
             role: SignerRole::Guardian
         })
@@ -949,7 +948,7 @@ fn test_a_list_takes_a_key_once() {
     // The three keys hold the list's first, inner and last places, and each is refused again.
     for key in &keys {
         assert_eq!(
-            add_signature(owners.clone(), NetworkId(NETWORK), SignerRole::Owner, key),
+            add_signature(owners.clone(), NETWORK, SignerRole::Owner, key),
             Err(ActionError::DuplicateSigner {
                 role: SignerRole::Owner
             })
@@ -960,7 +959,7 @@ fn test_a_list_takes_a_key_once() {
     let both = signed_by(owners, SignerRole::Guardian, [&keys[0]]);
     assert_eq!(both.num_signatures(), 4);
     assert_eq!(
-        add_signature(both, NetworkId(NETWORK), SignerRole::Guardian, &keys[0]),
+        add_signature(both, NETWORK, SignerRole::Guardian, &keys[0]),
         Err(ActionError::DuplicateSigner {
             role: SignerRole::Guardian
         })

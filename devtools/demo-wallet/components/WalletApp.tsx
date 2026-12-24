@@ -207,7 +207,7 @@ export function WalletApp() {
       for (const index of [...people.pickable, people.faucet]) {
         try {
           const info = await signer.loadKey(
-            fundedKeyRef(network.networkId, network.schemes, index),
+            fundedKeyRef(network.chainId, network.schemes, index),
           );
           labels.set(info.address, index);
         } catch {
@@ -228,7 +228,7 @@ export function WalletApp() {
   );
   const storeKey = useCallback(
     (name: string) =>
-      network === undefined ? undefined : networkKey(network.networkId, network.genesisHash, name),
+      network === undefined ? undefined : networkKey(network.chainId, network.genesisHash, name),
     [network],
   );
 
@@ -342,7 +342,7 @@ export function WalletApp() {
             return;
           }
           const keyOf = (index: number) =>
-            fundedKeyRef(network.networkId, network.schemes, index);
+            fundedKeyRef(network.chainId, network.schemes, index);
           const key = keyOf(choice.index);
           const info = await signer.loadKey(key);
           next = { label: `Account ${choice.index}`, badge: String(choice.index), address: info.address, scheme: info.scheme, key, ownerKeys: [key], keySlot: info.keySlot };
@@ -998,7 +998,7 @@ export function WalletApp() {
     if (parsed.kind === "address") return { address: parsed.address, index: undefined };
     if (signer === undefined || network === undefined) throw new Error("The signer is not ready yet.");
     try {
-      const key = await signer.loadKey(fundedKeyRef(network.networkId, network.schemes, parsed.index));
+      const key = await signer.loadKey(fundedKeyRef(network.chainId, network.schemes, parsed.index));
       return { address: key.address, index: parsed.index };
     } catch (error) {
       throw new Error(`Could not derive account ${parsed.index}: ${errorText(error)}`);
@@ -1056,7 +1056,7 @@ export function WalletApp() {
           <StatusStrip
             avgIntervalSecs={summary.avgIntervalSecs}
             health={health}
-            networkId={network?.networkId}
+            chainId={network?.chainId}
             head={head}
             now={now}
             onLatest={() => {
@@ -1117,7 +1117,7 @@ export function WalletApp() {
             exact={typeof pickedBlock === "object" ? pickedBlock : undefined}
             unavailable={unavailable}
             api={api}
-            networkId={network?.networkId}
+            chainId={network?.chainId}
             labelOf={labelOf}
             onClose={() => showView("Wallet")}
             me={active?.address}
@@ -1320,7 +1320,7 @@ export function WalletApp() {
           </summary>
           <div className="facts-list">
             <Fact label="Endpoint" value={NODE_API_URL.replace(/^https?:\/\//, "")} />
-            <Fact label="Network" value={network === undefined ? "…" : `${network.networkId} · ${NETWORK_LABEL}`} />
+            <Fact label="Network" value={network === undefined ? "…" : `${network.chainId} · ${NETWORK_LABEL}`} />
             {active === undefined
               ? <Fact label="New account scheme" value={network === undefined ? "…" : newKeyScheme} />
               : <Fact label="Active key scheme" value={active.scheme} />}
@@ -1369,7 +1369,7 @@ export function WalletApp() {
           scheme={activeScheme}
           api={api}
           signer={signer}
-          networkId={network.networkId}
+          chainId={network.chainId}
           feeParams={network.feeParams}
           schemes={network.schemes}
 
@@ -1395,7 +1395,7 @@ export function WalletApp() {
         <MintSheet
           api={api}
           signer={signer}
-          networkId={network.networkId}
+          chainId={network.chainId}
           feeParams={network.feeParams}
           schemes={network.schemes}
           faucetIndex={people.faucet}
@@ -1425,7 +1425,7 @@ export function WalletApp() {
             key={current.address}
             api={api}
             signer={signer}
-            networkId={network.networkId}
+            chainId={network.chainId}
           feeParams={network.feeParams}
             maxTxGas={maxTxGas}
             scheme={activeScheme}
@@ -1455,7 +1455,7 @@ export function WalletApp() {
             key={current.address}
             api={api}
             signer={signer}
-            networkId={network.networkId}
+            chainId={network.chainId}
           feeParams={network.feeParams}
             scheme={activeScheme}
             schemes={network.schemes}
@@ -1482,7 +1482,7 @@ export function WalletApp() {
             key={active.address}
             api={api}
             signer={signer}
-            networkId={network.networkId}
+            chainId={network.chainId}
           feeParams={network.feeParams}
             scheme={activeScheme}
             me={active}

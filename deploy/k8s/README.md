@@ -146,12 +146,13 @@ the miners that were peers is moved first: "A devnet deployed before the miner w
 mining calls".
 
 `config.yaml` sets `DEVNET: "true"`: the network is a development network, of the node's
-default values, which for now are the testnet's. With `DEVNET: "false"`, or without it, the
+default values. With `DEVNET: "false"`, or without it, the
 nodes join the testnet and do not start if one of the settings below is set. For a devnet of
 other values, add any of these to `config.yaml`; each must be the same on every node, and
 changing one starts a different chain:
 
-- `NETWORK`: any number; processes of different networks refuse each other. Default 1.
+- `CHAIN_ID` defaults to `SNL1_DEVNET`. Set a distinct ID for independent devnets, using 1–32
+  uppercase ASCII letters, digits or underscores. `SNL1_MAINNET` and `SNL1_TESTNET` are reserved.
 - `GENESIS_TIMESTAMP`: the genesis block's timestamp, in seconds since the Unix epoch: when the
   network starts. `start-devnet-over.sh` and `move-devnet-to-namespace.sh` set a development
   network's to the time they apply, in their copy of `config.yaml`, and print it. Add the line
@@ -233,15 +234,18 @@ deploy/k8s/move-devnet-to-namespace.sh --context <context> --old-namespace <old>
     --new-namespace <new> --registry <registry> --ingress-file <api-ingress.yaml with its host and issuer>
 ```
 
+Both namespaces must be devnets (`DEVNET: "true"`). A devnet with no `CHAIN_ID` uses
+`SNL1_DEVNET`. Use this script only with deployments that support named chain IDs.
+
 1. It builds and pushes the image, makes the new namespace (which must not exist yet) and
-   applies the manifests there as a devnet (`DEVNET: "true"`), with a `NETWORK` number other
-   than the old network's (the old one's plus one, or `--network`; a network whose `config.yaml`
-   names none is network 1, the node's default), so that the two refuse each other even if
-   something connects them.
+   applies the manifests there as a devnet (`DEVNET: "true"`), with a fresh chain ID.
+   The default is `SNL1_DEV_` followed by the uppercase namespace with hyphens replaced by
+   underscores. Use `--chain-id` for a name longer than 32 characters or a reused namespace.
+   The script refuses the old chain ID.
 2. It waits until the new network's pods are ready and its chain has grown by 3 blocks. If
    that never happens the run fails, the old namespace has not been touched, and the last
    lines say how to remove the new one.
-3. It prints the two networks side by side: namespace, image, network number and height.
+3. It prints the two networks side by side: namespace, image, chain ID and height.
 4. When the new namespace's name is typed, it moves the public address: it copies the issuer
    and the certificate's Secret to the new namespace and waits until the issuer is ready
    there, deletes the Ingress and then the other objects of the file in the old namespace,
@@ -249,9 +253,9 @@ deploy/k8s/move-devnet-to-namespace.sh --context <context> --old-namespace <old>
 5. When the old namespace's name is typed, a second and separate question, it deletes the old
    namespace, after listing what goes with it.
 
-A run stopped at a question leaves both networks running; the same command with `--resume`
-goes on from step 2: it builds nothing and applies none of the devnet's manifests, and
-copies only what an earlier run did not. `--dry-run` reads the cluster,
+A run stopped at a question leaves both networks running. To continue from step 2, add
+`--resume` and omit `--chain-id`. The script reads the ID from the new devnet, builds nothing,
+applies none of its manifests and copies only what an earlier run did not. `--dry-run` reads the cluster,
 prints every command that would change something and changes nothing. Both namespaces and
 the context are required and named on every `kubectl` call.
 
@@ -292,7 +296,7 @@ of the old namespace goes with it at step 5.
   simulator keep a core busy), the volumes (20 GiB per pod with one), and with `--with-prover` the prover and its
   workers, which are the largest machines of a devnet.
 - The new chain starts at genesis. No block, balance or proof of the old network carries
-  over, and the wallets of people must be pointed at the new network number.
+  over, and the wallets of people must be pointed at the new chain ID.
 - The metrics carry the `namespace` label, and `dashboard.json` and the event annotations
   filter by it ("The dashboard"): a dashboard of the old namespace shows nothing of the new
   one until its filters name it.
@@ -770,7 +774,7 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   tx-simulator-0`) so it dials the new one. Blocks come faster until the difficulty has taken
   the new miner in, within an hour or two.
 - **Start over** with fresh volumes when changing `GENESIS_TIMESTAMP`, `BLOCK_INTERVAL_SECS`,
-  `DIFFICULTY`, `MIN_PRICE`, `MAX_PRICE`, `SCHEME`, `NETWORK`, genesis accounts, delay parameters, block limits or
+  `DIFFICULTY`, `MIN_PRICE`, `MAX_PRICE`, `SCHEME`, `CHAIN_ID`, genesis accounts, delay parameters, block limits or
   storage format. Also start over if a build changes circuit keys under the same proof
   format tag. No pod detects that change (see "Deploy the prover").
   An incompatible volume puts a pod in a restart loop. A different genesis hash, including
@@ -802,7 +806,7 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
   connect as a peer. Keep the Service inside the cluster.
 - One cluster only. Producers in other clusters would need addresses reachable from outside.
 - Peers are the fixed names above; discovery is not wired in.
-- The funded accounts' keys are derived from the network id: anyone who knows it can sign for
+- The funded accounts' keys are derived from the chain ID: anyone who knows it can sign for
   them.
 - Give each concurrent simulator a distinct, stable ID. Reusing an ID makes two
   simulators sign competing orders for the same workers and nonces.
@@ -814,7 +818,7 @@ kubectl delete -n <namespace> statefulset rpc-miner --ignore-not-found
 - The miner works on a simulated Bitcoin mining job inside the binary. No Bitcoin node or
   pool is involved.
 - Processes started with different block intervals, or one of them with a fixed difficulty,
-  can still connect. The genesis block binds the network id, its timestamp, starting target, both price bounds,
+  can still connect. The genesis block binds the chain ID, its timestamp, starting target, both price bounds,
   signature schemes, funded accounts, delay parameters and block limits. The difficulty
   adjustment is separate. These processes agree on block 1, then each drops the other for a
   wrong target, again at every redial. Every pod takes its parameters from the one ConfigMap, which is what keeps this from happening.

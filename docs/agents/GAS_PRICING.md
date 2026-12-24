@@ -48,7 +48,7 @@ Caching, prefetching and log length never change the charge.
 
 Owner and guardian keys cost the same per signature. Each validated key's
 scheme determines the verification cost and fixed signature size.
-The transaction hash covers the network ID and the body. The block commits
+The transaction hash covers the chain ID and the body. The block commits
 to the ordered signing keys. Signature bytes cost 2 gas each for relay
 even when a node later prunes them.
 

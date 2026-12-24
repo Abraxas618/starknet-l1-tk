@@ -43,7 +43,7 @@ fn bad_arguments_exit_with_the_usage_status() {
 }
 
 fn a_devnet_key_piped_to_address_gives_the_funded_address() {
-    let mut writer = keygen(&["devnet", "--network", "1", "--scheme-index", "0"])
+    let mut writer = keygen(&["devnet", "--chain-id", "SNL1_DEVNET", "--scheme-index", "0"])
         .stdout(Stdio::piped())
         .spawn()
         .expect("the binary starts");
@@ -54,10 +54,10 @@ fn a_devnet_key_piped_to_address_gives_the_funded_address() {
         .expect("the binary runs");
     assert_eq!(writer.wait().expect("the binary ends").code(), Some(0));
     assert_eq!(address.status.code(), Some(0));
-    // The pin of `funded_keys_have_the_pinned_addresses` in starknet-pq-devnet: network 1,
+    // The pin of `funded_keys_have_the_pinned_addresses` in starknet-pq-devnet: SNL1_DEVNET,
     // SLH-BLAKE2s-128s account 0.
     assert_eq!(
         String::from_utf8_lossy(&address.stdout),
-        "address 0x117616b21a68d949f5813f8b7589c46a010a69fcf8786ae3b0fc184ad4563aef\n"
+        "address 0x2a10601f03a0bc715ce1a050d1d9d19f8f06ede5de71bab42b03a9e81ce86288\n"
     );
 }

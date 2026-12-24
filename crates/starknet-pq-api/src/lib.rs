@@ -11,7 +11,7 @@
 //! Conventions: hashes and addresses are `0x` and 64 lowercase hex digits, and byte strings
 //! are `0x` and lowercase hex. An integer wider than 32 bits is a canonical decimal string,
 //! since a JSON number is exact only up to 2^53 in most clients: amounts and prices, and
-//! heights, times, nonces, gas and the network ID. An integer of 32 bits or fewer is a JSON
+//! heights, times, nonces and gas. An integer of 32 bits or fewer is a JSON
 //! number. Each type of the ledger has its one JSON form, and a 64-bit number without a type
 //! of its own is a [`decimal_u64::DecimalU64`]. The reads of an account
 //! and of a transaction's status name the head they were made at, and take an optional `at`, a

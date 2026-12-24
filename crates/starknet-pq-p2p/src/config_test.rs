@@ -17,12 +17,12 @@ fn the_execution_params_match_the_config() {
     let delay_params = DelayParams::new(BLOCK_GAS_LIMIT)
         .expect("a full block covers the heaviest delayed transfer");
     let mut config = config();
-    config.network = NetworkId(7);
+    config.chain_id = ChainId::from_static("DEV_7");
     config.delay_params = delay_params;
     assert_eq!(
         config.execution_params(),
         ExecutionParams {
-            network: NetworkId(7),
+            chain_id: ChainId::from_static("DEV_7"),
             signature_schemes: config.signature_schemes,
             fee_params: config.fee_params,
             delay_params,
@@ -124,7 +124,7 @@ fn invalid_configs_are_named() {
 /// A config whose every field of the digest is set apart from the test default.
 fn config_with_two_accounts_and_two_schemes() -> NodeConfig {
     let mut config = config();
-    config.network = NetworkId(0x0102_0304_0506_0708);
+    config.chain_id = ChainId::MAINNET;
     config.genesis_accounts = vec![(address(2), Amount(5)), (address(1), Amount(u128::MAX))];
     config.signature_schemes = SchemeSet::new(&[
         SignatureScheme::SlhBlake2s128f,
@@ -139,7 +139,8 @@ fn config_with_two_accounts_and_two_schemes() -> NodeConfig {
 #[test]
 fn test_genesis_config_digest_hashes_the_documented_preimage() {
     let config = config_with_two_accounts_and_two_schemes();
-    let mut preimage = vec![8, 7, 6, 5, 4, 3, 2, 1];
+    let mut preimage = b"SNL1_MAINNET".to_vec();
+    preimage.resize(32, 0);
     // The accounts in the list's order, not in address order.
     preimage.extend([2, 0, 0, 0]);
     preimage.extend(address(2).as_bytes());
@@ -161,7 +162,7 @@ fn test_genesis_config_digest_hashes_the_documented_preimage() {
     assert_eq!(GENESIS_CONFIG_TAG.as_str(), "SNPQ/GENESIS-CONFIG/v0");
     assert_eq!(
         config.genesis_config_digest().to_string(),
-        "b1b1c5ca9d9deb90eaa527dc417d3e931af8ce2966b76f43524d3de730386fbf"
+        "184da98d711141c40a1d5d2e35eaa7c21956159e9cfd850670217a7ce2d0a501"
     );
 }
 
@@ -188,7 +189,7 @@ fn test_genesis_hash_differs_for_every_change_to_state_or_rules() {
     let base = config_with_two_accounts_and_two_schemes();
     let changes: [fn(&mut NodeConfig); 12] = [
         |_| {},
-        |config| config.network = NetworkId(1),
+        |config| config.chain_id = ChainId::DEVNET,
         |config| config.genesis_accounts[0].1 = Amount(6),
         |config| config.genesis_accounts[0].0 = address(3),
         |config| config.genesis_accounts.reverse(),

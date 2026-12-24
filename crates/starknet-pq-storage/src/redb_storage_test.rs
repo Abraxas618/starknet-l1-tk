@@ -5,8 +5,8 @@ use redb::{ReadableTableMetadata, TableHandle};
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_ledger_core::transaction::{Transfer, Transfers};
 use starknet_pq_ledger_core::{
-    AccountPolicy, Action, Amount, Authorization, BLOCK_GAS_LIMIT, Delay, DelayParams, Digest,
-    FeeParams, GasAmount, GasPrice, NetworkId, Nonce, PublicKey, RoleLists, SchemeSet, Signature,
+    AccountPolicy, Action, Amount, Authorization, BLOCK_GAS_LIMIT, ChainId, Delay, DelayParams,
+    Digest, FeeParams, GasAmount, GasPrice, Nonce, PublicKey, RoleLists, SchemeSet, Signature,
     SignatureScheme, TransactionVersion, TripletIndex,
 };
 use starknet_pq_p2p::authorization_record::{AuthorizationRecord, KeyBits, SignerKeys};
@@ -50,12 +50,12 @@ fn sender_address(sender: u8) -> Address {
 }
 
 fn listed_entry(transaction: &Transaction) -> TxListEntry {
-    TxListEntry::of_transaction(transaction, NetworkId(1))
+    TxListEntry::of_transaction(transaction, ChainId::DEVNET)
 }
 
 fn signed_tx(transaction: Transaction) -> BlockTx {
     BlockTx::Signed {
-        tx_hash: transaction.tx_hash(NetworkId(1)),
+        tx_hash: transaction.tx_hash(ChainId::DEVNET),
         transaction,
     }
 }
@@ -155,9 +155,9 @@ fn account(balance: u128, nonce: u64) -> AccountRecord {
 fn writes() -> Vec<Vec<WriteOp>> {
     let (tx_a, tx_b, tx_c) = (transaction(1, 0), transaction(2, 0), transaction(3, 0));
     let (hash_a, hash_b, hash_c) = (
-        tx_a.tx_hash(NetworkId(1)),
-        tx_b.tx_hash(NetworkId(1)),
-        tx_c.tx_hash(NetworkId(1)),
+        tx_a.tx_hash(ChainId::DEVNET),
+        tx_b.tx_hash(ChainId::DEVNET),
+        tx_c.tx_hash(ChainId::DEVNET),
     );
     let (entry_a, entry_b) = (listed_entry(&tx_a), listed_entry(&tx_b));
     let (genesis_hash, genesis) = block(BlockHash::default(), 0, 0);
@@ -204,12 +204,12 @@ fn writes() -> Vec<Vec<WriteOp>> {
             WriteOp::PutStateRow(StateRow::DelayedSequence(3)),
         ],
         vec![WriteOp::PutTx {
-            tx_hash: tx_a.tx_hash(NetworkId(1)),
+            tx_hash: tx_a.tx_hash(ChainId::DEVNET),
             transaction: tx_a,
         }],
         vec![
             WriteOp::PutTx {
-                tx_hash: tx_b.tx_hash(NetworkId(1)),
+                tx_hash: tx_b.tx_hash(ChainId::DEVNET),
                 transaction: tx_b,
             },
             WriteOp::PutScore {
@@ -829,9 +829,9 @@ fn test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots() {
     let paid = transaction(1, 0);
     let queued = transaction(2, 0);
     let hashes = [
-        paid.tx_hash(NetworkId(1)),
+        paid.tx_hash(ChainId::DEVNET),
         TxHash::from([0; 32]),
-        queued.tx_hash(NetworkId(1)),
+        queued.tx_hash(ChainId::DEVNET),
     ];
     disk.write(vec![
         store_block(
@@ -905,11 +905,11 @@ fn transactions_read_in_one_go_are_those_read_one_by_one_in_order() {
     let (held, other, never_written) = (transaction(1, 0), transaction(2, 0), transaction(3, 0));
     on_disk.write(vec![
         WriteOp::PutTx {
-            tx_hash: held.tx_hash(NetworkId(1)),
+            tx_hash: held.tx_hash(ChainId::DEVNET),
             transaction: held.clone(),
         },
         WriteOp::PutTx {
-            tx_hash: other.tx_hash(NetworkId(1)),
+            tx_hash: other.tx_hash(ChainId::DEVNET),
             transaction: other.clone(),
         },
     ]);
@@ -945,7 +945,7 @@ fn copy_of(payment: &Transaction, signer: u8, signature: u8) -> Transaction {
 
 fn node(storage: RedbStorage) -> Node<RedbStorage, FixedTargetRules> {
     let config = NodeConfig {
-        network: NetworkId(1),
+        chain_id: ChainId::DEVNET,
         relay_txs: true,
         min_version: ProtocolVersion::V1,
         max_version: ProtocolVersion::V1,
@@ -1025,7 +1025,7 @@ fn test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen() {
             peer,
             Message::Handshake(Handshake {
                 version: ProtocolVersion::V1,
-                network: node.config().network,
+                chain_id: node.config().chain_id,
                 relay_txs: true,
                 head,
                 work: node.head().total_work,
@@ -1089,7 +1089,7 @@ fn test_forks_listing_the_same_keys_share_one_body_and_the_first_authorization()
     assert_eq!(
         table_bytes(&disk, TX_BODIES),
         vec![(
-            *payment.tx_hash(NetworkId(1)).as_bytes(),
+            *payment.tx_hash(ChainId::DEVNET).as_bytes(),
             payment.body.encode()
         )]
     );
@@ -1147,7 +1147,7 @@ fn test_an_existing_body_cannot_supply_a_missing_entry() {
     let (_, stored) = block(BlockHash::default(), 1, 1);
     disk.write(vec![
         WriteOp::PutTx {
-            tx_hash: payment.tx_hash(NetworkId(1)),
+            tx_hash: payment.tx_hash(ChainId::DEVNET),
             transaction: payment,
         },
         store_block(stored, vec![BlockTx::Stored(other_entry)]),
@@ -1294,7 +1294,7 @@ fn test_a_database_without_a_marker_is_refused_without_changing_its_rows() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("chain.redb");
     let whole = transaction(1, 0);
-    let tx_hash = *whole.tx_hash(NetworkId(1)).as_bytes();
+    let tx_hash = *whole.tx_hash(ChainId::DEVNET).as_bytes();
     {
         let database = Database::create(&path).unwrap();
         let write = database.begin_write().unwrap();
@@ -1369,7 +1369,7 @@ fn test_a_database_with_transaction_hashes_as_the_only_keys_requires_a_fresh_dir
     let directory = file_with_meta_row(FORMAT_VERSION_KEY, &format_marker(FORMAT_VERSION));
     let path = directory.path().join("chain.redb");
     let payment = transaction(1, 0);
-    let hash = payment.tx_hash(NetworkId(1));
+    let hash = payment.tx_hash(ChainId::DEVNET);
     {
         let database = Database::open(&path).unwrap();
         let write = database.begin_write().unwrap();
@@ -1912,7 +1912,7 @@ proptest::proptest! {
             target: CompactTarget::EASIEST,
             reward: Amount(1_000),
         };
-        let params=ExecutionParams{network:NetworkId(1),signature_schemes:SchemeSet::single(SignatureScheme::SlhBlake2s128s),
+        let params=ExecutionParams{chain_id:ChainId::DEVNET,signature_schemes:SchemeSet::single(SignatureScheme::SlhBlake2s128s),
         fee_params: FeeParams::new(GasPrice(1),GasPrice(1_000)).unwrap(),
         delay_params:DelayParams::new(BLOCK_GAS_LIMIT)
             .unwrap(),

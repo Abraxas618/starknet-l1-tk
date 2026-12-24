@@ -301,7 +301,7 @@ pub fn devnet_build() -> NodeBuild {
 /// # Errors
 ///
 /// The directory or the file could not be created or opened, another process holds the file,
-/// or the file belongs to another chain. The genesis hash covers `--network`,
+/// or the file belongs to another chain. The genesis hash covers `--chain-id`,
 /// `--genesis-timestamp`, the target from `--difficulty`, the price bounds, `--scheme`, delay
 /// parameters and block limits. Storage also records the difficulty adjustment
 /// (`--block-interval-secs` with an adjustment, `--fixed-difficulty` without).
@@ -362,7 +362,7 @@ pub fn api_network_info(
 ) -> NetworkInfo {
     NetworkInfo {
         api_version: API_VERSION,
-        network_id: params.network,
+        chain_id: params.chain_id,
         genesis_hash: params.genesis_header(genesis_accounts.to_vec()).hash(),
         schemes: params.schemes.iter().collect(),
         tx_versions: TX_VERSIONS,
@@ -606,7 +606,7 @@ pub async fn run_with(
 /// What `config` makes of the process, for its metrics.
 fn process_info(config: &DevnetConfig) -> ProcessInfo {
     ProcessInfo {
-        network: config.params.network,
+        chain_id: config.params.chain_id,
         schemes: config.params.schemes,
         role: Role::Node,
         difficulty: config.params.difficulty,

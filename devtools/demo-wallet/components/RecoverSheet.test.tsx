@@ -26,8 +26,8 @@ const guarded: ActiveAccount = {
   badge: "5",
   address: ME,
   keySlot: { schemeType: 2, publicKey: ME },
-  key: { kind: "funded", network: 1, schemes: [scheme], index: 5 },
-  ownerKeys: [{ kind: "funded", network: 1, schemes: [scheme], index: 5 }],
+  key: { kind: "funded", chainId: "SNL1_DEVNET", schemes: [scheme], index: 5 },
+  ownerKeys: [{ kind: "funded", chainId: "SNL1_DEVNET", schemes: [scheme], index: 5 }],
   guardian: { address: GUARDIAN, label: "Account 0", keys: [guardianKey] },
 };
 const OTHER_SCHEME = "SLH-BLAKE2s-128f";
@@ -154,14 +154,14 @@ function renderSheet(
       guardians={options.external ? {
         api, signer,
         network: {
-          apiVersion: "1", networkId: 1, genesisHash: ME, schemes: [scheme], txVersions: [1],
+          apiVersion: "1", chainId: "SNL1_DEVNET", genesisHash: ME, schemes: [scheme], txVersions: [1],
           blockIntervalSeconds: 2, maxFutureTimestampSeconds: 60, fundedAccounts: 512,
           feeParams: PARAMS, nodeCommit: undefined,
         },
         resolve: async () => ({ address: GUARDIAN, label: "External", keys: [], threshold: 1 }),
       } : undefined}
       signer={signer}
-      networkId={1}
+      chainId="SNL1_DEVNET"
       scheme={scheme}
       schemes={options.schemes ?? [scheme, OTHER_SCHEME]}
       feeParams={PARAMS}
@@ -199,7 +199,7 @@ describe("RecoverSheet", () => {
     expect(previewAction.mock.calls[0]![0]).toEqual(guarded.key);
     expect(previewAction.mock.calls[0]![2]).toMatchObject({ numOwnerSignatures: 0, numGuardianSignatures: 1 });
     expect(request).toEqual({
-      network: 1,
+      chainId: "SNL1_DEVNET",
       nonce: 4,
       price: "1",
       signingMode: "guardian",
@@ -313,7 +313,7 @@ describe("RecoverSheet", () => {
     const input = await screen.findByLabelText("Import approval file");
     expect(onKeepReplacementKey).toHaveBeenCalledTimes(1);
     expect(onKeepReplacementKey.mock.invocationCallOrder[0]).toBeLessThan(download.mock.invocationCallOrder[0]!);
-    const reply = { size: 120, text: async () => JSON.stringify({ network: 1, genesis: ME, raw: "0x02" }) };
+    const reply = { size: 120, text: async () => JSON.stringify({ chainId: "SNL1_DEVNET", genesis: ME, raw: "0x02" }) };
     fireEvent.change(input, { target: { files: [reply] } });
     expect(await screen.findByText("Estimated fee")).toBeDefined();
     expect(screen.queryByText("Awaiting signing keys")).toBeNull();

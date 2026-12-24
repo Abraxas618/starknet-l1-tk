@@ -7,7 +7,7 @@ use http::StatusCode;
 use jsonrpsee::{Extensions, RpcModule};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use starknet_pq_ledger_core::{GasPrice, NetworkId, SignatureScheme, SigningKey, to_prefixed_hex};
+use starknet_pq_ledger_core::{ChainId, GasPrice, SignatureScheme, SigningKey, to_prefixed_hex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use tokio::time::{self, Instant};
@@ -403,7 +403,7 @@ async fn each_call_of_a_batch_counts_against_the_clients_limit() {
     let scheme = SignatureScheme::SlhBlake2s128s;
     let key = SigningKey::from_seed(scheme, &vec![1; scheme.seed_bytes()]).unwrap();
     let faucet = key.address();
-    let payer = Payer::new(key, NetworkId(1), GasPrice(1));
+    let payer = Payer::new(key, ChainId::DEVNET, GasPrice(1));
     let desk = Arc::new(Mutex::new(PayoutDesk::new(faucet, payer)));
     let methods = faucet_methods(faucet, desk).unwrap().into();
     let server = serve_methods(methods, false, MAX_OPEN_CONNECTIONS).await;

@@ -22,7 +22,7 @@ use starknet_pq_ledger_core::Address;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::{AccountRecord, ChainHead};
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_tx_simulator::simulator::SimulatorConfig;
 use starknet_pq_tx_simulator::tx_simulator::{self, TxSimulatorConfig};
 
@@ -35,7 +35,7 @@ const TARGET_HEIGHT: Height = Height(20);
 const WAIT: Duration = Duration::from_secs(120);
 
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(42),
+    chain_id: ChainId::from_static("DEV_42"),
     difficulty: TEST_DIFFICULTY,
     fee_params: DEFAULT_FEE_PARAMS,
     // One scheme: the test does not depend on it.

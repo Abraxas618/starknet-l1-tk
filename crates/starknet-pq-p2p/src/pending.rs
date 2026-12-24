@@ -214,9 +214,9 @@ impl PendingBlocks {
     pub fn hold(
         &mut self,
         transaction: Transaction,
-        network: starknet_pq_ledger_core::NetworkId,
+        chain_id: starknet_pq_ledger_core::ChainId,
     ) -> bool {
-        let entry = TxListEntry::of_transaction(&transaction, network);
+        let entry = TxListEntry::of_transaction(&transaction, chain_id);
         if !self.lists_entry(&entry) {
             return false;
         }

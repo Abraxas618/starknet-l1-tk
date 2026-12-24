@@ -4,10 +4,10 @@
 # network beside the old, and the old is deleted last, once the new one is seen to work:
 #
 #   1. builds and pushes the node and devnet-tools images of the current commit, makes the new
-#      namespace, and applies the manifests there, with a NETWORK number other than the old network's, so the two can
+#      namespace, and applies the manifests there, with a chain ID other than the old network's, so the two can
 #      never be peers;
 #   2. waits until the new network's pods are ready and its chain has grown by a few blocks;
-#   3. prints the two networks side by side: namespace, image, network number and height;
+#   3. prints the two networks side by side: namespace, image, chain ID and height;
 #   4. when the new namespace's name is typed, moves the public address (--ingress-file): the
 #      issuer and the certificate are copied to the new namespace, the Ingress is deleted in
 #      the old one and applied in the new;
@@ -24,8 +24,8 @@
 #   deploy/k8s/move-devnet-to-namespace.sh --context <context> --old-namespace <old> \
 #       --new-namespace <new> --registry <registry> [options]
 #
-#   --network <n>          The new network's NETWORK number, set with DEVNET "true". Default:
-#                          the old one's plus one. The old network's number is refused.
+#   --chain-id <name>      The new devnet chain ID. Defaults to SNL1_DEV_ followed by
+#                          the uppercase namespace with hyphens replaced by underscores.
 #   --ingress-file <file>  The manifests of the public address: this checkout's
 #                          api-ingress.yaml with the host and issuer applied to the old
 #                          namespace. Its objects are deleted there by name and applied to the
@@ -37,7 +37,7 @@
 #                          the host's DNS record must be pointed at it by hand.
 #   --resume               The new namespace already holds the new network, from a run that
 #                          was stopped at a question: build nothing, apply none of the
-#                          devnet's manifests, and go on from step 2. --registry is not needed.
+#                          devnet's manifests, and go on from step 2. Omit --chain-id. --registry is not needed.
 #   --tag, --platform, --with-prover, --blocks, --timeout-secs
 #                          As in start-devnet-over.sh. With --with-prover the new network
 #                          has a prover and its workers too.
@@ -56,15 +56,14 @@ unset CDPATH
 . "$(dirname "$0")/devnet-steps.sh"
 
 network_config=spq-network
-# The NETWORK of a node given none: the testnet's, and a development network's default, the
-# network of a ConfigMap that names none.
-node_default_network=1
+# A devnet whose ConfigMap omits the ID uses the node default.
+default_chain_id=SNL1_DEVNET
 reserved_address_annotation=kubernetes.io/ingress.global-static-ip-name
 
 usage() {
     sed -n '2,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'
 }
-usage_line="$0 --context <context> --old-namespace <old> --new-namespace <new> --registry <registry> [--network <n>] [--ingress-file <file>] [--resume] [--tag <tag>] [--platform <platform>] [--with-prover] [--blocks <n>] [--timeout-secs <n>] [--yes-move-address] [--yes-delete-old] [--dry-run]"
+usage_line="$0 --context <context> --old-namespace <old> --new-namespace <new> --registry <registry> [--chain-id <name>] [--ingress-file <file>] [--resume] [--tag <tag>] [--platform <platform>] [--with-prover] [--blocks <n>] [--timeout-secs <n>] [--yes-move-address] [--yes-delete-old] [--dry-run]"
 
 context=
 old_namespace=
@@ -72,7 +71,7 @@ new_namespace=
 registry=
 tag=
 platform=
-new_network=
+new_chain_id=
 ingress_file=
 resume=false
 with_prover=false
@@ -85,7 +84,7 @@ dry_run=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --context | --old-namespace | --new-namespace | --registry | --tag | --platform | \
-            --network | --ingress-file | --blocks | --timeout-secs)
+            --chain-id | --ingress-file | --blocks | --timeout-secs)
             [ $# -ge 2 ] || refuse "$1 needs a value"
             case "$1" in
                 --context) context=$2 ;;
@@ -94,7 +93,10 @@ while [ $# -gt 0 ]; do
                 --registry) registry=$2 ;;
                 --tag) tag=$2 ;;
                 --platform) platform=$2 ;;
-                --network) new_network=$2 ;;
+                --chain-id)
+                    [ -n "$2" ] || refuse "--chain-id needs a value"
+                    new_chain_id=$2
+                    ;;
                 --ingress-file) ingress_file=$2 ;;
                 --blocks) num_blocks=$2 ;;
                 --timeout-secs) timeout_secs=$2 ;;
@@ -138,10 +140,23 @@ check_namespace_name "$new_namespace"
 [ "$old_namespace" != "$new_namespace" ] || refuse "--old-namespace and --new-namespace are both '$old_namespace': to replace a network in its namespace, use start-devnet-over.sh"
 check_shared_options
 "$resume" || check_build_options
-# A network number is a u64; 18 digits keep it, and the old one's plus one, well inside. No
-# leading zero: shell arithmetic would read the number as octal.
-! "$resume" || [ -z "$new_network" ] || refuse "--network does not go with --resume: the new network has its number already"
-[[ -z "$new_network" || "$new_network" =~ ^(0|[1-9][0-9]{0,17})$ ]] || refuse "--network takes a whole number of at most 18 digits without a leading zero, got '$new_network'"
+valid_chain_id_format() {
+    local LC_ALL=C
+    [[ "$1" =~ ^[A-Z0-9_]{1,32}$ ]]
+}
+reserved_chain_id() {
+    [[ "$1" == SNL1_TESTNET || "$1" == SNL1_MAINNET ]]
+}
+if "$resume"; then
+    [ -z "$new_chain_id" ] || refuse "--chain-id does not go with --resume: the devnet already has a chain ID"
+elif [ -z "$new_chain_id" ]; then
+    new_chain_id="SNL1_DEV_$(printf '%s' "$new_namespace" | tr 'a-z-' 'A-Z_')"
+    valid_chain_id_format "$new_chain_id" || refuse "the default chain ID derived from '$new_namespace' exceeds 32 characters. Supply a shorter name with --chain-id"
+elif reserved_chain_id "$new_chain_id"; then
+    refuse "'$new_chain_id' is reserved for a public chain"
+elif ! valid_chain_id_format "$new_chain_id"; then
+    refuse "--chain-id needs a devnet name of 1 to 32 uppercase letters, digits or underscores, got '$new_chain_id'"
+fi
 if [ -n "$ingress_file" ]; then
     [ -f "$ingress_file" ] || refuse "--ingress-file '$ingress_file' is not a file"
     # The file is applied to one namespace and deleted from the other, so it names neither.
@@ -175,19 +190,29 @@ ingress_file_value() {
     echo "$value"
 }
 
+read_devnet_chain_id() {
+    local namespace=$1 settings id
+    settings=$(in_namespace "$namespace" get configmap "$network_config" \
+        -o jsonpath='{.data.DEVNET}:{.data.CHAIN_ID}') || return 1
+    if [[ "$settings" != true:* ]]; then
+        echo "$namespace must be a devnet (DEVNET=true)" >&2
+        return 1
+    fi
+    id=${settings#true:}
+    id=${id:-$default_chain_id}
+    if reserved_chain_id "$id" || ! valid_chain_id_format "$id"; then
+        echo "invalid CHAIN_ID '$id' in $namespace" >&2
+        return 1
+    fi
+    printf '%s' "$id"
+}
+
 begin "read the cluster"
 kubectl config get-contexts "$context" -o name >/dev/null
 in_namespace "$old_namespace" get namespace "$old_namespace" -o name >/dev/null
 old_image=$(in_namespace "$old_namespace" get statefulset producer --ignore-not-found \
     -o jsonpath='{.spec.template.spec.containers[0].image}')
-# A namespace without the ConfigMap holds no devnet, and the read fails.
-old_network=$(in_namespace "$old_namespace" get configmap "$network_config" \
-    -o jsonpath='{.data.NETWORK}')
-old_network=${old_network:-$node_default_network}
-if ! [[ "$old_network" =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
-    echo "the namespace $old_namespace has no devnet whose NETWORK this script reads: its ConfigMap $network_config gives '$old_network'" >&2
-    exit 1
-fi
+old_chain_id=$(read_devnet_chain_id "$old_namespace")
 # The old network's own port: it may not be the one this checkout or the new network names.
 old_metrics_port=$(in_namespace "$old_namespace" get configmap "$network_config" --ignore-not-found \
     -o jsonpath='{.data.METRICS_PORT}')
@@ -202,15 +227,9 @@ if "$resume"; then
         echo "--resume: the namespace $new_namespace holds no devnet to go on with; run without --resume to start one" >&2
         exit 1
     fi
-    new_network=$(in_namespace "$new_namespace" get configmap "$network_config" \
-        -o jsonpath='{.data.NETWORK}')
-    new_network=${new_network:-$node_default_network}
-    if ! [[ "$new_network" =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
-        echo "--resume: the devnet of $new_namespace has no NETWORK this script reads: its ConfigMap $network_config gives '$new_network'" >&2
-        exit 1
-    fi
-    if [ "$new_network" = "$old_network" ]; then
-        echo "--resume: the network of $new_namespace has the old one's NETWORK, $old_network: the two could be peers, and this script made neither that way. Nothing is moved" >&2
+    new_chain_id=$(read_devnet_chain_id "$new_namespace")
+    if [ "$new_chain_id" = "$old_chain_id" ]; then
+        echo "--resume: the network of $new_namespace has the old one's CHAIN_ID, $old_chain_id: the two could be peers, and this script made neither that way. Nothing is moved" >&2
         exit 1
     fi
     # The port the resumed network's pods serve their metrics on, which this checkout's
@@ -223,16 +242,15 @@ if "$resume"; then
     fi
     devnet_image=$new_image_now
 elif [ -n "$new_image_now" ]; then
-    echo "the namespace $new_namespace already holds a devnet ($new_image_now): give --resume to go on with it, or name another namespace" >&2
+    echo "the namespace $new_namespace already holds a devnet ($new_image_now): give --resume without --chain-id to go on with it, or name another namespace" >&2
     exit 1
 elif [ -n "$new_namespace_now" ]; then
     # The run makes the namespace, so that what it says to remove on a failure is its own.
     echo "the namespace $new_namespace exists: name one that does not, and the script makes it" >&2
     exit 1
 else
-    [ -n "$new_network" ] || new_network=$((old_network + 1))
-    if [ "$new_network" = "$old_network" ]; then
-        echo "the new network would have the old one's NETWORK, $old_network: the two could be peers. Give another --network" >&2
+    if [ "$new_chain_id" = "$old_chain_id" ]; then
+        echo "the new network would have the old one's CHAIN_ID, $old_chain_id: the two could be peers. Give another --chain-id" >&2
         exit 1
     fi
 fi
@@ -273,12 +291,12 @@ fi
 
 echo
 echo "context:        $context"
-echo "old namespace:  $old_namespace, network $old_network, ${old_image:-no producer StatefulSet}"
+echo "old namespace:  $old_namespace, network $old_chain_id, ${old_image:-no producer StatefulSet}"
 if "$resume"; then
-    echo "new namespace:  $new_namespace, network $new_network, $devnet_image (already there: --resume)"
+    echo "new namespace:  $new_namespace, network $new_chain_id, $devnet_image (already there: --resume)"
 else
     echo "new namespace:  $new_namespace, which will be made"
-    echo "new network:    $new_network, $devnet_image and $tools_image (commit $commit)"
+    echo "new network:    $new_chain_id, $devnet_image and $tools_image (commit $commit)"
     if "$with_prover"; then
         echo "new prover:     $prover_image"
     fi
@@ -300,6 +318,7 @@ if "$dry_run"; then
     echo "--dry-run: nothing below is run."
 fi
 
+resume_advice="rerun with --resume and omit --chain-id"
 remove_new_namespace="kubectl --context $context delete namespace $new_namespace"
 if ! "$resume"; then
     advice_on_failure="$old_namespace was not touched, and nothing was made in the cluster."
@@ -310,15 +329,14 @@ if ! "$resume"; then
     change kubectl --context "$context" create namespace "$new_namespace"
     advice_on_failure="$old_namespace was not touched. To remove the namespace this run made: $remove_new_namespace"
 
-    begin "give the new network the number $new_network"
-    set_network_setting NETWORK "$new_network"
-    # A network of a number of its own is a development network.
+    begin "give the new network the chain ID $new_chain_id"
+    set_network_setting CHAIN_ID "$new_chain_id"
     set_network_setting DEVNET true
     start_network_now
     apply_manifests "$new_namespace"
 fi
 
-advice_on_failure="$old_namespace was not touched. To look again later: the same command with --resume. To remove the new network: $remove_new_namespace"
+advice_on_failure="$old_namespace was not touched. To look again later: $resume_advice. To remove the new network: $remove_new_namespace"
 wait_for_devnet "$new_namespace"
 new_height=${height:-not read}
 
@@ -338,7 +356,7 @@ fi
 printf '%-11s %-40s %s\n' "" "old" "new"
 printf '%-11s %-40s %s\n' "namespace" "$old_namespace" "$new_namespace"
 printf '%-11s %-40s %s\n' "image" "${old_image:-none}" "$devnet_image"
-printf '%-11s %-40s %s\n' "network" "$old_network" "$new_network"
+printf '%-11s %-40s %s\n' "network" "$old_chain_id" "$new_chain_id"
 printf '%-11s %-40s %s\n' "height" "$old_height" "$new_height"
 
 # Copies one object from the old namespace to the new. Its fields, without what ties it to the
@@ -368,10 +386,10 @@ else
     if ! "$dry_run" && ! "$move_confirmed"; then
         begin "confirm the move of the address"
         confirm_by_typing "Type the new namespace's name to move the address to it: " "$new_namespace" \
-            "the address was not moved and both networks run. To go on: the same command with --resume. To remove the new network: $remove_new_namespace"
+            "the address was not moved and both networks run. To go on: $resume_advice. To remove the new network: $remove_new_namespace"
     fi
     begin "copy the issuer and the certificate to $new_namespace"
-    advice_on_failure="Nothing in $old_namespace was changed, its Ingress still serves, and both networks run. To go on once the cause is fixed: the same command with --resume"
+    advice_on_failure="Nothing in $old_namespace was changed, its Ingress still serves, and both networks run. To go on once the cause is fixed: $resume_advice"
     start_deadline
     if [ -n "$issuer" ]; then
         [ -n "$issuer_in_new" ] || copy_to_new_namespace issuer issuers.cert-manager.io "$issuer" "$issuer_template"
@@ -383,7 +401,7 @@ else
             # run copied may be the one that was not ready.
             in_namespace "$new_namespace" wait --for=condition=Ready "issuers.cert-manager.io/$issuer" \
                 --timeout="$(seconds_left "$deadline")s" || {
-                echo "the issuer $issuer is not ready in $new_namespace: if it names Secrets of $old_namespace, copy them, then run again with --resume" >&2
+                echo "the issuer $issuer is not ready in $new_namespace: if it names Secrets of $old_namespace, copy them, then $resume_advice" >&2
                 exit 1
             }
         fi
@@ -441,5 +459,5 @@ if "$dry_run"; then
     echo "--dry-run: nothing was changed."
 else
     # A run that goes on with --resume built no image and names only the producers'.
-    echo "done: $new_namespace runs $devnet_image${tools_image:+ and $tools_image} as network $new_network, and $old_namespace is gone."
+    echo "done: $new_namespace runs $devnet_image${tools_image:+ and $tools_image} as network $new_chain_id, and $old_namespace is gone."
 fi

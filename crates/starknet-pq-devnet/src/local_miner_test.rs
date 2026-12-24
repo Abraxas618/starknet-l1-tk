@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use tokio::net::TcpStream;
 
 use super::*;
@@ -22,7 +22,7 @@ fn config(produce_blocks: bool) -> DevnetConfig {
         peers: vec![],
         peer_names: vec![],
         params: ChainParams {
-            network: NetworkId(51),
+            chain_id: ChainId::from_static("DEV_51"),
             // A block in the miner's first batch of hashes, all but surely.
             difficulty: 16,
             fee_params: DEFAULT_FEE_PARAMS,

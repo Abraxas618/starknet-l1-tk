@@ -20,7 +20,7 @@ use starknet_pq_p2p::hash::{Address, DomainTag};
 use starknet_pq_p2p::pool::PoolLimits;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{NetworkId, ProtocolVersion};
+use starknet_pq_p2p::units::{ChainId, ProtocolVersion};
 use starknet_pq_pow::compact_target::{CompactTarget, FULL_TARGET_BYTES, FullTarget};
 
 use crate::devnet_rules::DevnetRules;
@@ -115,11 +115,11 @@ const MATURITY_SECS: u64 = 0;
 /// Minimum interval between on-demand template refreshes, in seconds.
 const REBUILD_INTERVAL_SECS: u64 = 1;
 
-/// A development network's id, genesis timestamp, initial difficulty, gas price bounds,
+/// A development network's chain ID, genesis timestamp, initial difficulty, gas price bounds,
 /// signature schemes, block interval and difficulty adjustment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChainParams {
-    pub network: NetworkId,
+    pub chain_id: ChainId,
     /// The genesis header's timestamp, in seconds since the Unix epoch, at most
     /// [`MAX_BLOCK_TIMESTAMP`](starknet_pq_ledger_core::MAX_BLOCK_TIMESTAMP): when the network
     /// starts, which the difficulty adjustment counts its schedule from. Every block is stamped
@@ -214,7 +214,7 @@ impl ChainParams {
 
     /// The key seed of funded account `scheme_index` of `scheme`, of the scheme's seed length.
     fn funded_seed(&self, scheme: SignatureScheme, scheme_index: u64) -> Vec<u8> {
-        funded_seed(self.network.0, scheme_index, scheme)
+        funded_seed(self.chain_id, scheme_index, scheme)
     }
 
     /// The worker key for this network, stable instance and index, its seed from `seeds`.
@@ -222,7 +222,7 @@ impl ChainParams {
         let (scheme, _) = self.funded_account(account_index(index));
         let seed = seeds.seed(
             WORKER_KEY_TAG,
-            self.network.0,
+            self.chain_id,
             simulator_index(id, index),
             scheme,
         );
@@ -266,7 +266,7 @@ impl ChainParams {
         producer: Option<ProducerConfig>,
     ) -> NodeConfig {
         NodeConfig {
-            network: self.network,
+            chain_id: self.chain_id,
             relay_txs,
             min_version: PROTOCOL_VERSION,
             max_version: PROTOCOL_VERSION,
@@ -323,7 +323,7 @@ impl ChainParams {
 /// [`TESTNET_PARAMS`](crate::testnet_preset::TESTNET_PARAMS) share the bid bounds,
 /// inclusion and release gas limits, and transaction slot count.
 pub const DEVNET_PARAMS: ChainParams = ChainParams {
-    network: NetworkId(1),
+    chain_id: ChainId::DEVNET,
     genesis_timestamp: DEFAULT_GENESIS_TIMESTAMP,
     // Expected hashes per block at the start. About 20 seconds for three miners of 600,000
     // SHA-256d hashes per second each.
@@ -437,7 +437,7 @@ impl FundedAccounts {
                     (seeds, simulator_index(id, position))
                 },
             );
-            let seed = seeds.seed(RECOVERY_KEY_TAG, params.network.0, index, scheme);
+            let seed = seeds.seed(RECOVERY_KEY_TAG, params.chain_id, index, scheme);
             self.recovery_key = Some(Arc::new(
                 SigningKey::from_seed(scheme, &seed).expect("the seed has the scheme's length"),
             ));
@@ -515,7 +515,7 @@ pub fn reward_address(producer_id: u64) -> Address {
 }
 
 /// What a stored chain of `config`'s network depends on, as one line: the genesis hash, which
-/// covers the network id, the signature schemes, the accounts the genesis state funds, the
+/// covers the chain ID, the signature schemes, the accounts the genesis state funds, the
 /// price bounds, the delay parameters and the block limits ([`NodeConfig::genesis_header`]), and
 /// `difficulty_adjustment`, the rule the targets of its blocks follow, if it has one, which the
 /// genesis hash does not cover. A data directory is bound to it, so a later run with other

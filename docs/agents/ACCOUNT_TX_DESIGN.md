@@ -170,10 +170,10 @@ each recipient appears once. Wallets combine amounts and sort before signing.
 For other actions, check the alert level or validate the proposed policy
 against the sender and enabled schemes. Checking whether the selected triplet exists needs the active policy.
 
-The caller supplies the network ID. Hash its eight little-endian bytes
+The caller supplies the chain ID. Hash its ASCII bytes padded on the right with zeros to 32 bytes
 followed by the encoded body under `SNPQ/TX/v0`. Both roles sign the
 same transaction hash. The block entry commits the ordered public keys for both roles.
-Neither signature list contributes to it. The network ID takes no space on the wire.
+Neither signature list contributes to it. The chain ID is absent from the transaction encoding.
 
 A full policy change with metadata has a 1,181-byte body.
 The two signature lists carry up to 12 sender and 6 guardian entries.
@@ -193,7 +193,7 @@ action because every valid rule requires at least one signature.
 Within each list, require strictly increasing pairs of numeric scheme
 tag and unsigned public key bytes. Signature bytes never break a tie.
 A node checks the body (`TxBody::check`), derives the transaction hash with
-its own network ID and verifies each supplied signature against it
+its own chain ID and verifies each supplied signature against it
 (`RoleLists::verify_signatures`). The API does so before reading any account; a
 transaction from a peer has its state checked first unless a pending block lists
 it (`WORKING_DESIGN.md` gives the admission steps). Check the sender before the

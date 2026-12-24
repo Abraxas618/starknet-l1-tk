@@ -84,7 +84,7 @@ function renderSheet(signer: Partial<SignerClient>, api: NodeApi, onMinted = vi.
     <MintSheet
       api={api}
       signer={signer as SignerClient}
-      networkId={1}
+      chainId="SNL1_DEVNET"
       feeParams={{ minPrice: "1", maxPrice: "10" }}
       schemes={[scheme]}
       faucetIndex={511}

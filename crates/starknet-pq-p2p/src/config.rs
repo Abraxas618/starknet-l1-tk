@@ -20,7 +20,7 @@ use crate::pool::PoolLimits;
 use crate::release_outcome::release_commitment;
 use crate::scheme_set::SchemeSet;
 use crate::tx_execution::ExecutionParams;
-use crate::units::{NetworkId, ProtocolVersion};
+use crate::units::{ChainId, ProtocolVersion};
 
 /// Block-production settings; `None` for a node that produces no blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub struct GenesisParams {
 /// Everything a node needs besides its storage and rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeConfig {
-    pub network: NetworkId,
+    pub chain_id: ChainId,
     /// Whether this node keeps a transaction pool and wants transaction announcements (design
     /// §2.0, `relay_txs`). A producer sets it.
     pub relay_txs: bool,
@@ -158,7 +158,7 @@ impl NodeConfig {
     /// What the network fixes for transaction execution.
     pub const fn execution_params(&self) -> ExecutionParams {
         ExecutionParams {
-            network: self.network,
+            chain_id: self.chain_id,
             signature_schemes: self.signature_schemes,
             fee_params: self.fee_params,
             delay_params: self.delay_params,
@@ -168,12 +168,12 @@ impl NodeConfig {
     /// The digest the genesis header carries in place of a reward address: `H(`
     /// [`GENESIS_CONFIG_TAG`]`, config)` over what every node of the network must agree on
     /// besides the header's own fields and the caller's `ConsensusRules`. The preimage is, in
-    /// the canonical encoding: `network`; `genesis_accounts` as a `u32` count, then each
+    /// the canonical encoding: `chain_id`; `genesis_accounts` as a `u32` count, then each
     /// address and its balance as a `u128`, in the list's order; `signature_schemes` as a
     /// `u32` count, then each scheme's tag in tag order; `block_gas_limit`; `fee_params`; `delay_params`;
     /// and `max_txs_per_block` as a `u64`.
     pub fn genesis_config_digest(&self) -> Digest {
-        let mut preimage = self.network.encode();
+        let mut preimage = self.chain_id.encode();
         encode_len(self.genesis_accounts.len(), &mut preimage);
         for (address, balance) in &self.genesis_accounts {
             address.encode_to(&mut preimage);

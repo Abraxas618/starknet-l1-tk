@@ -138,7 +138,7 @@ impl WalletLoop {
         let now = now_secs();
         let due = lock(&self.wallet).due_rebroadcasts(now);
         for (account, transaction) in due {
-            let tx_hash = transaction.tx_hash(lock(&self.wallet).network());
+            let tx_hash = transaction.tx_hash(lock(&self.wallet).chain_id());
             announce(handle, self.routing, account, tx_hash, transaction).await?;
             info!(target: "wallet", tx_hash = %short(tx_hash), "transaction announced again");
         }
@@ -277,7 +277,7 @@ impl WalletLoop {
         };
         let wallet = &self.wallet;
         let transaction = signed.transaction.clone();
-        let tx_hash = transaction.tx_hash(lock(wallet).network());
+        let tx_hash = transaction.tx_hash(lock(wallet).chain_id());
         let tx_nonce = signed.nonce;
         // Sent now, not at the start of the round: signing and the announcements before
         // it took time that is not this transaction's wait for a block.

@@ -945,7 +945,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         };
         let mut num_taken = 0;
         for body in reply.bodies {
-            let tx_hash = body.tx_hash(self.config.network);
+            let tx_hash = body.tx_hash(self.config.chain_id);
             if sync.bodies_awaited.remove(&tx_hash) {
                 sync.bodies.insert(tx_hash, body);
                 num_taken += 1;
@@ -981,7 +981,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         transaction: &Transaction,
         now: u64,
     ) -> bool {
-        let entry = TxListEntry::of_transaction(transaction, self.config.network);
+        let entry = TxListEntry::of_transaction(transaction, self.config.chain_id);
         if !self.interval_sync.as_ref().is_some_and(|sync| {
             sync.peer == peer
                 && sync.stage == Stage::Transactions

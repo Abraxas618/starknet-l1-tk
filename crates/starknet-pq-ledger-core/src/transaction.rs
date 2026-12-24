@@ -15,10 +15,11 @@ use crate::impl_digest_newtype;
 use crate::quantities::GAS_PRICE_BYTES;
 use crate::role_lists::INVALID_ROLE_LIST;
 use crate::{
-    AccountPolicy, Address, Authorization, DIGEST_BYTES, Decode, DecodeError, Delay, Encode,
-    GasPrice, LedgerHash, LedgerHasher, MAX_AUTHORIZATION_BYTES, MAX_SIGNATURES, METADATA_BYTES,
-    Metadata, PolicyAction, PolicyError, PolicyRef, PublicKey, Reader, RoleListError, RoleLists,
-    SchemeSet, SignatureScheme, SignerError, TripletIndex, decode_option, encode_option,
+    AccountPolicy, Address, Authorization, ChainId, DIGEST_BYTES, Decode, DecodeError, Delay,
+    Encode, GasPrice, LedgerHash, LedgerHasher, MAX_AUTHORIZATION_BYTES, MAX_SIGNATURES,
+    METADATA_BYTES, Metadata, PolicyAction, PolicyError, PolicyRef, PublicKey, Reader,
+    RoleListError, RoleLists, SchemeSet, SignatureScheme, SignerError, TripletIndex, decode_option,
+    encode_option,
 };
 
 /// The version of a transaction's format: what its body's fields are and how they encode. Every
@@ -80,25 +81,6 @@ impl Serialize for TransactionVersion {
         serializer.serialize_u8(self.number())
     }
 }
-
-/// Network context for signing, verification and peer handshakes. The caller
-/// supplies it when hashing. The encoded transaction contains no network ID.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NetworkId(pub u64);
-
-impl Encode for NetworkId {
-    fn encode_to(&self, out: &mut Vec<u8>) {
-        self.0.encode_to(out);
-    }
-}
-
-impl Decode for NetworkId {
-    fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        reader.read_u64().map(Self)
-    }
-}
-
-decimal_string_json!(NetworkId);
 
 /// Maximum encoded transaction body. A full policy is larger than sixteen payments.
 pub const MAX_TX_BODY_BYTES: usize = 1
@@ -202,7 +184,7 @@ impl Decode for Action {
     }
 }
 
-/// The bytes signed by both roles after prefixing the network ID.
+/// The bytes signed by both roles after prefixing the chain ID.
 ///
 /// As JSON, its fields by name, with the action's fields beside them (see [`Action`]) and
 /// `metadata` `null` for none.
@@ -301,9 +283,9 @@ impl TxBody {
         )
     }
 
-    /// The transaction ID and signing digest. The network comes from the caller.
-    pub fn tx_hash(&self, network: NetworkId) -> TxHash {
-        let mut input = network.encode();
+    /// The transaction ID and signing digest for this chain.
+    pub fn tx_hash(&self, chain_id: ChainId) -> TxHash {
+        let mut input = chain_id.encode();
         self.encode_to(&mut input);
         TxHash(LedgerHasher::hash(TX_HASH_TAG, &input))
     }
@@ -416,9 +398,9 @@ impl Transaction {
         Ok(transaction)
     }
 
-    /// Only the body enters the signing digest.
-    pub fn tx_hash(&self, network: NetworkId) -> TxHash {
-        self.body.tx_hash(network)
+    /// The signing digest of the body on this chain.
+    pub fn tx_hash(&self, chain_id: ChainId) -> TxHash {
+        self.body.tx_hash(chain_id)
     }
 
     /// Body and both counted signature lists, in bytes.

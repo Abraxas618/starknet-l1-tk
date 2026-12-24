@@ -23,7 +23,7 @@ use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::StoredHeader;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 
 const WAIT: Duration = Duration::from_secs(120);
 /// Blocks the producer mines before it restarts, and as many after.
@@ -44,7 +44,7 @@ fn params_of_a_network_started_before_now() -> ChainParams {
         .unwrap()
         .as_secs();
     ChainParams {
-        network: NetworkId(48),
+        chain_id: ChainId::from_static("DEV_48"),
         genesis_timestamp: now - STARTED_SECS_AGO,
         // A few milliseconds a block where two seconds are asked for. Tests run unoptimized, where
         // a thread hashes a few hundred thousand headers per second.

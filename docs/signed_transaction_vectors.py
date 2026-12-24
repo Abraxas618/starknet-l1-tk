@@ -122,12 +122,12 @@ def in_list_order(signers):
     return sorted(signers, key=Signer.encoded_key)
 
 
-def encode_transaction(network, fields, sender_signers, guardian_signers):
+def encode_transaction(chain_id, fields, sender_signers, guardian_signers):
     """A signed transaction: the body, then the sender's list of authorizations and the
     guardian's, each after its count in one byte. Every authorization signs the transaction's
-    hash, which is of the network's ID, then the body."""
+    hash, which is of the chain ID, then the body."""
     encoding = encode_body(fields)
-    hash_to_sign = tx_hash(network, encoding)
+    hash_to_sign = tx_hash(chain_id, encoding)
     assert len(sender_signers) <= MAX_SENDER_SIGNATURES
     assert len(guardian_signers) <= MAX_GUARDIAN_SIGNATURES
     for signers in (sender_signers, guardian_signers):
@@ -137,7 +137,7 @@ def encode_transaction(network, fields, sender_signers, guardian_signers):
 
 
 def signed_transactions(directory):
-    """(name, the network's ID, the body, the sender's signers, the guardian's signers)."""
+    """(name, the chain ID, the body, the sender's signers, the guardian's signers)."""
 
     def signer(scheme, byte):
         return Signer(scheme, bytes([byte]) * 48, directory)
@@ -160,10 +160,10 @@ def signed_transactions(directory):
     )
     return [
         # What an account that has never changed its policy sends: its address is its key's.
-        ("transfer_signed_by_its_sender", "1", body(one_transfer, sender=sender), [owner], []),
+        ("transfer_signed_by_its_sender", "SNL1_DEVNET", body(one_transfer, sender=sender), [owner], []),
         (
             "transfer_signed_by_three_owners_and_a_guardian",
-            "1",
+            "SNL1_DEVNET",
             body(transfer(1, one_transfer["transfer"]["transfers"]), sender=sender),
             in_list_order([owner, second_owner, fast_owner]),
             [guardian_key],
@@ -171,14 +171,14 @@ def signed_transactions(directory):
         # A recovery: a row that asks for the guardian and for no owner.
         (
             "policy_change_signed_by_the_guardian_alone",
-            "1",
+            "SNL1_DEVNET",
             body(change_policy(1, recovered_policy), sender=sender),
             [],
             [guardian_key],
         ),
         (
-            "alert_signed_by_a_watcher_on_network_2",
-            "2",
+            "alert_signed_by_a_watcher_on_testnet",
+            "SNL1_TESTNET",
             body({"alert_seconds": 2 * HOUR}, sender=sender),
             [watcher],
             [],
@@ -253,16 +253,16 @@ def undecodable():
 def main():
     with tempfile.TemporaryDirectory() as directory:
         vectors = []
-        for name, network, fields, sender_signers, guardian_signers in signed_transactions(
+        for name, chain_id, fields, sender_signers, guardian_signers in signed_transactions(
             directory
         ):
             hash_to_sign, encoding = encode_transaction(
-                network, fields, sender_signers, guardian_signers
+                chain_id, fields, sender_signers, guardian_signers
             )
             vectors.append(
                 {
                     "name": name,
-                    "network": network,
+                    "chain_id": chain_id,
                     "body": fields,
                     "tx_hash": to_hex(hash_to_sign),
                     "sender_signers": [signer.fields() for signer in sender_signers],

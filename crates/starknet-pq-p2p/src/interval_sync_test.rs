@@ -46,7 +46,7 @@ use crate::transaction::test_support::{
 };
 use crate::transfer_status::{DelayedState, DelayedStatus, TransferStatusEntry};
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{Height, NetworkId, PeerId};
+use crate::units::{ChainId, Height, PeerId};
 use starknet_pq_authorization_proof::ProofVerifier;
 use starknet_pq_authorization_proof::{
     AuthorizationEntry, CHECKPOINT_ENTRIES, ProofBytes, ProofOutput,
@@ -1488,7 +1488,7 @@ fn test_bodies_from_another_network_do_not_match_or_reach_proof_verification() {
     let (mut lister, hashes, _) = lister_proven_to_block_3();
     let (mut syncer, first) = syncer_meeting(&lister);
     // The network is an input to hashing. The returned bodies cannot satisfy the request.
-    syncer.config.network = NetworkId(TEST_NETWORK.0 + 1);
+    syncer.config.chain_id = ChainId::from_static("OTHER");
     let exchange = exchange_draining(&mut syncer, &mut lister, first, TestNode::drain_actions);
     assert_eq!(
         exchange.asked,

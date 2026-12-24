@@ -221,7 +221,7 @@ export function GuardianApproval({
           <div>
             <h2 id="approve-title">Approve as guardian</h2>
             <div className="byline">
-              {me.label} · Network {wallet.network.networkId}
+              {me.label} · Network {wallet.network.chainId}
             </div>
           </div>
         </div>

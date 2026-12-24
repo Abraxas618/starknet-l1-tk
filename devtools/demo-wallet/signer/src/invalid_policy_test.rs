@@ -1,5 +1,5 @@
 use starknet_pq_ledger_core::{
-    AccountPolicy, Address, DecodeError, Digest, Encode, MAX_LOGICAL_KEYS, MAX_TRIPLETS,
+    AccountPolicy, Address, ChainId, DecodeError, Digest, Encode, MAX_LOGICAL_KEYS, MAX_TRIPLETS,
     MAX_WATCHERS, PublicKey, SignatureScheme, Transaction, decode_exact,
 };
 
@@ -21,7 +21,7 @@ fn draft() -> PolicyView {
 
 fn request(proposed_policy: PolicyView) -> ActionRequest {
     ActionRequest {
-        network: 1,
+        chain_id: ChainId::DEVNET,
         sender: Some(to_hex(&[4; 32])),
         nonce: 42,
         price: "123".into(),

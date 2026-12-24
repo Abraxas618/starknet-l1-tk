@@ -3,7 +3,7 @@ use std::collections::btree_map::{Entry, OccupiedEntry};
 use std::sync::Arc;
 
 use starknet_pq_ledger_core::{
-    Action, Address, BlockHash, GasPrice, NetworkId, Nonce, RoleLists, SigningError, SigningKey,
+    Action, Address, BlockHash, ChainId, GasPrice, Nonce, RoleLists, SigningError, SigningKey,
     Transaction, TransactionVersion, Transfer, Transfers, TripletIndex, TxBody, TxHash,
 };
 
@@ -77,7 +77,7 @@ pub enum SubmitAnswer {
 /// twice as many after a reorg that deep, each of a transfer to 16 addresses with one signature.
 pub struct Payer {
     key: SigningKey,
-    network: NetworkId,
+    chain_id: ChainId,
     price: GasPrice,
     kept_batches: BTreeMap<Nonce, KeptBatch>,
     /// The last head at which the node refused a new batch.
@@ -89,10 +89,10 @@ pub struct Payer {
 impl Payer {
     /// A payer from the account `key` controls under the default policy, whose queue must be
     /// that of the same account ([`PayoutQueue::new`]). Its transactions bid `price`.
-    pub fn new(key: SigningKey, network: NetworkId, price: GasPrice) -> Self {
+    pub fn new(key: SigningKey, chain_id: ChainId, price: GasPrice) -> Self {
         Self {
             key,
-            network,
+            chain_id,
             price,
             kept_batches: BTreeMap::new(),
             refused_at: None,
@@ -246,7 +246,7 @@ impl Payer {
             },
             metadata: None,
         };
-        let tx_hash = body.tx_hash(self.network);
+        let tx_hash = body.tx_hash(self.chain_id);
         let owner = self.key.authorize_tx(&tx_hash)?;
         Ok(KeptBatch {
             transaction: Arc::new(Transaction {

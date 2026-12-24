@@ -21,7 +21,7 @@ use starknet_pq_faucet::{Faucet, FaucetConfig, NodeClient};
 use starknet_pq_json_rpc_client::json_rpc_client::exchange;
 use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_key_file::AccountKeyFile;
-use starknet_pq_ledger_core::{NetworkId, SignatureScheme, to_prefixed_hex};
+use starknet_pq_ledger_core::{ChainId, SignatureScheme, to_prefixed_hex};
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use tokio::net::TcpListener;
 
@@ -29,7 +29,7 @@ use tokio::net::TcpListener;
 const WAIT: Duration = Duration::from_secs(120);
 const SCHEME: SignatureScheme = SignatureScheme::SlhBlake2s128s;
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(46),
+    chain_id: ChainId::from_static("DEV_46"),
     // The real prices and gas limits: a payout to sixteen new accounts must fit them.
     fee_params: DEFAULT_FEE_PARAMS,
     // Tests run unoptimized but for the hash itself: a block every few hundred milliseconds.
@@ -103,7 +103,7 @@ async fn seventeen_addresses_get_one_payout_each() {
 
     let directory = tempfile::tempdir().unwrap();
     let key_file = directory.path().join("faucet-key");
-    let key = AccountKeyFile::from_seed(SCHEME, &funded_seed(PARAMS.network.0, 0, SCHEME)).unwrap();
+    let key = AccountKeyFile::from_seed(SCHEME, &funded_seed(PARAMS.chain_id, 0, SCHEME)).unwrap();
     std::fs::write(&key_file, key.to_line().as_bytes()).unwrap();
     let faucet = Faucet::start(FaucetConfig {
         key_file,

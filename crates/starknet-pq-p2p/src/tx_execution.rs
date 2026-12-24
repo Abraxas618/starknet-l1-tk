@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use starknet_pq_ledger_core::transaction::total_amount;
 use starknet_pq_ledger_core::{
-    AccountPolicyState, Action, Address, Amount, BalanceError, Delay, DelayParams, DelayedTransfer,
-    FeeParams, GasAmount, MAX_BLOCK_TIMESTAMP, NetworkId, Nonce, PolicyRef, PreparationError,
+    AccountPolicyState, Action, Address, Amount, BalanceError, ChainId, Delay, DelayParams,
+    DelayedTransfer, FeeParams, GasAmount, MAX_BLOCK_TIMESTAMP, Nonce, PolicyRef, PreparationError,
     PreparedAction, PublicKey, RoleLists, SchemeSet, Transfers, TxBody, TxBodyError, WatcherState,
     balance_after, inclusion_gas, num_new_recipients, prepare_action,
 };
@@ -34,8 +34,8 @@ pub struct ResolvedSigners {
 /// What a network fixes for the execution of a transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExecutionParams {
-    /// Network ID included in the signing hash. It is absent from the encoded body.
-    pub network: NetworkId,
+    /// Chain ID included in the signing hash. It is absent from the encoded body.
+    pub chain_id: ChainId,
     /// Signature schemes enabled for key selection and policy validation.
     pub signature_schemes: SchemeSet,
     /// Network bounds on the price per gas.
@@ -320,7 +320,7 @@ fn execute_action(
                 .filter(|total| *total <= policy.delayed_fee_cap())
                 .ok_or(TxFailure::DelayedFeeCapExceeded)?;
             let request = DelayedTransfer::new(
-                body.tx_hash(params.network),
+                body.tx_hash(params.chain_id),
                 body.sender,
                 now,
                 cancel_count,

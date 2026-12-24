@@ -46,7 +46,7 @@ use crate::transaction::{Amount, Nonce, Transaction};
 use crate::transfer_status::{self, DelayedStatus, DelayedStatusError};
 use crate::tx_execution::TxFailure;
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{ConnectionNonce, Height, NetworkId, PeerId, ProtocolVersion};
+use crate::units::{ChainId, ConnectionNonce, Height, PeerId, ProtocolVersion};
 use starknet_pq_authorization_proof::ProofVerifier;
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_pow::aux_pow::AuxPowError;
@@ -111,7 +111,7 @@ pub struct PolicyStateAtHead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisconnectReason {
     WrongNetwork {
-        theirs: NetworkId,
+        theirs: ChainId,
     },
     NoCommonVersion {
         theirs: ProtocolVersion,
@@ -1052,7 +1052,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             peer,
             Message::Handshake(Handshake {
                 version: self.config.max_version,
-                network: self.config.network,
+                chain_id: self.config.chain_id,
                 relay_txs: self.config.relay_txs,
                 head: head.hash,
                 work: head.total_work,
@@ -1239,11 +1239,11 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             self.disconnect(peer, DisconnectReason::SelfConnection, now);
             return;
         }
-        if handshake.network != self.config.network {
+        if handshake.chain_id != self.config.chain_id {
             self.disconnect(
                 peer,
                 DisconnectReason::WrongNetwork {
-                    theirs: handshake.network,
+                    theirs: handshake.chain_id,
                 },
                 now,
             );
@@ -1297,7 +1297,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             Message::Txs(reply) => reply
                 .txs
                 .iter()
-                .map(|tx| tx.tx_hash(self.config.network).0)
+                .map(|tx| tx.tx_hash(self.config.chain_id).0)
                 .collect(),
             _ => Vec::new(),
         };

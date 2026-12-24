@@ -477,7 +477,7 @@ pub struct BlockResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_header: Option<String>,
     /// Encoded bodies in block order when requested with `raw`. Each hash uses
-    /// the local network ID and the body at that position. Missing bodies have null
+    /// the local chain ID and the body at that position. Missing bodies have null
     /// slots. Submissions also require the authorization lists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_bodies: Option<Option<Vec<Option<String>>>>,

@@ -63,7 +63,7 @@ pub(super) async fn exchange_handshakes(
     };
     let handshake = Message::Handshake(Handshake {
         version: ProtocolVersion::V1,
-        network: NETWORK,
+        chain_id: NETWORK,
         relay_txs: false,
         head: node_handshake.head,
         work: Work::default(),

@@ -2,7 +2,7 @@
 
 use starknet_pq_authorization_proof::AuthorizationEntry;
 use starknet_pq_ledger_core::{
-    Authorization, Decode, DecodeError, Encode, NetworkId, Reader, Transaction, TxHash,
+    Authorization, ChainId, Decode, DecodeError, Encode, Reader, Transaction, TxHash,
 };
 
 /// A signature on a transaction, as a prover takes it: the transaction's hash, which the
@@ -20,9 +20,9 @@ pub struct TxSignature {
 
 impl TxSignature {
     /// The signature on this network if the transaction carries exactly one.
-    pub fn of_transaction(network: NetworkId, transaction: &Transaction) -> Option<Self> {
+    pub fn of_transaction(chain_id: ChainId, transaction: &Transaction) -> Option<Self> {
         Some(Self {
-            tx_hash: transaction.tx_hash(network),
+            tx_hash: transaction.tx_hash(chain_id),
             authorization: transaction.sole_signature()?.clone(),
         })
     }

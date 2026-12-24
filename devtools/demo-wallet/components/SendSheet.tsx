@@ -56,7 +56,7 @@ interface SendSheetProps {
   guardians?: GuardianWallet | undefined;
   api: NodeApi;
   signer: SignerClient;
-  networkId: number;
+  chainId: string;
   scheme: string;
   schemes: readonly string[];
 
@@ -191,7 +191,7 @@ export function SendSheet(props: SendSheetProps) {
         let label: string;
         if (input.kind === "index") {
           const key = await props.signer.loadKey(
-            fundedKeyRef(props.networkId, props.schemes, input.index),
+            fundedKeyRef(props.chainId, props.schemes, input.index),
           );
           recipient = key.address;
           label = `Account ${input.index}`;
@@ -247,7 +247,7 @@ export function SendSheet(props: SendSheetProps) {
       const newRecipients = recipients.filter((address) => !read(address).exists);
       const createdRecords = newRecipients.length;
       const built: TransferRequest = {
-        network: props.networkId,
+        chainId: props.chainId,
         ...(props.checksOff && transfers.some((transfer) => transfer.amount === "0") ? { allowZeroAmounts: true } : {}),
         ...(byAddress.has(props.me.address) ? { allowSelfTransfer: true } : {}),
         nonce: mine.nonce,

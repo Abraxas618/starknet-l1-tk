@@ -33,8 +33,8 @@
 #                     whose settings are the seven below. false (default): the node joins the
 #                     testnet, and does not start if one of them is set. The same in every
 #                     process
-#   NETWORK, GENESIS_TIMESTAMP, SCHEME, BLOCK_INTERVAL_SECS, DIFFICULTY, MIN_PRICE, MAX_PRICE
-#                     (every node, with DEVNET=true only) the network's id, genesis timestamp
+#   CHAIN_ID, GENESIS_TIMESTAMP, SCHEME, BLOCK_INTERVAL_SECS, DIFFICULTY, MIN_PRICE, MAX_PRICE
+#                     (every node, with DEVNET=true only) the chain ID, genesis timestamp
 #                     (Unix seconds), signature schemes (names separated by commas), block
 #                     interval, starting difficulty, and minimum bid and maximum transfer and
 #                     policy bid in base units per gas, the same in every process. Unset: a
@@ -116,7 +116,7 @@ false) ;;
     exit 1
     ;;
 esac
-optional_flag --network NETWORK
+optional_flag --chain-id CHAIN_ID
 optional_flag --genesis-timestamp GENESIS_TIMESTAMP
 optional_flag --scheme SCHEME
 optional_flag --block-interval-secs BLOCK_INTERVAL_SECS

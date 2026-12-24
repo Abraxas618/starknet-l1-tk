@@ -41,10 +41,10 @@ The images must have this chart's entrypoint, which reads `PRODUCER_NUMBER` and 
 image built before it dials names this chart does not make.
 
 **`network` and `ports` must be identical in the values of every cluster.** The nodes join
-the testnet unless `network.devnet` is `true`, and only then may `network` set `id`,
+the testnet unless `network.devnet` is `true`, and only then may `network` set `chainId`,
 `genesisTimestamp`, `scheme`, `blockIntervalSecs`, `difficulty`, `minPrice` or `maxPrice`
 (`values.yaml` lists them): the render fails on one of them without `devnet`. Another
-network ID, genesis timestamp, scheme, block interval, difficulty, price bounds or genesis
+chain ID, genesis timestamp, scheme, block interval, difficulty, price bounds or genesis
 allocation is another chain: a node refuses to start on the volumes of the old one and needs
 fresh ones. Keep the proof format consistent. The P2P port is 9000.
 
@@ -69,7 +69,7 @@ network's schemes in turn. See [simulator settings](../../../docs/DEVNET.md#conf
 
 **The simulator's keys.** Anyone can derive them, unless `simulator.sourceKeySecret` names a
 secret that holds the private key of the genesis account that funds the simulator
-([making one](../../../docs/DEVNET.md#making-an-account-key)). The chart then makes an
+([derive it with `spq-keygen devnet`](../../../docs/DEVNET.md#genesis-account-keys)). The chart makes an
 `ExternalSecret`, for which the cluster must run the External Secrets Operator with a
 `ClusterSecretStore` named `externalSecrets.store`, and mounts the key in the simulator's pod
 alone, at `/keys`. The simulator derives all its other keys from it, so its accounts are others
@@ -115,8 +115,17 @@ claim and the mining Secret it was given: delete them by hand after the upgrade.
 what keeps it from an address outside the cluster.
 
 `ports.p2p` is gone too: the P2P port is 9000, and a values file that still sets it changes
-nothing. A release that sets a network rule (`id`, `scheme` and the like) needs
-`network.devnet: true` beside it: the values still apply, and keep it on its chain.
+nothing. Set `network.devnet: true` to choose devnet rules such as `chainId` and `scheme`.
+The chart ignores the retired `network.id`. Set `network.chainId` explicitly for a custom devnet
+and start with fresh volumes when switching from numeric IDs.
+
+Use [`spq-keygen devnet`](../../../docs/DEVNET.md#genesis-account-keys) with the new chain ID and
+enabled schemes to derive the simulator source and genesis faucet keys. Update their secrets
+(`simulator.sourceKeySecret` and `faucet.keySecret`) where configured.
+
+If the faucet uses an independent key instead, check that its scheme is still enabled. If it
+is disabled, replace the key with one for an enabled scheme. Fund the chosen address on the new
+chain. Restart affected pods once the secrets have synced.
 
 ## The faucet
 
@@ -137,9 +146,10 @@ firewall lets in can ask. With `faucet.walletUrl` the page links to a wallet. Ha
   polls, so leave room, such as 600 requests a minute. The second, the default rule, denies
   everyone else with 403.
 - The key of an account that pays, and is used for nothing else, in the secret store under the name
-  `faucet.keySecret` ([making one](../../../docs/DEVNET.md#making-an-account-key)). The cluster must
-  run the External Secrets Operator, and the ClusterSecretStore `externalSecrets.store` must admit
-  the faucet's namespace.
+  `faucet.keySecret`. Use the [genesis faucet key](../../../docs/DEVNET.md#genesis-account-keys)
+  or [make an independent key](../../../docs/DEVNET.md#making-an-account-key) with an enabled scheme.
+  The cluster must run the External Secrets Operator, and the ClusterSecretStore
+  `externalSecrets.store` must admit the faucet's namespace.
 - Funds on that account. The faucet logs a warning when it holds less than 10,000 STRK.
 
 Then set `images.faucet`, a devnet tools image that has `spq-faucet`, and the `faucet` values, as

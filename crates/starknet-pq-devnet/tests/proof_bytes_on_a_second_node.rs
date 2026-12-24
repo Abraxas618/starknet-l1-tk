@@ -32,7 +32,7 @@ use starknet_pq_miner::hashing_thread::{AuxWork, ExtraNonceRun, HashingThread, S
 use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -47,7 +47,7 @@ fn config(peers: Vec<SocketAddr>, produce_blocks: bool, data_dir: &Path) -> Devn
         peers,
         peer_names: vec![],
         params: ChainParams {
-            network: NetworkId(53),
+            chain_id: ChainId::from_static("DEV_53"),
             // 16 hashes a block, so the test finds a proof in one batch.
             difficulty: 16,
             fee_params: DEFAULT_FEE_PARAMS,

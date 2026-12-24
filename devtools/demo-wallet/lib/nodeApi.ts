@@ -33,8 +33,8 @@ export const MAX_BATCH_CALLS = 50;
 /** What the network is, from spq_getNetwork. */
 export interface NetworkInfo {
   apiVersion: string;
-  /** The network id every transaction names. */
-  networkId: number;
+  /** The chain ID used to sign transactions. */
+  chainId: string;
   /** The genesis block's hash: a devnet that starts over has a new one. */
   genesisHash: string;
   /** All enabled schemes, in the order used to derive funded accounts. */
@@ -910,6 +910,10 @@ function parseTxVersions(value: unknown): number[] {
 export function parseNetwork(value: unknown): NetworkInfo {
   const record = asRecord(value, "network");
   const txVersions = parseTxVersions(field(record, "txVersions"));
+  const chainId = field(record, "chainId");
+  if (typeof chainId !== "string" || chainId.length === 0 || chainId.length > 32 || /[^A-Z0-9_]/.test(chainId)) {
+    throw new NodeApiError(-32603, "Invalid chain ID.", value);
+  }
   const schemes = networkSchemes(record.schemes);
   if (schemes === undefined) {
     throw new NodeApiError(-32603, "expected supported signature scheme names in increasing wire order", record.schemes);
@@ -921,7 +925,7 @@ export function parseNetwork(value: unknown): NetworkInfo {
   }
   return {
     apiVersion,
-    networkId: asDecimalNumber(field(record, "networkId"), "network id"),
+    chainId,
     genesisHash: asHex(field(record, "genesisHash"), "genesis hash"),
     schemes,
     txVersions,

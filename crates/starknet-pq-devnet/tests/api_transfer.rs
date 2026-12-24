@@ -37,7 +37,7 @@ use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::{
     Action, Amount, Nonce, SignatureScheme, Transaction, Transfer, Transfers, TxBody,
 };
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
 use starknet_pq_producer::runner::RunError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -46,7 +46,7 @@ use tokio::net::{TcpListener, TcpStream};
 const WAIT: Duration = Duration::from_secs(120);
 
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(45),
+    chain_id: ChainId::from_static("DEV_45"),
     fee_params: DEFAULT_FEE_PARAMS,
     // Tests run unoptimized but for the hash itself: a block every few hundred milliseconds.
     difficulty: 100_000,
@@ -288,7 +288,7 @@ fn signed(devnet_accounts: &FundedAccounts, body: TxBody) -> Transaction {
 fn signed_by(devnet_accounts: &FundedAccounts, account: usize, body: TxBody) -> Transaction {
     let owner = devnet_accounts
         .key(account)
-        .authorize_tx(&body.tx_hash(PARAMS.network))
+        .authorize_tx(&body.tx_hash(PARAMS.chain_id))
         .unwrap();
     Transaction {
         body,
@@ -353,7 +353,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
         result(api, "spq_getNetwork", json!({})).await,
         json!({
             "api_version": "0.1.0",
-            "network_id": "45",
+            "chain_id": "DEV_45",
             "genesis_hash": genesis_hash,
             "schemes": ["slh_blake2s_128s"],
             "tx_versions": [1],
@@ -422,7 +422,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
 
     // --- Submission reports the pool while the chain still has no inclusion.
     let paid = transfer(&devnet_accounts, 0, recipient_address, AMOUNT);
-    let paid_hash = to_prefixed_hex(paid.tx_hash(PARAMS.network).as_bytes());
+    let paid_hash = to_prefixed_hex(paid.tx_hash(PARAMS.chain_id).as_bytes());
     let pooled = json!({"hash": paid_hash, "status": "pool"});
     assert_eq!(submit(api, &paid).await["result"], pooled);
     // The same transaction again is found where it is.
@@ -592,7 +592,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
         authorization: RoleLists::from_single_signers(
             Some(
                 other_key
-                    .authorize_tx(&wrong_scheme_body.tx_hash(PARAMS.network))
+                    .authorize_tx(&wrong_scheme_body.tx_hash(PARAMS.chain_id))
                     .unwrap(),
             ),
             None,
@@ -808,7 +808,7 @@ async fn a_transfer_sent_through_the_api_is_pooled_included_and_refused_by_code(
     assert_eq!(raw_bodies, vec![paid.body.clone()]);
     let hashes_of_raw_bodies: Vec<String> = raw_bodies
         .iter()
-        .map(|body| to_prefixed_hex(body.tx_hash(PARAMS.network).as_bytes()))
+        .map(|body| to_prefixed_hex(body.tx_hash(PARAMS.chain_id).as_bytes()))
         .collect();
     assert_eq!(json!(hashes_of_raw_bodies), json!([paid_hash]));
     // Raw and decoded requests expose the same signer lists.
@@ -1185,7 +1185,7 @@ async fn a_transfer_with_metadata_is_included_and_read_back_with_it() {
     let body_length = body.encoded_len();
     assert_eq!(body_length, 141);
     let sent = signed(&devnet_accounts, body);
-    let sent_hash = to_prefixed_hex(sent.tx_hash(PARAMS.network).as_bytes());
+    let sent_hash = to_prefixed_hex(sent.tx_hash(PARAMS.chain_id).as_bytes());
 
     // A field whose first byte is neither 0, for none, nor 1, for some, is refused before any
     // rule runs: the field begins 33 bytes before the end of the body, which the transaction
@@ -1299,7 +1299,7 @@ async fn an_alert_from_a_watchtower_is_pooled_and_mined() {
         },
         PARAMS.fee_params.max_price().0,
     );
-    let setup_hash = to_prefixed_hex(setup.tx_hash(PARAMS.network).as_bytes());
+    let setup_hash = to_prefixed_hex(setup.tx_hash(PARAMS.chain_id).as_bytes());
     assert_eq!(submit(api, &setup).await["result"]["hash"], setup_hash);
     let miner = LocalMiner::launch(&producer, reward_address(1))
         .await
@@ -1323,7 +1323,7 @@ async fn an_alert_from_a_watchtower_is_pooled_and_mined() {
         (14, "ARITHMETIC_OVERFLOW".to_string(), Value::Null)
     );
     let alert = make(1, raise, PARAMS.fee_params.max_price().0 + 1);
-    let alert_hash = to_prefixed_hex(alert.tx_hash(PARAMS.network).as_bytes());
+    let alert_hash = to_prefixed_hex(alert.tx_hash(PARAMS.chain_id).as_bytes());
     assert_eq!(
         submit(api, &alert).await["result"],
         json!({"hash":alert_hash,"status":"pool"})
@@ -1384,7 +1384,7 @@ async fn a_transfer_that_waits_is_queued_until_its_release_time() {
             ..transfer_body(&devnet_accounts, 0, Address::default(), AMOUNT)
         },
     );
-    let setup_hash = to_prefixed_hex(setup.tx_hash(PARAMS.network).as_bytes());
+    let setup_hash = to_prefixed_hex(setup.tx_hash(PARAMS.chain_id).as_bytes());
     // Exercise the default public listener with a signed policy change. Pad the JSON
     // with whitespace to reach the exact transport cap without changing signed bytes.
     let request = json!({
@@ -1417,7 +1417,7 @@ async fn a_transfer_that_waits_is_queued_until_its_release_time() {
         sender: devnet_accounts.address(DELAYED_PAYER),
         ..transfer_body(&devnet_accounts, 1, Address::from([0xac; 32]), AMOUNT)
     };
-    let tx_hash = body.tx_hash(PARAMS.network);
+    let tx_hash = body.tx_hash(PARAMS.chain_id);
     let sign = |account: usize| devnet_accounts.key(account).authorize_tx(&tx_hash).unwrap();
     let transfer = Transaction {
         authorization: RoleLists::from_single_signers(

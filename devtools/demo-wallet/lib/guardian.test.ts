@@ -9,7 +9,7 @@ import { networkKey } from "./storage";
 const hex = (byte: string) => "0x" + byte.repeat(32);
 const scheme = "SLH-BLAKE2s-128s";
 const network: NetworkInfo = {
-  networkId: 1,
+  chainId: "SNL1_DEVNET",
   genesisHash: hex("44"),
   schemes: [scheme],
   apiVersion: "1",
@@ -34,7 +34,7 @@ const me: ActiveAccount = {
 };
 const request = paymentAction(
   {
-    network: 1,
+    chainId: "SNL1_DEVNET",
     nonce: 1,
     price: "2",
     transfers: [{ recipient: hex("33"), amount: "5" }],
@@ -114,7 +114,7 @@ const storedPolicy = () => withOwnerKey(initialPolicy(), me.keySlot);
 const keysOf = (publicKeys: string[]) => publicKeys.map((publicKey) => ({ slots: [{ schemeType: 2, publicKey }] }));
 
 function file(genesis = network.genesisHash) {
-  return new File([JSON.stringify({ network: 1, genesis, raw: "0x02" })], "reply.json");
+  return new File([JSON.stringify({ chainId: "SNL1_DEVNET", genesis, raw: "0x02" })], "reply.json");
 }
 
 describe("guardian approval", () => {
@@ -164,7 +164,7 @@ describe("guardian approval", () => {
     const malformed = [
       '{"network":1,"raw":"0x02"',
       ...["0x", "0x001", "0x0A", "0x0x00", "00", "0xgg", "0x00 ", null, 1].map((raw) =>
-        JSON.stringify({ network: network.networkId, genesis: network.genesisHash, raw }),
+        JSON.stringify({ chainId: network.chainId, genesis: network.genesisHash, raw }),
       ),
     ];
     for (const text of malformed) {
@@ -406,7 +406,7 @@ describe("guardianWallet", () => {
   });
 
   it.each([
-    ["loads the key on a devnet", 2, [{ kind: "funded", network: 1, schemes: [scheme], index: 0 }]],
+    ["loads the key on a devnet", 2, [{ kind: "funded", chainId: "SNL1_DEVNET", schemes: [scheme], index: 0 }]],
     ["loads no key on a network without demo accounts", undefined, []],
   ])("%s for a labelled, given or remembered account number", async (_where, fundedAccounts, tried) => {
     const stored = new Map<string, string>();
@@ -420,12 +420,13 @@ describe("guardianWallet", () => {
     const unlabelled = guardianWallet(api, signer, here, new Map(), [], []);
     const loaded = () => [...new Set(loadKey.mock.calls.splice(0).map(([ref]) => JSON.stringify(ref)))].map((ref) => JSON.parse(ref));
 
+    stored.set(networkKey(network.chainId, network.genesisHash, "guardian-" + address), "0");
+    await unlabelled.resolve(address);
+    expect(loaded()).toEqual(tried);
+    stored.clear();
     await labelled.resolve(address);
     expect(loaded()).toEqual(tried);
     await unlabelled.resolve(address, 0);
-    expect(loaded()).toEqual(tried);
-    stored.set(networkKey(1, network.genesisHash, "guardian-" + address), "0");
-    await unlabelled.resolve(address);
     expect(loaded()).toEqual(tried);
   });
 });

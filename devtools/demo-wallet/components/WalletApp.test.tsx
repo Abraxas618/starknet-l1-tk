@@ -312,7 +312,7 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
     case "spq_getNetwork":
       return {
         api_version: "0.2.0",
-        network_id: "1",
+        chain_id: "SNL1_DEVNET",
         genesis_hash: "0x" + "11".repeat(32),
         schemes: networkSchemes,
         tx_versions: txVersions,
@@ -371,7 +371,7 @@ function answer(method: string, params: Record<string, unknown> | undefined): un
 
 /** Store two accounts whose addresses the byte-pattern worker can reproduce. */
 function storeBrowserAccounts() {
-  const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+  const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
   const accounts = ["0a", "0b"].map((byte, index) => ({
     label: `My account ${index + 1}`, scheme: "SLH-BLAKE2s-128s", seed: "0x" + byte.repeat(48),
     address: "0x" + byte.repeat(32), createdAt: index + 1,
@@ -467,7 +467,7 @@ describe("WalletApp", () => {
   it("opens Send with no balance and Alert without a watcher role only with checks off", async () => {
     const [first] = storeBrowserAccounts();
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "own", address: first }),
     );
     const { node, fetchImpl } = fakeNode();
@@ -561,7 +561,7 @@ describe("WalletApp", () => {
     expect(screen.getByText("Save")).toHaveProperty("disabled", true);
     change(" Account 500 ");
     expect(screen.getByText("Save")).toHaveProperty("disabled", true);
-    const key = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:own-accounts`;
+    const key = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:own-accounts`;
     const stored = JSON.parse(localStorage.getItem(key)!);
     stored[1] = { ...stored[1], label: "Daily", renamedAt: Date.now() };
     localStorage.setItem(key, JSON.stringify(stored));
@@ -610,7 +610,7 @@ describe("WalletApp", () => {
   });
 
   it("drops a stored choice of the faucet, which the devnet does not offer a person", async () => {
-    const choiceKey = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`;
+    const choiceKey = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`;
     window.localStorage.setItem(choiceKey, JSON.stringify({ kind: "funded", index: 0 }));
     vi.stubGlobal("fetch", fakeNode().fetchImpl);
     render(<WalletApp />);
@@ -623,7 +623,7 @@ describe("WalletApp", () => {
   });
 
   it.each(["accepted", "unconfirmed"] as const)("holds an %s policy change across reload until a successful status read allows retry", async (kind) => {
-    const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const prefix = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${prefix}:choice`, JSON.stringify({ kind: "funded", index: 503 }));
     vi.stubGlobal("Worker", FundedKeysWorker);
     const { node, fetchImpl } = fakeNode();
@@ -669,7 +669,7 @@ describe("WalletApp", () => {
   });
 
   it.each([0, 20, undefined])("rebuilds Activity across a reversed payment with a credit of %s", async (credit) => {
-    const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const prefix = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${prefix}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
     vi.stubGlobal("Worker", FundedKeysWorker);
     servesBlocks = true;
@@ -717,7 +717,7 @@ describe("WalletApp", () => {
     "old head", "new head", "ongoing read", "other parent", "shared parent", "late parent",
     "head advances", "account read fails", "missing until next poll", "parent hash only",
   ])("retains Activity on rollback with a missing block (%s)", async (missing) => {
-    const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const prefix = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${prefix}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
     vi.stubGlobal("Worker", FundedKeysWorker);
     servesBlocks = true;
@@ -788,7 +788,7 @@ describe("WalletApp", () => {
   });
 
   it.each(["included", "released", "dropped"])("rechecks an affected %s receipt and resumes tracking it if absent", async (state) => {
-    const key = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:sent`;
+    const key = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:sent`;
     headHash = "0x" + "22".repeat(32);
     const originalHead = headHash;
     const inclusion = (height: number) => ({ kind: "included", height, blockHash: blockHash(height), position: 0, depth: 1 });
@@ -858,7 +858,7 @@ describe("WalletApp", () => {
   });
 
   it("reviews all delayed payments for this account and submits the unchanged policy only on confirmation", async () => {
-    const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const prefix = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     const address = "0x" + (502).toString(16).padStart(64, "0");
     const hash = "0x" + "33".repeat(32);
     const transfer = {
@@ -907,7 +907,7 @@ describe("WalletApp", () => {
   });
 
   it("links a pending transfer to the explorer without duplicating the review warning", async () => {
-    const prefix = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const prefix = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${prefix}:choice`, JSON.stringify({ kind: "funded", index: 503 }));
     const transfer = {
       kind: "transfer", hash: delayedHash, fromLabel: "Account 503", from: "0x" + (503).toString(16).padStart(64, "0"),
@@ -940,7 +940,7 @@ describe("WalletApp", () => {
 
   it("offers Send and Policy immediately to a fresh odd account", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 503 }),
     );
     vi.stubGlobal("Worker", FundedKeysWorker);
@@ -956,7 +956,7 @@ describe("WalletApp", () => {
 
   it("names a funded watchtower in the change that waits before Policy opens", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 502 }),
     );
     vi.stubGlobal("Worker", FundedKeysWorker);
@@ -981,7 +981,7 @@ describe("WalletApp", () => {
   it("drops a review of one account's change when another account becomes the active one", async () => {
     const [first, second] = storeBrowserAccounts();
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "own", address: first }),
     );
     const { node, fetchImpl } = fakeNode();
@@ -1013,7 +1013,7 @@ describe("WalletApp", () => {
 
   it("shows each active watcher and the maximum delay without requesting watcher accounts", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 502 }),
     );
     vi.stubGlobal("Worker", FundedKeysWorker);
@@ -1041,7 +1041,7 @@ describe("WalletApp", () => {
 
   it("keeps showing the last watcher alert when the active account read fails", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 502 }),
     );
     vi.stubGlobal("Worker", FundedKeysWorker);
@@ -1074,7 +1074,7 @@ describe("WalletApp", () => {
   it("drops a review of one watchtower's alert when another account becomes the active one", async () => {
     const [first, second] = storeBrowserAccounts();
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "own", address: first }),
     );
     const { node, fetchImpl } = fakeNode();
@@ -1103,7 +1103,7 @@ describe("WalletApp", () => {
 
   it("does not show a guardian based on the stored account index", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 503 }),
     );
     vi.stubGlobal("Worker", FundedKeysWorker);
@@ -1116,7 +1116,7 @@ describe("WalletApp", () => {
   });
 
   it("signs for a recovered account with its recovery key once the policy in force names it, and not before", async () => {
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     const recovered = "0x" + (503).toString(16).padStart(64, "0");
     window.localStorage.setItem(`${network}:choice`, JSON.stringify({ kind: "funded", index: 503 }));
     window.localStorage.setItem(
@@ -1147,7 +1147,7 @@ describe("WalletApp", () => {
 
   it("signs for an account made in this browser with its replacement key once the policy in force names it", async () => {
     vi.stubGlobal("Worker", BytesKeysWorker);
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     const mine = "0x" + "0a".repeat(32);
     window.localStorage.setItem(
       `${network}:own-accounts`,
@@ -1178,7 +1178,7 @@ describe("WalletApp", () => {
 
   it("signs with the account's own key and a key added in this browser once the policy in force names both", async () => {
     vi.stubGlobal("Worker", BytesKeysWorker);
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     const mine = "0x" + "0a".repeat(32);
     window.localStorage.setItem(
       `${network}:own-accounts`,
@@ -1234,7 +1234,7 @@ describe("WalletApp", () => {
     vi.stubGlobal("Worker", BytesKeysWorker);
     // A key signs only in a scheme the network accepts.
     networkSchemes = ["slh_blake2s_128s", "slh_blake2s_128f"];
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     const mine = "0x" + "0a".repeat(32);
     window.localStorage.setItem(
       `${network}:own-accounts`,
@@ -1267,7 +1267,7 @@ describe("WalletApp", () => {
 
   it("names who sent a transfer that waited, from the block that includes it, once it is released", async () => {
     const account502 = "0x" + (502).toString(16).padStart(64, "0");
-    window.localStorage.setItem(`spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
+    window.localStorage.setItem(`spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
     vi.stubGlobal("Worker", FundedKeysWorker);
     servesBlocks = true;
     delayedAt = 4;
@@ -1301,7 +1301,7 @@ describe("WalletApp", () => {
   ] as const) {
     it(`asks for a released transaction whose status read ${status === "fails" ? "fails" : "is not included"} at most once per head`, async () => {
       const account502 = "0x" + (502).toString(16).padStart(64, "0");
-      window.localStorage.setItem(`spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
+      window.localStorage.setItem(`spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
       vi.stubGlobal("Worker", FundedKeysWorker);
       servesBlocks = true;
       delayedAt = 4;
@@ -1338,7 +1338,7 @@ describe("WalletApp", () => {
 
   /** Account 502 of this browser, before block 11 releases `delayedHash` to it. */
   async function renderBeforeRelease() {
-    window.localStorage.setItem(`spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
+    window.localStorage.setItem(`spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`, JSON.stringify({ kind: "funded", index: 502 }));
     vi.stubGlobal("Worker", FundedKeysWorker);
     servesBlocks = true;
     delayedAt = 4;
@@ -1416,7 +1416,7 @@ describe("WalletApp", () => {
 
   it("keeps the stored account once the network read lands", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 504 }),
     );
     vi.stubGlobal("Worker", FundedKeysWorker);
@@ -1531,7 +1531,7 @@ describe("WalletApp", () => {
 
   it("opens guardian approval directly while backup stays closed and the devnet warning stays visible", async () => {
     const [address] = storeBrowserAccounts();
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${network}:choice`, JSON.stringify({ kind: "own", address }));
     const { node, fetchImpl } = fakeNode();
     node.accountsDown = false;
@@ -1551,7 +1551,7 @@ describe("WalletApp", () => {
 
   it("exports the accounts this browser holds, and imports a file of them into another", async () => {
     vi.stubGlobal("Worker", BytesKeysWorker);
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     const mine = { label: "My account 1", scheme: "SLH-BLAKE2s-128s", seed: "0x" + "0a".repeat(48), address: "0x" + "0a".repeat(32), createdAt: 1 };
     const key = { address: mine.address, scheme: "SLH-BLAKE2s-128s", seed: "0x" + "0b".repeat(48), createdAt: 2 };
     window.localStorage.setItem(`${network}:own-accounts`, JSON.stringify([mine]));
@@ -1656,7 +1656,7 @@ describe("WalletApp", () => {
 
   it("shows explicitly watched browser accounts, including the active one, across reload", async () => {
     const [first, second] = storeBrowserAccounts();
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     window.localStorage.setItem(`${network}:choice`, JSON.stringify({ kind: "own", address: first }));
     const { node, fetchImpl } = fakeNode();
     node.accountsDown = false;
@@ -1752,8 +1752,8 @@ describe("WalletApp", () => {
     const genesis = "0x" + "11".repeat(32);
     const storedAddress = "0x" + "0d".repeat(32);
     const stored = [{ label: "My account 1", scheme: "SLH-BLAKE2s-128s", seed: "0x" + "09".repeat(48), address: storedAddress, createdAt: 1 }];
-    window.localStorage.setItem(`spq-demo-wallet:1:${genesis}:own-accounts`, JSON.stringify(stored));
-    window.localStorage.setItem(`spq-demo-wallet:1:${genesis}:choice`, JSON.stringify({ kind: "funded", index: 504 }));
+    window.localStorage.setItem(`spq-demo-wallet:SNL1_DEVNET:${genesis}:own-accounts`, JSON.stringify(stored));
+    window.localStorage.setItem(`spq-demo-wallet:SNL1_DEVNET:${genesis}:choice`, JSON.stringify({ kind: "funded", index: 504 }));
     vi.stubGlobal("fetch", fakeNode().fetchImpl);
     const { container } = render(<WalletApp />);
     const accountName = () => container.querySelector(".account-name")?.textContent;
@@ -1762,7 +1762,7 @@ describe("WalletApp", () => {
     switchAccount(storedAddress);
     // Neither the account chosen nor the one the wallet acted as before.
     await waitFor(() => expect(accountName()).toBe("Loading…"));
-    expect(JSON.parse(window.localStorage.getItem(`spq-demo-wallet:1:${genesis}:own-accounts`) ?? "null")).toEqual(stored);
+    expect(JSON.parse(window.localStorage.getItem(`spq-demo-wallet:SNL1_DEVNET:${genesis}:own-accounts`) ?? "null")).toEqual(stored);
   });
 
   it("warns when none of the node's transaction versions match the wallet's", async () => {
@@ -1783,7 +1783,7 @@ describe("WalletApp", () => {
   it("shows a signer failure as the wallet's own, not as a node that does not answer", async () => {
     vi.stubGlobal("Worker", BrokenWorker);
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 504 }),
     );
     const { node, fetchImpl } = fakeNode();
@@ -1814,7 +1814,7 @@ describe("WalletApp", () => {
   it("makes a new account's key of the scheme picked among those the network accepts", async () => {
     vi.stubGlobal("Worker", FundedKeysFailWorker);
     networkSchemes = ["slh_blake2s_128s", "slh_blake2s_128f"];
-    const network = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}`;
+    const network = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}`;
     vi.stubGlobal("fetch", fakeNode().fetchImpl);
     render(<WalletApp />);
 
@@ -1847,7 +1847,7 @@ describe("WalletApp", () => {
   it("clears a signer failure once the signer works again", async () => {
     vi.stubGlobal("Worker", FundedKeysFailWorker);
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "funded", index: 504 }),
     );
     const { node, fetchImpl } = fakeNode();
@@ -1925,7 +1925,7 @@ describe("WalletApp", () => {
 
   it("reads accounts without waiting for a slow block read", async () => {
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:watched`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:watched`,
       JSON.stringify([{ address: watchedAddress, index: undefined }]),
     );
     servesBlocks = true;
@@ -1951,7 +1951,7 @@ describe("WalletApp", () => {
   async function renderWithOwnAccount() {
     const [account] = storeBrowserAccounts();
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "own", address: account }),
     );
     renderWallet();
@@ -2013,7 +2013,7 @@ describe("WalletApp", () => {
     });
 
     it("drops a stored choice of a demo account without loading its key", async () => {
-      const choiceKey = `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`;
+      const choiceKey = `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`;
       window.localStorage.setItem(choiceKey, JSON.stringify({ kind: "funded", index: 503 }));
       renderWallet();
       await screen.findByRole("button", { name: /Block 10/ });
@@ -2097,7 +2097,7 @@ describe("WalletApp with a faucet service", () => {
     includedHash = undefined;
     [account, otherAccount] = storeBrowserAccounts();
     window.localStorage.setItem(
-      `spq-demo-wallet:1:${"0x" + "11".repeat(32)}:choice`,
+      `spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:choice`,
       JSON.stringify({ kind: "own", address: account }),
     );
     vi.stubEnv("NEXT_PUBLIC_SPQ_FAUCET_URL", FAUCET_URL);
@@ -2212,7 +2212,7 @@ describe("WalletApp with a faucet service", () => {
       amount: "1", sentAt: 1, signingMs: 0, answer: { kind: "accepted", hash, where: "pool" },
       status: { kind: "absent", headHash }, payout: "current",
     }));
-    window.localStorage.setItem(`spq-demo-wallet:1:${"0x" + "11".repeat(32)}:sent`, JSON.stringify(log));
+    window.localStorage.setItem(`spq-demo-wallet:SNL1_DEVNET:${"0x" + "11".repeat(32)}:sent`, JSON.stringify(log));
   }
 
   it.each([

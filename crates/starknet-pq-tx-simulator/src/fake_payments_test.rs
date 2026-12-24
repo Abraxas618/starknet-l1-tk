@@ -2,7 +2,7 @@ use starknet_pq_ledger_core::{AccountRecord, Amount, RoleLists};
 use starknet_pq_p2p::node::PolicyStateAtHead;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::NetworkId;
+use starknet_pq_p2p::units::ChainId;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ fn default_payments(accounts: Arc<FundedAccounts>, range: Range<usize>, seed: u6
 fn accounts() -> Arc<FundedAccounts> {
     Arc::new(FundedAccounts::derive(
         &ChainParams {
-            network: NetworkId(7),
+            chain_id: ChainId::from_static("DEV_7"),
             difficulty: 2,
             fee_params: DEFAULT_FEE_PARAMS,
             schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
@@ -270,7 +270,7 @@ fn test_the_wallet_has_account_0_alone_recover_account_5_then_pays_with_its_reco
     let mut wallet = Wallet::new(
         wallet_accounts_from(&accounts, 0),
         WalletConfig {
-            network: NetworkId(7),
+            chain_id: ChainId::from_static("DEV_7"),
             rebroadcast_after_secs: 30,
             keep_nonces: 2,
         },
@@ -307,7 +307,7 @@ fn test_the_wallet_has_account_0_alone_recover_account_5_then_pays_with_its_reco
     );
     recovery
         .authorization
-        .verify_signatures(&recovery.tx_hash(NetworkId(7)), schemes)
+        .verify_signatures(&recovery.tx_hash(ChainId::from_static("DEV_7")), schemes)
         .unwrap();
     assert_eq!(
         recovery.authorization.signers(),
@@ -327,7 +327,7 @@ fn test_the_wallet_has_account_0_alone_recover_account_5_then_pays_with_its_reco
     );
     payment
         .authorization
-        .verify_signatures(&payment.tx_hash(NetworkId(7)), schemes)
+        .verify_signatures(&payment.tx_hash(ChainId::from_static("DEV_7")), schemes)
         .unwrap();
     assert_eq!(
         payment.authorization.signers(),
@@ -341,7 +341,7 @@ fn test_a_worker_can_pay_the_overdraft_fee_at_the_default_price() {
     let mut wallet = Wallet::new(
         wallet_accounts_from(&accounts, 0),
         WalletConfig {
-            network: NetworkId(7),
+            chain_id: ChainId::from_static("DEV_7"),
             rebroadcast_after_secs: 30,
             keep_nonces: 2,
         },

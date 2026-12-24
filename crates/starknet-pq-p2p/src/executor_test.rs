@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use starknet_pq_ledger_core::{
-    AccountPolicy, AccountPolicyState, Action, BLOCK_GAS_LIMIT, BoundedVec, CancelCount, Delay,
-    Digest, FeeParams, GasPrice, Height, LogicalKey, NetworkId, PreparationError, SchemeSet,
+    AccountPolicy, AccountPolicyState, Action, BLOCK_GAS_LIMIT, BoundedVec, CancelCount, ChainId,
+    Delay, Digest, FeeParams, GasPrice, Height, LogicalKey, PreparationError, SchemeSet,
     SignaturePosition, SignerError, TransactionVersion, Triplet, TxBody, TxBodyError,
     num_new_recipients,
 };
@@ -23,13 +23,13 @@ use crate::tx_execution::{ExecutionParams, Signers, TxFailure, TxOutcome};
 
 const FUNDS: u128 = 10_000_000;
 const REWARD: u128 = 1_000_000;
-const NETWORK: NetworkId = NetworkId(1);
+const NETWORK: ChainId = ChainId::DEVNET;
 /// When a transaction is checked at the head. No test transaction waits, so any time does.
 const NOW: u64 = 1_700_000_000;
 
 fn params() -> ExecutionParams {
     ExecutionParams {
-        network: NETWORK,
+        chain_id: NETWORK,
         signature_schemes: SchemeSet::single(TEST_SCHEME),
         fee_params: FeeParams::new(GasPrice(1), GasPrice(u128::MAX)).unwrap(),
         delay_params: delay_params(),

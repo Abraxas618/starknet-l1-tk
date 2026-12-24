@@ -146,7 +146,7 @@ The [account design](ACCOUNT_TX_DESIGN.md) details the rules implemented in
     [triplets](ACCOUNT_TX_DESIGN.md#triplet-encoding). Each row specifies a
     guardian requirement, an exact owner count and a base delay. Every action
     signs the [body](ACCOUNT_TX_DESIGN.md#policy-transaction-encoding) under
-    `SNPQ/TX/v0` with the network ID supplied locally. Item 35 describes
+    `SNPQ/TX/v0` with the chain ID supplied locally. Item 35 describes
     the separate block commitment to the public keys.
 For the state of the account design (sections 4.2 and 5.1; the node storage layout design):
 
@@ -338,7 +338,7 @@ through them (`Executor::apply_block`, item 34):
       only immediate transfers. The simulator signs and submits them normally.
       Workers cycle through the network schemes unless `scheme_probabilities`
       assigns integer percentages totaling 100 to enabled schemes. The simulator
-      draws once per worker from the network ID, simulator ID and worker index.
+      draws once per worker from the chain ID, simulator ID and worker index.
       These percentages describe workers, so transaction shares can differ.
       Both options are fixed at startup. Changing either can change addresses
       and require fresh funding. Resizing preserves the existing workers.
@@ -379,7 +379,7 @@ through them (`Executor::apply_block`, item 34):
       See [the API](ACCOUNT_TX_DESIGN.md#44-the-api) and [RPC errors](../API.md#rpc-errors).
 
 35. **A block commits to the copy of each transaction it holds.** A transaction's
-    hash covers the network ID and body. Each entry of a block's transaction list is the
+    hash covers the chain ID and body. Each entry of a block's transaction list is the
     hash with the ordered, scheme-tagged public keys of the sender and guardian (`tx_entry`, 2.0).
     Each leaf commits to the transaction hash and one digest of both signer lists (6.1).
     This lets a client check the ordered transaction hashes against a trusted header
@@ -593,7 +593,7 @@ Open:
 
 **On the wire.**
 
-- The dialer opens one TCP connection and sends the preamble: the magic `SNPQ` and its network ID, 12 bytes. The
+- The dialer opens one TCP connection and sends the preamble: the magic `SNPQ` and its 32-byte chain ID, 36 bytes in total. The
   acceptor reads it within `preamble_timeout` (5 s). Another network, another protocol, or silence closes the
   connection without a reply.
 - Everything after the preamble is messages, in both directions, each in a frame: a `u32` little-endian length and
@@ -725,10 +725,10 @@ validation, execution) is section 4.
 
 **Connection side**, ours, on our transport (one TCP connection, 1.4), once per peer:
 
-- `Handshake(version, network, relay_txs, head, work, nonce)`, followed by session authentication (1.2).
+- `Handshake(version, chain_id, relay_txs, head, work, nonce)`, followed by session authentication (1.2).
   - `version`: protocol version. Both sides use the highest version both support (versioned flow registry).
     The node speaks protocol 1. It disconnects a peer that offers no common version.
-  - `network`: network ID (testnet, mainnet…). A mismatch → disconnect.
+  - `chain_id`: the same 32-byte chain ID as the preamble. A mismatch → disconnect.
   - `relay_txs`: whether the node wants transaction announcements, as the `relay` flag of Bitcoin's `version`
     message. It is not a permission: **any peer may send transactions to any node**, whatever its own flag.
     - Set (a **pool peer**): the node keeps a transaction pool: producers and relays. We send it `TxAnnounce`, and
@@ -780,8 +780,8 @@ validation, execution) is section 4.
   (tag 2) carries just the level. It requires the sender's watcher threshold and an empty guardian
   list. See [the account design](ACCOUNT_TX_DESIGN.md#signatures-under-an-account-policy).
 - Inclusion charges the sender `gas × price` and credits the entire fee to the reward address (6.4).
-- `tx_hash` hashes the network ID (eight little-endian bytes) followed by the encoded body under
-  `SNPQ/TX/v0`. The node supplies its network ID locally. The authorization lists are
+- `tx_hash` hashes the chain ID (ASCII padded on the right with zeros to 32 bytes) followed by the encoded body under
+  `SNPQ/TX/v0`. The node supplies its chain ID locally. The authorization lists are
   outside this hash. The block commits to the signer keys through `tx_entry`, leaving the
   signature bytes outside the commitment.
 - The header commits to the ordered list of `tx_entry` by a simple Merkle root (6.1).
@@ -818,7 +818,7 @@ number the node draws for that connection.
 
 1. The `nonce` is one we sent on a connection we opened → disconnect: we dialed ourselves (as Bitcoin does). The
    connection we opened ends with it.
-2. Wrong `network`, or no common `version` → disconnect.
+2. Wrong `chain_id`, or no common `version` → disconnect.
 3. Otherwise remember the peer's `relay_txs`.
 4. Peer's `work` > ours → `GetHeaders(locator)` to it (sync, section 3).
 
@@ -963,8 +963,8 @@ Who sends what to whom in common situations. Notation:
 #### Connection setup
 
 ```
-P1 ── Handshake(version, network, relay_txs, head, work, nonce) ──▶ P2
-P2 ── Handshake(version, network, relay_txs, head, work, nonce) ──▶ P1
+P1 ── Handshake(version, chain_id, relay_txs, head, work, nonce) ──▶ P2
+P2 ── Handshake(version, chain_id, relay_txs, head, work, nonce) ──▶ P1
 P1 ⇄ P2  session authentication (hybrid PQ signature, 1.2)
 [both: agree version → register that version's flows]
 [if P2's total work > ours → start sync, section 3]
@@ -1547,7 +1547,7 @@ answering an earlier `GetTxs` for that hash), and the request waits for its repl
    and amounts, the proposed policy or the alert level before reading the account.
    A transfer cannot pay its sender or name recipients out of order or more than once.
    Enforce the network price bounds (item 19), even for a pending block.
-   The verifier supplies the local network ID when it computes the hash.
+   The verifier supplies the local chain ID when it computes the hash.
 3. **A pending block lists this copy** (`listed_by_pending`): its hash with the keys of its signatures
    (`tx_entry`, 2.0) → the block needs the copy whatever the head's state says of it, so its authorization is
    verified now, as in step 5. On success hold the signed copy in `held_for_pending`
@@ -2456,7 +2456,7 @@ network (every block locator ends with it, section 3). It is never reverted: it 
 
 **The genesis config digest.** A genesis block pays no reward, so its `reward_address` holds instead
 `H("SNPQ/GENESIS-CONFIG/v0", config)` (`NodeConfig::genesis_config_digest`), and the node builds the whole header
-from its config (`NodeConfig::genesis_header`). The preimage is, in the canonical encoding: the network id; the
+from its config (`NodeConfig::genesis_header`). The preimage is, in the canonical encoding: the chain ID, the
 genesis accounts as a `u32` count, then each address and its balance as a `u128`, in the configured order; the
 enabled signature schemes as a `u32` count, then each tag in tag order, the block gas limit,
 `min_price` and `max_price` as little-endian `u128` values, the block release gas limit,
@@ -2467,14 +2467,18 @@ A devnet also binds the difficulty adjustment to its data directory.
 
 **The testnet preset.** A node of `starknet-pq-devnet`, or of a process built on it, joins the testnet unless it
 is given `--devnet`. The testnet's rules are fixed (`testnet_preset::TESTNET_PARAMS`), and without `--devnet` the
-command line takes no flag that sets one: the network id, genesis timestamp, starting difficulty, price bounds,
+command line takes no flag that sets one: the chain ID, genesis timestamp, starting difficulty, price bounds,
 signature schemes, block interval or difficulty adjustment. Its genesis accounts, the demo faucet and the simulator source, are
 literals in the node, which derives no key to fund them. Before it opens storage it refuses to start unless its
 parameters are the testnet's and its settings give the pinned genesis hash, which covers neither the block
 interval nor the difficulty adjustment. Anyone can still derive the keys of the two accounts. A node given
 `--devnet` starts from `chain_params::DEVNET_PARAMS`, which those flags change, and derives its funded accounts
 from its parameters. Both presets use the same [gas limits and bid bounds](GAS_PRICING.md).
-Without overrides, a devnet has the same genesis as testnet. Set a different network ID to isolate it.
+Testnet uses `SNL1_TESTNET`. Devnets default to `SNL1_DEVNET` and can select another ID with
+`--chain-id`. Both `SNL1_TESTNET` and `SNL1_MAINNET` are reserved. Each chain ID has 1–32 uppercase
+ASCII letters, digits or underscores. Its binary encoding pads the name on the right with zeros
+to 32 bytes. Choose a distinct ID for each independent chain. Changing the genesis timestamp
+alone leaves transaction signatures valid across chains.
 
 **The state after genesis** is a config value, `genesis_accounts`: a list of (address, balance). It is **empty** on
 a real network: every account has balance 0 and nonce 0. A development network, the testnet included, may fill

@@ -127,8 +127,8 @@ export class SignerClient {
     return this.previewAction(key, paymentAction(request), { newRecipients, balance });
   }
 
-  decodeTransaction(raw: string, network: number): Promise<TransactionView> {
-    return this.send({ op: "decodeTransaction", raw, network }) as Promise<TransactionView>;
+  decodeTransaction(raw: string, chainId: string): Promise<TransactionView> {
+    return this.send({ op: "decodeTransaction", raw, chainId }) as Promise<TransactionView>;
   }
 
   /** How many random bytes a new key of `scheme` takes. */

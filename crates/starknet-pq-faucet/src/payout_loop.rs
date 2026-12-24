@@ -107,7 +107,7 @@ impl PayoutLoop {
         if self.checked_head != Some(head.hash) {
             let network = self.node.network().await;
             let network = self.note_result(network)?;
-            if network.network_id != self.network.network_id
+            if network.chain_id != self.network.chain_id
                 || network.genesis_hash != self.network.genesis_hash
             {
                 return Err(RoundFailure::Stop(PayoutLoopError::OtherChain));
@@ -145,7 +145,7 @@ impl PayoutLoop {
 
     /// Submits `transaction` at the head `head` and passes the answer on.
     async fn submit(&mut self, transaction: &Transaction, head: BlockHash) {
-        let tx_hash = transaction.tx_hash(self.network.network_id);
+        let tx_hash = transaction.tx_hash(self.network.chain_id);
         let count = num_payouts(transaction);
         let hash = to_prefixed_hex(tx_hash.as_bytes());
         let submitted = self.node.submit(transaction, tx_hash).await;

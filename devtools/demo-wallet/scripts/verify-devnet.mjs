@@ -16,10 +16,10 @@ let nextId = 1;
 
 /**
  * The fields the node writes as decimal strings because they are 64 bits wide. The checks below
- * compare and add them, and the signer takes a network ID and a nonce as numbers.
+ * compare and add them, and the signer takes a numeric nonce.
  */
 const WIDE_FIELDS = new Set([
-  "network_id", "block_interval_seconds", "max_future_timestamp_seconds", "funded_accounts", "height", "timestamp",
+  "block_interval_seconds", "max_future_timestamp_seconds", "funded_accounts", "height", "timestamp",
   "nonce", "depth", "gas_used", "release_at", "level_set_at", "requested_at", "own_due_at",
   "expected_activation_at", "block_release_gas_limit",
 ]);
@@ -50,7 +50,7 @@ function signWith(request, owners, guardians = []) {
   const [first] = [...owners, ...guardians];
   let signed = JSON.parse(first.unsignedAction(JSON.stringify(request)));
   for (const [keys, role] of [[owners, "owner"], [guardians, "guardian"]]) {
-    for (const key of keys) signed = JSON.parse(key.addSignature(signed.raw, BigInt(request.network), role));
+    for (const key of keys) signed = JSON.parse(key.addSignature(signed.raw, request.chainId, role));
   }
   return signed;
 }
@@ -95,7 +95,7 @@ async function pay(what, network, key, recipient, amount) {
     call("spq_getAccount", { address: recipient }),
   ]);
   const request = {
-    network: network.network_id,
+    chainId: network.chain_id,
     nonce: sender.nonce,
     price: network.fee_params.min_price,
     transfers: [{ recipient, amount: amount.toString() }],
@@ -141,7 +141,7 @@ async function coSignedPay(what, network, key, guardian, recipient, amount) {
   const initial = await call("spq_getAccount", { address: key.address });
   if (initial.nonce === 0) {
     const request = {
-      network: network.network_id,
+      chainId: network.chain_id,
       nonce: 0,
       price: network.fee_params.min_price,
       signingMode: "owner",
@@ -154,7 +154,7 @@ async function coSignedPay(what, network, key, guardian, recipient, amount) {
   }
   const sender = await call("spq_getAccount", { address: key.address });
   const request = {
-    network: network.network_id,
+    chainId: network.chain_id,
     nonce: sender.nonce,
     price: network.fee_params.min_price,
     signingMode: "both",
@@ -244,7 +244,7 @@ async function sendAction(what, key, request, context, owners = [key]) {
 async function changePolicy(what, network, key, proposedPolicy, policy) {
   const sender = await call("spq_getAccount", { address: key.address });
   const request = {
-    network: network.network_id, nonce: sender.nonce, price: network.fee_params.min_price,
+    chainId: network.chain_id, nonce: sender.nonce, price: network.fee_params.min_price,
     signingMode: "owner", action: { kind: "changePolicy", tripletIndex: 0, proposedPolicy },
   };
   const { after, status, block, preview } = await sendAction(what, key, request, {
@@ -264,7 +264,7 @@ check(
 );
 const schemes = networkSchemes(network.schemes);
 check(schemes !== undefined, "expected supported signature scheme names in increasing wire order");
-console.log(`network ${network.network_id}, ${schemes.join(", ")}, ${network.funded_accounts} funded accounts, API ${network.api_version}`);
+console.log(`network ${network.chain_id}, ${schemes.join(", ")}, ${network.funded_accounts} funded accounts, API ${network.api_version}`);
 
 /** A key of `scheme`, the network's first when left out, from a fresh random seed. */
 const freshKey = (scheme = schemes[0]) => {
@@ -276,7 +276,7 @@ const freshKey = (scheme = schemes[0]) => {
 // owner signs alone.
 check(Number(network.funded_accounts) === 2, "expected the faucet and simulator source at genesis");
 const faucetIndex = 0;
-const fundedKey = (index) => WalletKey.funded(BigInt(network.network_id), index, schemes);
+const fundedKey = (index) => WalletKey.funded(network.chain_id, index, schemes);
 const faucet = fundedKey(faucetIndex);
 const faucetState = await call("spq_getAccount", { address: faucet.address });
 check(faucetState.exists && BigInt(faucetState.balance) > 0n, `funded account ${faucetIndex} holds nothing at ${faucet.address}`);
@@ -332,7 +332,7 @@ const tinyCap = {
 };
 const tinyCapInForce = await changePolicy("take a tiny delayed fee cap", network, uncovered, tinyCap);
 const capRefusal = await sendAction("a transfer over the delayed fee cap", uncovered, {
-  network: network.network_id, nonce: tinyCapInForce.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: tinyCapInForce.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner",
   action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
 }, { policy: tinyCap, balance: tinyCapInForce.after.balance }).then(() => "none", (error) => error.message);
@@ -362,7 +362,7 @@ check(changed.after.policy_state.in_force.watchers[0] === watcher.address, "miss
 
 const transfers = [faucet.address, odd.address].sort().map((recipient) => ({ recipient, amount: "1000" }));
 const standard = await sendAction("three keys pay two recipients", own, {
-  network: network.network_id, nonce: changed.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: changed.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner", action: { kind: "transfers", tripletIndex: 0, transfers },
 }, { policy: follower, numWatchers: 1, balance: changed.after.balance }, owners);
 if (own.scheme === "SLH-BLAKE2s-128s") {
@@ -371,7 +371,7 @@ if (own.scheme === "SLH-BLAKE2s-128s") {
 console.log(`ok  three keys, two recipients and one watchtower: gas ${standard.preview.gas}`);
 
 const raised = await sendAction("raise the two-hour alert", watcher, {
-  network: network.network_id, nonce: optedIn.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: optedIn.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner", action: { kind: "alert", level: 3 },
 }, { balance: optedIn.after.balance });
 check(raised.after.alert?.level === 3 && raised.after.alert.level_set_at === raised.block.timestamp, "incorrect alert");
@@ -382,7 +382,7 @@ check(followerAccount.watcher_alert_levels.length === 1 && followerAccount.watch
   "incorrect watcher levels");
 
 const followed = await sendAction("pay under an active alert", own, {
-  network: network.network_id, nonce: standard.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: standard.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner",
   action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
 }, {
@@ -414,7 +414,7 @@ const recoveredPolicy = {
   keys: [{ slots: [{ schemeType: initial.keys[0].slots[0].schemeType, publicKey: replacement.publicKey }] }],
 };
 const recovery = {
-  network: network.network_id, nonce: recoveryOn.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: recoveryOn.after.nonce, price: network.fee_params.min_price,
   signingMode: "guardian", sender: lost.address,
   action: { kind: "changePolicy", tripletIndex: 1, proposedPolicy: recoveredPolicy },
 };
@@ -433,7 +433,7 @@ check(
 console.log(`ok  the guardian alone recovers the account: gas ${recoveryPreview.gas}, block ${recovered.status.inclusion.height}`);
 
 const withReplacement = {
-  network: network.network_id, nonce: recovered.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: recovered.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner", sender: lost.address,
   action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
 };
@@ -466,7 +466,7 @@ const rotatedPolicy = {
   keys: [{ slots: [slot(rotated)] }],
 };
 const rotation = {
-  network: network.network_id, nonce: paid.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: paid.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner", sender: lost.address,
   action: { kind: "changePolicy", tripletIndex: 0, proposedPolicy: rotatedPolicy },
 };
@@ -484,7 +484,7 @@ check(
 console.log(`ok  the owner rotates the account's key to ${rotated.scheme}: gas ${rotationPreview.gas}, block ${rotatedAccount.status.inclusion.height}`);
 
 const withRotated = {
-  network: network.network_id, nonce: rotatedAccount.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: rotatedAccount.after.nonce, price: network.fee_params.min_price,
   signingMode: "owner", sender: lost.address,
   action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
 };
@@ -528,7 +528,7 @@ const multiInForce = await changePolicy("the account takes twelve keys and the g
 check(multiInForce.after.policy_state.in_force.keys?.length === MAX_OWNER_SIGNATURES, "the twelve keys are not in force");
 
 const multiPayment = {
-  network: network.network_id, nonce: multiInForce.after.nonce, price: network.fee_params.min_price,
+  chainId: network.chain_id, nonce: multiInForce.after.nonce, price: network.fee_params.min_price,
   signingMode: "both", sender: multiKeyAccount.address,
   action: { kind: "transfers", tripletIndex: 0, transfers: [{ recipient: faucet.address, amount: "1000" }] },
 };

@@ -15,8 +15,8 @@ use starknet_pq_ledger_core::transaction::{
     Transaction, TxBodyError, check_recipients, have_positive_amounts, total_amount,
 };
 use starknet_pq_ledger_core::{
-    AccountPolicy, AccountRecord, Action, Address, Amount, Delay, GasPrice, KeyHash, Metadata,
-    NetworkId, Nonce, PolicyRef, RoleLists, SigningError, SigningKey, TransactionVersion, Transfer,
+    AccountPolicy, AccountRecord, Action, Address, Amount, ChainId, Delay, GasPrice, KeyHash,
+    Metadata, Nonce, PolicyRef, RoleLists, SigningError, SigningKey, TransactionVersion, Transfer,
     Transfers, Triplet, TripletIndex, TxBody, TxHash, action_max_cost,
     inclusion_gas::upper_bound_with_signers,
 };
@@ -223,8 +223,8 @@ impl From<SigningError> for OrderError {
 /// The wallet's settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalletConfig {
-    /// Network ID used to compute the transaction hash.
-    pub network: NetworkId,
+    /// Chain ID used to compute the transaction hash.
+    pub chain_id: ChainId,
     /// A transaction not included this long after it was last announced is announced again.
     pub rebroadcast_after_secs: u64,
     /// Sent transactions are remembered this many nonces back, so that a reorg that takes one
@@ -616,7 +616,7 @@ pub struct UnsignedOrder {
     amounts: Amount,
     owner: Option<Arc<SigningKey>>,
     guardian: Option<Arc<SigningKey>>,
-    network: NetworkId,
+    chain_id: ChainId,
 }
 
 impl UnsignedOrder {
@@ -642,7 +642,7 @@ impl UnsignedOrder {
     ///
     /// The scheme's signing failed.
     pub fn sign(self) -> Result<SignedOrder, OrderError> {
-        let tx_hash = self.body.tx_hash(self.network);
+        let tx_hash = self.body.tx_hash(self.chain_id);
         let sign = |key: Arc<SigningKey>| key.authorize_tx(&tx_hash);
         let authorization = RoleLists::from_single_signers(
             self.owner.map(sign).transpose()?,
@@ -726,8 +726,8 @@ pub struct Wallet {
 }
 
 impl Wallet {
-    pub(crate) const fn network(&self) -> NetworkId {
-        self.config.network
+    pub(crate) const fn chain_id(&self) -> ChainId {
+        self.config.chain_id
     }
 
     /// A wallet over `accounts`, numbered in that order. Every account starts with the record
@@ -1125,7 +1125,7 @@ impl Wallet {
             amounts,
             owner,
             guardian,
-            network: self.config.network,
+            chain_id: self.config.chain_id,
         })
     }
 
@@ -1165,7 +1165,11 @@ impl Wallet {
                     .sent
                     .range(..next_nonce(index))
                     .map(move |(nonce, sent)| {
-                        (index, *nonce, sent.transaction.tx_hash(self.config.network))
+                        (
+                            index,
+                            *nonce,
+                            sent.transaction.tx_hash(self.config.chain_id),
+                        )
                     })
             })
             .collect()

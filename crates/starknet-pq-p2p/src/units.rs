@@ -11,10 +11,8 @@ pub use starknet_pq_ledger_core::Height;
 /// network's gas limits and the pool's prices are held in.
 pub use starknet_pq_ledger_core::{GasAmount, GasPrice};
 
-/// Which Starknet L1 network a node belongs to. It
-/// is the ledger crate's, the one a transaction names, so that a node compares the two as one
-/// type.
-pub use starknet_pq_ledger_core::NetworkId;
+/// The chain ID used for transaction signing and peer connections.
+pub use starknet_pq_ledger_core::ChainId;
 
 /// A version of the peer protocol. Two peers speak the highest version both support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

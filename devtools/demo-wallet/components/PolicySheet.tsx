@@ -71,7 +71,7 @@ interface PolicySheetProps {
   guardians?: GuardianWallet | undefined;
   api: NodeApi;
   signer: SignerClient;
-  networkId: number;
+  chainId: string;
   /** The account's scheme, which a new key is of unless another is picked. */
   scheme: string;
   /** The schemes the network accepts, which a new key may be of. */
@@ -183,7 +183,7 @@ function PolicyEditor(props: PolicySheetProps) {
   const [labels, setLabels] = useState<Record<string, string>>({});
   const labelOf = (address: string) => labels[address] ?? props.labelOf(address);
   async function resolveIndex(i: number) {
-    const { address } = await props.signer.loadKey(fundedKeyRef(props.networkId, props.schemes, i));
+    const { address } = await props.signer.loadKey(fundedKeyRef(props.chainId, props.schemes, i));
     setLabels((previous) => ({ ...previous, [address]: "Account " + i }));
     return address;
   }
@@ -339,7 +339,7 @@ function PolicyEditor(props: PolicySheetProps) {
         },
         context,
       );
-      const request = withSender(props.me, actionOf(draft, props.networkId));
+      const request = withSender(props.me, actionOf(draft, props.chainId));
       if (props.checksOff) {
         const reason = await props.signer.checkPolicy(draft.proposedPolicy);
         if (reason !== null) {
@@ -1089,9 +1089,9 @@ function ReviewStep(props: {
   );
 }
 
-function actionOf(draft: ChangeDraft, networkId: number): ActionRequest {
+function actionOf(draft: ChangeDraft, chainId: string): ActionRequest {
   return {
-    network: networkId,
+    chainId,
     nonce: draft.nonce,
     price: draft.price,
     signingMode: draft.signingMode,

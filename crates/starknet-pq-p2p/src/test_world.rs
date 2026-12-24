@@ -18,12 +18,12 @@ use crate::tx_execution::{
     ExecutionParams, ResolvedSigners, Signers, TxFailure, TxOutcome, execute_tx,
 };
 use starknet_pq_ledger_core::{
-    AccountPolicy, AccountPolicyState, Action, BLOCK_GAS_LIMIT, BoundedVec, Delay, DelayParams,
-    DelayedTransfer, DelayedTransferKey, Digest, GasAmount, GasPrice, LogicalKey, NetworkId,
+    AccountPolicy, AccountPolicyState, Action, BLOCK_GAS_LIMIT, BoundedVec, ChainId, Delay,
+    DelayParams, DelayedTransfer, DelayedTransferKey, Digest, GasAmount, GasPrice, LogicalKey,
     PublicKey, SchemeSet, TransactionVersion, Triplet, TripletIndex, TxBody,
 };
 
-pub(crate) const NETWORK: NetworkId = NetworkId(9);
+pub(crate) const NETWORK: ChainId = ChainId::from_static("DEV_9");
 pub(crate) const HOUR: u64 = 60 * 60;
 pub(crate) const DAY: u64 = 24 * HOUR;
 /// The timestamp of the first block of a test.
@@ -38,7 +38,7 @@ pub(crate) const PRODUCER: Address = Address(Digest([0xee; 32]));
 
 pub(crate) fn params_with(block_release_gas_limit: GasAmount) -> ExecutionParams {
     ExecutionParams {
-        network: NETWORK,
+        chain_id: NETWORK,
         signature_schemes: SchemeSet::single(TEST_SCHEME),
         fee_params: fee_params(),
         delay_params: DelayParams::new(block_release_gas_limit).unwrap(),

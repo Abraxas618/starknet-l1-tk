@@ -26,7 +26,7 @@ use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::AccountRecord;
 use starknet_pq_p2p::transaction::{Nonce, SignatureScheme};
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_tx_simulator::simulator::SimulatorConfig;
 use starknet_pq_tx_simulator::tx_simulator::{self, TxSimulatorConfig};
 
@@ -42,7 +42,7 @@ const SECOND_PRODUCER: u64 = 2;
 const WAIT: Duration = Duration::from_secs(120);
 
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(43),
+    chain_id: ChainId::from_static("DEV_43"),
     difficulty: TEST_DIFFICULTY,
     fee_params: DEFAULT_FEE_PARAMS,
     // One scheme: the test does not depend on it.

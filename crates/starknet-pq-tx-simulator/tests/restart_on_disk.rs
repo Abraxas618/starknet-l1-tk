@@ -24,7 +24,7 @@ use starknet_pq_ledger_core::Address;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::{AccountRecord, ChainHead};
 use starknet_pq_p2p::transaction::SignatureScheme;
-use starknet_pq_p2p::units::{Height, NetworkId};
+use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_tx_simulator::simulator::SimulatorConfig;
 use starknet_pq_tx_simulator::tx_simulator::{self, TxSimulator, TxSimulatorConfig};
 use tempfile::TempDir;
@@ -34,7 +34,7 @@ const OTHER_PRODUCER: u64 = 2;
 const WAIT: Duration = Duration::from_secs(120);
 
 const PARAMS: ChainParams = ChainParams {
-    network: NetworkId(44),
+    chain_id: ChainId::from_static("DEV_44"),
     // Keep block production slower than peer sync even under release optimizations.
     difficulty: if cfg!(debug_assertions) {
         100_000
@@ -251,7 +251,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
     // The directory belongs to this network.
     let other_network = DevnetConfig {
         params: ChainParams {
-            network: NetworkId(PARAMS.network.0 + 1),
+            chain_id: ChainId::from_static("OTHER"),
             ..PARAMS
         },
         ..config(vec![], Some(&producer_dir))
