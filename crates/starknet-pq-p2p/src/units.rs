@@ -54,6 +54,23 @@ impl Decode for ConnectionNonce {
     }
 }
 
+/// A random number a node puts in a `Ping`, which the peer's `Pong` gives back: a reply made
+/// before the `Ping` arrived cannot hold it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PingNonce(pub u64);
+
+impl Encode for PingNonce {
+    fn encode_to(&self, out: &mut Vec<u8>) {
+        self.0.encode_to(out);
+    }
+}
+
+impl Decode for PingNonce {
+    fn decode_from(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        reader.read_u64().map(Self)
+    }
+}
+
 /// A connected peer, as the transport layer numbers it. Never reused within one process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PeerId(pub u64);

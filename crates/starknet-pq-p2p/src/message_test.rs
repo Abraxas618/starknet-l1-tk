@@ -121,6 +121,8 @@ fn every_message_round_trips() {
         )),
         Message::GetRangeDigests(BlockHash::from([22; 32])),
         Message::RangeDigests(RangeDigestsReply::Nothing),
+        Message::Ping(PingNonce(0)),
+        Message::Pong(PingNonce(u64::MAX)),
         Message::RangeDigests(RangeDigestsReply::Digests(
             DigestListing::new(
                 vec![ProofOutput([23; 32]), ProofOutput([24; 32])],
@@ -130,7 +132,7 @@ fn every_message_round_trips() {
             .expect("a listing"),
         )),
     ];
-    let mut kinds_seen = [false; 16];
+    let mut kinds_seen = [false; 18];
     for message in messages {
         let encoded = message.encode();
         assert_eq!(
@@ -144,7 +146,7 @@ fn every_message_round_trips() {
         assert_eq!(message.name(), Message::KIND_NAMES[message.kind()]);
         kinds_seen[message.kind()] = true;
     }
-    assert_eq!(kinds_seen, [true; 16]);
+    assert_eq!(kinds_seen, [true; 18]);
 }
 
 #[test]
@@ -168,6 +170,8 @@ fn kinds_are_named_in_tag_order() {
             "GetListedTxs",
             "GetRangeDigests",
             "RangeDigests",
+            "Ping",
+            "Pong",
         ]
     );
     assert_eq!(Message::GetBlockTxHashes(vec![]).kind(), 7);
@@ -190,8 +194,8 @@ fn kinds_are_named_in_tag_order() {
 
 #[test]
 fn unknown_tags_are_rejected() {
-    // 16 is the first tag with no message.
-    for tag in 16..=21 {
+    // 18 is the first tag with no message.
+    for tag in 18..=23 {
         assert_eq!(
             decode_exact::<Message>(&[tag]),
             Err(DecodeError::UnknownTag {
@@ -219,6 +223,26 @@ fn unknown_tags_are_rejected() {
             type_name: "Handshake.relay_txs",
             tag: 2
         })
+    );
+}
+
+#[test]
+fn ping_and_pong_are_a_tag_and_the_number_little_endian() {
+    let nonce = PingNonce(0x0102_0304_0506_0708);
+    assert_eq!(Message::Ping(nonce).encode(), [16, 8, 7, 6, 5, 4, 3, 2, 1]);
+    assert_eq!(Message::Pong(nonce).encode(), [17, 8, 7, 6, 5, 4, 3, 2, 1]);
+    assert_eq!(Message::Ping(nonce).channel(), Channel::Control);
+    assert_eq!(Message::Pong(nonce).channel(), Channel::Control);
+    assert_eq!(
+        decode_exact::<Message>(&[16, 8, 7, 6, 5, 4, 3, 2]),
+        Err(DecodeError::UnexpectedEnd {
+            needed: 8,
+            remaining: 7
+        })
+    );
+    assert_eq!(
+        decode_exact::<Message>(&[17, 8, 7, 6, 5, 4, 3, 2, 1, 0]),
+        Err(DecodeError::TrailingBytes { num_bytes: 1 })
     );
 }
 

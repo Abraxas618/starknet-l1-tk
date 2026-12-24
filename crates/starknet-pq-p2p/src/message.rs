@@ -11,7 +11,7 @@ use crate::proven_ranges_reply::{
 use crate::range_digests_reply::{MAX_RANGE_DIGESTS_PER_REPLY, RangeDigestsReply};
 use crate::transaction::{MAX_TX_BODY_BYTES, Transaction, TxBody};
 use crate::tx_list_entry::TxListEntry;
-use crate::units::{ConnectionNonce, NetworkId, ProtocolVersion};
+use crate::units::{ConnectionNonce, NetworkId, PingNonce, ProtocolVersion};
 use starknet_pq_authorization_proof::MAX_AUTHORIZATION_PROOF_BYTES;
 use starknet_pq_ledger_core::{
     Decode, DecodeError, Encode, Reader, decode_list, decode_option, encode_list, encode_option,
@@ -272,6 +272,11 @@ pub enum Message {
     /// node whose `ProvenRanges` reply came without a proof.
     GetRangeDigests(BlockHash),
     RangeDigests(RangeDigestsReply),
+    /// Asks whether the peer is still there (design §1.4): it answers with a `Pong` of the same
+    /// number.
+    Ping(PingNonce),
+    /// The answer to a `Ping`, with its number.
+    Pong(PingNonce),
 }
 
 impl Message {
@@ -291,6 +296,8 @@ impl Message {
     const GET_LISTED_TXS_TAG: u8 = 13;
     const GET_RANGE_DIGESTS_TAG: u8 = 14;
     const RANGE_DIGESTS_TAG: u8 = 15;
+    const PING_TAG: u8 = 16;
+    const PONG_TAG: u8 = 17;
 
     /// The connection this message travels on.
     pub const fn channel(&self) -> Channel {
@@ -305,7 +312,7 @@ impl Message {
     }
 
     /// The names of the kinds of message, at each kind's [`Self::kind`].
-    pub const KIND_NAMES: [&'static str; 16] = [
+    pub const KIND_NAMES: [&'static str; 18] = [
         "Handshake",
         "TxAnnounce",
         "GetTxs",
@@ -322,6 +329,8 @@ impl Message {
         "GetListedTxs",
         "GetRangeDigests",
         "RangeDigests",
+        "Ping",
+        "Pong",
     ];
 
     /// The message's kind as an index into [`Self::KIND_NAMES`]: its tag on the wire.
@@ -343,6 +352,8 @@ impl Message {
             Self::GetListedTxs(_) => Self::GET_LISTED_TXS_TAG,
             Self::GetRangeDigests(_) => Self::GET_RANGE_DIGESTS_TAG,
             Self::RangeDigests(_) => Self::RANGE_DIGESTS_TAG,
+            Self::Ping(_) => Self::PING_TAG,
+            Self::Pong(_) => Self::PONG_TAG,
         }) as usize
     }
 
@@ -419,6 +430,14 @@ impl Encode for Message {
                 out.push(Self::RANGE_DIGESTS_TAG);
                 reply.encode_to(out);
             }
+            Self::Ping(nonce) => {
+                out.push(Self::PING_TAG);
+                nonce.encode_to(out);
+            }
+            Self::Pong(nonce) => {
+                out.push(Self::PONG_TAG);
+                nonce.encode_to(out);
+            }
         }
     }
 }
@@ -462,6 +481,8 @@ impl Decode for Message {
             )?),
             Self::GET_RANGE_DIGESTS_TAG => Self::GetRangeDigests(BlockHash::decode_from(reader)?),
             Self::RANGE_DIGESTS_TAG => Self::RangeDigests(RangeDigestsReply::decode_from(reader)?),
+            Self::PING_TAG => Self::Ping(PingNonce::decode_from(reader)?),
+            Self::PONG_TAG => Self::Pong(PingNonce::decode_from(reader)?),
             tag => {
                 return Err(DecodeError::UnknownTag {
                     type_name: "Message",

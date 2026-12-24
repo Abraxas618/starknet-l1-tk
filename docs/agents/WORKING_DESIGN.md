@@ -645,6 +645,15 @@ gone from being served:
   1 MiB or 64 messages, before the end is reported. A message queued to a peer whose writer has ended is not a
   stalled queue.
 
+**Pings.** The transport keeps a connection alive and finds a dead one, as Bitcoin does. Once a peer's handshake
+is done, the service sends it `Ping(nonce)`, with a random 64-bit `nonce`, every `ping_interval` (2 minutes), and
+answers a peer's `Ping(nonce)` with `Pong(nonce)`. A `Pong` with the number of the `Ping` in flight answers it; one
+with another number answers nothing. No second `Ping` is sent while one is in flight, and a peer that leaves one
+unanswered for `ping_timeout` (20 minutes) is dropped. The node itself takes no `Ping` or `Pong` from a peer whose
+handshake is done; from another, a `Ping` or `Pong` reaches the node as a message that came before the peer's
+`Handshake`, and the node disconnects the peer. The time a peer takes to answer is not
+measured yet.
+
 **Accepting.** The connection manager decides when the connection is accepted, before a byte is read from it: not an
 IP that is banned, at most `max_inbound` (32) connections in all, at most `max_inbound_per_ip` (10) from one IP, and no
 limit per IP for a loopback address, so a development network on one machine is not held to it. An accepted connection
@@ -716,6 +725,7 @@ validation, execution) is section 4.
 | `GetBodies(List[tx_hash])` | `Bodies(List[body])` + `NotFound(List[tx_hash])` for the ones not held | the bodies of transactions, without their authorizations: any node serves them, and a node asks for them when it syncs an interval from proofs (8.5, 8.7) |
 | `GetProvenRanges(after)` | `ProvenRanges`: the ranges of the replier's proven chain that start after `after`, up to its next checkpoint or its latest chain proof, each with its last block and its records, and that proof; the first of those ranges without the proof, where one reply does not hold them all; or nothing | fast sync (8.5): every node serves it; a node with a verifier sends it once it is synced, and one that is behind, with its proven chain ending at its head, sends it when a peer's handshake claims more work |
 | `GetRangeDigests(after)` | `RangeDigests`: the 32-byte digest of each of those ranges, and that proof; or nothing | fast sync (8.5): every node serves it; a node sends it to a peer whose ranges came without a proof, when it holds no verified proof of that peer's that covers them |
+| `Ping(nonce)` | `Pong(nonce)` | the transport's check that a peer is still there (1.4) |
 | `BlockAnnounce(header, aux_pow, List[tx_entry])` | (none) | a block is relayed as its header, its AuxPoW (6.1) and its transaction list, not the full block |
 | `GetHeaders(locator, stop_hash?)` | `Headers(List[(header, aux_pow)])` | unknown parent, sync (section 3) |
 | `GetBlockTxHashes(List[block_hash])` | `BlockTxHashes(List[(block_hash, List[tx_entry])])` + `NotFound(List[block_hash])` | the transaction list of a block known only by its header (section 3) |

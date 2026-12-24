@@ -24,7 +24,7 @@ use starknet_pq_p2p::node::{
     ExtendProvenChainError, Node, NodeMetrics, PolicyStateAtHead, ProvenEndProof, ProvenHead,
     SubmitOutcome, TxInclusion,
 };
-use starknet_pq_p2p::peer::{Direction, PeerCounts};
+use starknet_pq_p2p::peer::{Direction, Peer, PeerCounts};
 use starknet_pq_p2p::producer::SharedTemplate;
 use starknet_pq_p2p::proof_check::ProofCheckId;
 use starknet_pq_p2p::proven_ranges_reply::RangeListing;
@@ -34,7 +34,7 @@ use starknet_pq_p2p::storage::{AccountRecord, BlockBody, ChainHead, Storage, Sto
 use starknet_pq_p2p::transaction::Transaction;
 use starknet_pq_p2p::transfer_status::{DelayedStatus, DelayedStatusError};
 use starknet_pq_p2p::tx_list_entry::{TxListEntry, listed_tx_hashes};
-use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, PeerId};
+use starknet_pq_p2p::units::{ConnectionNonce, Height, NetworkId, PeerId, PingNonce};
 use starknet_pq_pow::aux_pow::AuxPow;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -83,6 +83,10 @@ pub struct ServiceConfig {
     pub preamble_timeout: Duration,
     /// How often the node's clock ticks and free outbound slots are refilled.
     pub tick_interval: Duration,
+    /// How long after a `Ping` to a peer the next one is sent, once the first is answered.
+    pub ping_interval: Duration,
+    /// How long a peer has to answer a `Ping` before its connection is closed.
+    pub ping_timeout: Duration,
 }
 
 impl ServiceConfig {
@@ -95,6 +99,9 @@ impl ServiceConfig {
             dial_timeout: Duration::from_secs(5),
             preamble_timeout: Duration::from_secs(5),
             tick_interval: Duration::from_secs(1),
+            // Bitcoin Core's: a ping every two minutes, and twenty minutes to answer one.
+            ping_interval: Duration::from_secs(2 * 60),
+            ping_timeout: Duration::from_secs(20 * 60),
         }
     }
 }
@@ -843,6 +850,10 @@ struct ConnectedPeer {
     send_queue: mpsc::Sender<Outgoing>,
     send_load: Arc<SendLoad>,
     tasks: Vec<JoinHandle<()>>,
+    /// The number of the `Ping` the peer has yet to answer, which was sent at `last_ping`.
+    ping_in_flight: Option<PingNonce>,
+    /// When the last `Ping` was sent to the peer, or when it connected if none was.
+    last_ping: Instant,
 }
 
 impl ConnectedPeer {
@@ -1029,6 +1040,7 @@ where
                     self.node.tick(now);
                     self.manager.forget_ended_bans(now);
                     self.refill_dials();
+                    self.ping_peers();
                     None
                 }
             };
@@ -1041,13 +1053,16 @@ where
         info!(target: "net::service", "stopped");
     }
 
-    /// Hands the node a message `peer` sent, and counts what handling it cost.
+    /// Hands the node a message `peer` sent, unless it is a `Ping` or a `Pong` the service
+    /// takes itself, and counts what handling it cost.
     fn handle_message(&mut self, peer: PeerId, message: Message) {
         let kind = message.kind();
         let sole_scheme = sole_scheme(&message);
         let before = HandlingSnapshot::of(&self.node);
         let started = Instant::now();
-        self.node.handle_message(peer, message, now_secs());
+        if !self.handle_keepalive(peer, &message) {
+            self.node.handle_message(peer, message, now_secs());
+        }
         let elapsed = started.elapsed();
         self.message_stats.record_handling(kind, elapsed);
         if let Some(scheme) = sole_scheme
@@ -1416,6 +1431,8 @@ where
                 send_queue: send_queue_tx,
                 send_load,
                 tasks,
+                ping_in_flight: None,
+                last_ping: Instant::now(),
             },
         );
         debug!(target: "net::service", %peer, addr = %link.addr, direction = ?link.direction, "connected");
@@ -1433,7 +1450,95 @@ where
         );
     }
 
-    /// A reader or writer task ended: the connection is gone.
+    /// Answers a `Ping` from a peer whose handshake is done and takes its `Pong`. Returns
+    /// whether `message` was one of the two from such a peer: the node gets every other
+    /// message, and those of a peer that has not sent its handshake, which it disconnects.
+    fn handle_keepalive(&mut self, peer: PeerId, message: &Message) -> bool {
+        if !self.node.peer(peer).is_some_and(Peer::is_handshaken) {
+            return false;
+        }
+        match message {
+            Message::Ping(nonce) => {
+                self.queue_or_drop(peer, &Message::Pong(*nonce));
+                true
+            }
+            Message::Pong(nonce) => {
+                // A `Pong` of another number answers no `Ping` of ours: the one in flight
+                // still waits.
+                if let Some(connected) = self.peers.get_mut(&peer)
+                    && connected.ping_in_flight == Some(*nonce)
+                {
+                    connected.ping_in_flight = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sends a `Ping` to each peer whose handshake is done, that has none in flight and that
+    /// was sent none for `ping_interval`, and closes the connection of a peer that left one
+    /// unanswered for `ping_timeout`.
+    fn ping_peers(&mut self) {
+        let ServiceConfig {
+            ping_interval,
+            ping_timeout,
+            ..
+        } = self.config;
+        let mut silent_peers = Vec::new();
+        let mut due_peers = Vec::new();
+        for (peer, connected) in &self.peers {
+            let since_last_ping = connected.last_ping.elapsed();
+            match connected.ping_in_flight {
+                Some(_) if since_last_ping >= ping_timeout => silent_peers.push(*peer),
+                Some(_) => {}
+                None if since_last_ping >= ping_interval
+                    && self.node.peer(*peer).is_some_and(Peer::is_handshaken) =>
+                {
+                    due_peers.push(*peer);
+                }
+                None => {}
+            }
+        }
+        // In the order of the peers' numbers, not the map's, so that the same state gives the
+        // same order of events and log lines.
+        silent_peers.sort_unstable();
+        due_peers.sort_unstable();
+        for peer in silent_peers {
+            info!(target: "net::service", %peer, "no answer to a ping, dropping peer");
+            self.peer_gone(peer);
+        }
+        for peer in due_peers {
+            // A number the peer cannot guess, so that it answers only a `Ping` it received.
+            let nonce = match getrandom::u64() {
+                Ok(random) => PingNonce(random),
+                Err(error) => {
+                    error!(target: "net::service", %peer, %error, "no random number for a ping: none sent");
+                    continue;
+                }
+            };
+            if let Some(connected) = self.peers.get_mut(&peer) {
+                connected.ping_in_flight = Some(nonce);
+                connected.last_ping = Instant::now();
+            }
+            self.queue_or_drop(peer, &Message::Ping(nonce));
+        }
+    }
+
+    /// Queues `message` to `peer`, and drops the peer as stalled, which the node scores, if
+    /// its send queue is full.
+    fn queue_or_drop(&mut self, peer: PeerId, message: &Message) {
+        let Some(connected) = self.peers.get(&peer) else {
+            return;
+        };
+        if !connected.queue(message) {
+            warn!(target: "net::service", %peer, "send queue stalled, dropping peer");
+            self.peer_faulted(peer, DisconnectReason::SendQueueStalled);
+        }
+    }
+
+    /// Closes the connection of a peer that is gone, and tells the node: a reader or writer
+    /// task ended, or the peer left a `Ping` unanswered.
     fn peer_gone(&mut self, peer: PeerId) {
         if self.close_peer(peer) {
             self.node.peer_disconnected(peer, now_secs());
@@ -1471,15 +1576,7 @@ where
             }
             for action in actions {
                 match action {
-                    Action::Send { peer, message } => {
-                        let Some(connected) = self.peers.get(&peer) else {
-                            continue;
-                        };
-                        if !connected.queue(&message) {
-                            warn!(target: "net::service", %peer, "send queue stalled, dropping peer");
-                            self.peer_faulted(peer, DisconnectReason::SendQueueStalled);
-                        }
-                    }
+                    Action::Send { peer, message } => self.queue_or_drop(peer, &message),
                     Action::Disconnect { peer, reason } => {
                         info!(target: "net::service", %peer, ?reason, "disconnecting");
                         self.close_peer(peer);

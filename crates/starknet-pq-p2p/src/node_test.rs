@@ -50,6 +50,7 @@ use crate::transfer_status::{
 };
 use crate::tx_list_entry::test_support::{entry_of_hash, keys};
 use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
+use crate::units::PingNonce;
 use starknet_pq_pow::aux_pow::AuxPow;
 use starknet_pq_pow::aux_pow::{
     AUX_POW_CHAIN_ID, BITCOIN_HEADER_BYTES, CoinbaseError, Sha256dHash,
@@ -399,6 +400,30 @@ fn handshake_with_a_number_sent_on_an_inbound_connection_is_accepted() {
     );
     assert_eq!(disconnects(&node.drain_actions()), vec![]);
     assert!(node.has_pool_peer());
+}
+
+#[test]
+fn ping_and_pong_that_reach_the_node_change_nothing() {
+    let mut node = new_node();
+    let peer = pool_peer(&mut node, 1);
+    node.drain_actions();
+    node.handle_message(peer, Message::Ping(PingNonce(7)), NOW);
+    node.handle_message(peer, Message::Pong(PingNonce(7)), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert_eq!(node.score(ip(1), NOW), 0);
+    assert!(node.peer(peer).is_some());
+}
+
+#[test]
+fn ping_before_the_handshake_disconnects() {
+    let mut node = new_node();
+    node.peer_connected(PeerId(1), ip(1), Direction::Inbound, OUR_NONCE, NOW);
+    node.drain_actions();
+    node.handle_message(PeerId(1), Message::Ping(PingNonce(7)), NOW);
+    assert_eq!(
+        disconnects(&node.drain_actions()),
+        vec![(PeerId(1), DisconnectReason::MessageBeforeHandshake)]
+    );
 }
 
 #[test]
