@@ -3423,8 +3423,9 @@ In the code (`starknet-pq-proof-verifier`):
   `test_the_pinned_insecure_test_keys_are_those_of_its_circuits` and
   `test_the_pinned_standard_keys_are_those_of_its_circuits`, in the prover workspace, build each format's
   circuits and compare. The standard one takes about 19 GB, more than a CI runner has, so it is ignored, and
-  whoever changes a circuit, a config or the proving revision runs it (`--run-ignored all`). A change to a circuit, to a config or to the proving revision changes the keys: that
-  is a new format, unless no network runs the old one.
+  whoever changes a circuit, a config or the proving revision runs it (`--run-ignored all`). A change to a circuit or to a config changes the keys, and a change to the proving
+  revision can; the pinned-key tests tell. Changed keys are a new format, unless no network runs
+  the old one.
 - **One revision.** The stable workspace and the prover workspace name the proving repo at the same revision,
   each in its `Cargo.toml`.
 - **A proof of the prover, checked on stable.** A proof of two signatures under the insecure test format is

@@ -200,12 +200,8 @@ impl AuthorizationProver {
                 VerifyError::Rejected => ProveError::RejectedProof { side },
                 VerifyError::Malformed | VerifyError::Empty => ProveError::MalformedProof { side },
             })?;
-        let proof = deserialize_proof(
-            proof_bytes,
-            &self.keys.preprocessed_column_log_sizes,
-            self.keys.pcs_config,
-        )
-        .map_err(|_| ProveError::MalformedProof { side })?;
+        let proof = deserialize_proof(proof_bytes, &self.keys.circuit_config)
+            .map_err(|_| ProveError::MalformedProof { side })?;
         Ok(ProvenNode {
             proof,
             preprocessed_root: self.keys.fold_root,

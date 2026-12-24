@@ -19,10 +19,11 @@ pub struct AuthorizationProofConfig {
     pub leaf_signatures: usize,
     /// FRI parameters of every proof of the tree.
     pub fri_params: FriParams,
-    /// Rows of each component the leaf is padded to, each a power of two.
+    /// Rows of each component the leaf is padded to, each a power of two, or 0 for a component
+    /// the circuit does not use.
     pub leaf_target_sizes: ComponentSizes,
-    /// Rows of each component both folds are padded to, each a power of two: the layout of
-    /// every proof a verifier is given.
+    /// Rows of each component both folds are padded to, each a power of two, or 0 for a
+    /// component the circuits do not use: the layout of every proof a verifier is given.
     pub fold_target_sizes: ComponentSizes,
 }
 
@@ -58,6 +59,9 @@ impl AuthorizationProofConfig {
             m31_to_u32: 1 << 19,
             triple_xor: 1 << 22,
             blake_g_gate: 1 << 25,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         },
         fold_target_sizes: ComponentSizes {
             eq: 1 << 17,
@@ -65,6 +69,9 @@ impl AuthorizationProofConfig {
             m31_to_u32: 1 << 21,
             triple_xor: 1 << 20,
             blake_g_gate: 1 << 23,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         },
     };
 }

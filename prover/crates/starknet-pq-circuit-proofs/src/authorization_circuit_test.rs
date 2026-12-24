@@ -104,6 +104,9 @@ fn test_shape_depends_only_on_the_count() {
         m31_to_u32: 1 << 14,
         triple_xor: 1 << 17,
         blake_g_gate: 1 << 20,
+        u32_add: 0,
+        sha256_schedule: 0,
+        sha256_rounds: 0,
     };
     let three = signed_witnesses(3);
     let shape = pad_and_preprocess(leaf_shape(3), target_sizes);
@@ -142,6 +145,9 @@ fn test_each_signature_adds_the_same_rows() {
             m31_to_u32: 4_120,
             triple_xor: 33_848,
             blake_g_gate: 338_480,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         }
     );
     assert_eq!(
@@ -152,6 +158,9 @@ fn test_each_signature_adds_the_same_rows() {
             m31_to_u32: 12_360,
             triple_xor: 101_528,
             blake_g_gate: 1_015_280,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         }
     );
     // The standard leaf: 99 signatures, the most its targets hold (`blake_g_gate` is the first
@@ -164,6 +173,9 @@ fn test_each_signature_adds_the_same_rows() {
             m31_to_u32: 407_880,
             triple_xor: 3_350_168,
             blake_g_gate: 33_501_680,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         }
     );
 }

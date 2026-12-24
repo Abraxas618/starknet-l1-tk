@@ -320,6 +320,9 @@ fn small_config(leaf_signatures: usize, leaf_max_rows: usize) -> AuthorizationPr
             m31_to_u32: leaf_max_rows >> 4,
             triple_xor: leaf_max_rows >> 2,
             blake_g_gate: leaf_max_rows,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         },
         ..insecure_test
     }

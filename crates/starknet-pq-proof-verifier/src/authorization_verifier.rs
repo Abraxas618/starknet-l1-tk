@@ -1,23 +1,19 @@
 //! Verifying an authorization proof against the entries it claims to cover (design §8.8).
 //!
-//! A verifier needs no circuit: the layout of a proof and its commitment config follow from the
-//! format's config, and of the three circuits it needs four hashes ([`CircuitKeys`]), which a
-//! node holds as constants pinned per format ([`ProofFormat::circuit_keys`]).
+//! A verifier needs no circuit: the config a proof is verified under follows from the format's
+//! config, and of the three circuits it needs four hashes ([`CircuitKeys`]), which a node holds
+//! as constants pinned per format ([`ProofFormat::circuit_keys`]).
 
 use core::fmt;
 
-use circuit_common::preprocessed::layout_and_pcs_config;
 use circuit_serialize::deserialize::deserialize_proof_with_config;
-use circuit_verifier::statement::circuit_verifier_proof_config;
+use circuit_verifier::component_log_sizes::ComponentLogSizes;
 use circuit_verifier::verify::{CircuitConfig, CircuitPublicData, verify_circuit};
 use circuits::hash::HashValue;
-use circuits_stark_verifier::order_hash_map::OrderedHashMap;
 use starknet_pq_authorization_proof::AuthorizationEntry;
 pub use starknet_pq_authorization_proof::MAX_AUTHORIZATION_PROOF_BYTES;
 use starknet_pq_ledger_core::{DIGEST_BYTES, Digest};
-use stwo::core::pcs::PcsConfig;
 use stwo::core::vcs::blake2_hash::Blake2sHash;
-use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::authorization_tree::{TreeHashes, combined_output, root_output};
 use crate::proof_config::AuthorizationProofConfig;
@@ -73,13 +69,15 @@ impl fmt::Display for NoLeafSignaturesError {
 
 impl std::error::Error for NoLeafSignaturesError {}
 
-/// Verifies authorization proofs made under one config. Keeps a few kilobytes: the layout of
-/// a proof (the folds'), the fold circuit's preprocessed root, and the three circuits' hashes.
+/// Verifies authorization proofs made under one config. Keeps a few hundred bytes: the config
+/// of a proof (the folds'), the fold circuit's preprocessed root, and the three circuits'
+/// hashes.
 #[derive(Clone, Debug)]
 pub struct AuthorizationVerifier {
     hashes: TreeHashes,
-    preprocessed_column_log_sizes: OrderedHashMap<PreProcessedColumnId, u32>,
-    pcs_config: PcsConfig,
+    /// The config of the fold circuit, which every proof given to the verifier is of: its FRI
+    /// parameters and the components of the folds' target sizes.
+    circuit_config: CircuitConfig,
     fold_root: Blake2sHash,
 }
 
@@ -106,8 +104,6 @@ impl AuthorizationVerifier {
         if config.leaf_signatures == 0 {
             return Err(NoLeafSignaturesError);
         }
-        let (preprocessed_column_log_sizes, pcs_config) =
-            layout_and_pcs_config(&config.fold_target_sizes, config.fri_params);
         Ok(Self {
             hashes: TreeHashes {
                 leaf_signatures: config.leaf_signatures,
@@ -115,8 +111,12 @@ impl AuthorizationVerifier {
                 leaf_fold_circuit_hash: keys.leaf_fold_circuit_hash,
                 fold_circuit_hash: keys.fold_circuit_hash,
             },
-            preprocessed_column_log_sizes,
-            pcs_config,
+            circuit_config: CircuitConfig {
+                fri_params: config.fri_params,
+                component_log_sizes: ComponentLogSizes::from_padded_sizes(
+                    &config.fold_target_sizes,
+                ),
+            },
             fold_root: Blake2sHash(keys.fold_root),
         })
     }
@@ -180,8 +180,7 @@ impl AuthorizationVerifier {
         if proof_bytes.len() > MAX_AUTHORIZATION_PROOF_BYTES {
             return Err(VerifyError::Malformed);
         }
-        let proof_config =
-            circuit_verifier_proof_config(&self.preprocessed_column_log_sizes, &self.pcs_config);
+        let proof_config = self.circuit_config.proof_config();
         let mut remaining = proof_bytes;
         let proof = deserialize_proof_with_config(&mut remaining, &proof_config)
             .map_err(|_| VerifyError::Malformed)?;
@@ -189,10 +188,7 @@ impl AuthorizationVerifier {
             return Err(VerifyError::Malformed);
         }
         verify_circuit(
-            CircuitConfig {
-                config: self.pcs_config,
-                preprocessed_column_log_sizes: self.preprocessed_column_log_sizes.clone(),
-            },
+            self.circuit_config.clone(),
             HashValue::from(self.fold_root),
             proof,
             CircuitPublicData {

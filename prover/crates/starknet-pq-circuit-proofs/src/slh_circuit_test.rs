@@ -244,6 +244,9 @@ fn test_the_blake2s_128f_verifier_takes_these_rows() {
             m31_to_u32: 8_608,
             triple_xor: 98_768,
             blake_g_gate: 987_680,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         }
     );
 }
@@ -261,6 +264,9 @@ fn test_sha2_128s_verifier_takes_these_rows() {
             m31_to_u32: 1_972_120,
             triple_xor: 4_990_752,
             blake_g_gate: 0,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         }
     );
 }

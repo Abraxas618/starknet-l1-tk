@@ -58,6 +58,9 @@ impl ProofFormat {
                     m31_to_u32: 1 << 15,
                     triple_xor: 1 << 17,
                     blake_g_gate: 1 << 19,
+                    u32_add: 0,
+                    sha256_schedule: 0,
+                    sha256_rounds: 0,
                 },
                 // At 4 queries, verifying two proofs takes 140,160 G-gate rows, 113,580 of
                 // `qm31_ops`, 24,976 of `m31_to_u32`, 14,016 of `triple_xor` and 4,648 of `eq`.
@@ -67,6 +70,9 @@ impl ProofFormat {
                     m31_to_u32: 1 << 15,
                     triple_xor: 1 << 14,
                     blake_g_gate: 1 << 18,
+                    u32_add: 0,
+                    sha256_schedule: 0,
+                    sha256_rounds: 0,
                 },
             },
         }

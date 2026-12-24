@@ -7,7 +7,6 @@
 //! config runs (`--run-ignored all`).
 
 use circuit_common::finalize::{ComponentSizes, raw_component_sizes};
-use circuit_common::preprocessed::layout_and_pcs_config;
 use circuit_verifier::multiverifier::shared_config;
 use circuits_stark_verifier::order_hash_map::OrderedHashMap;
 use stwo::core::fri::FriParams;
@@ -15,16 +14,17 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use starknet_pq_proof_verifier::{AuthorizationProofConfig, ProofFormat};
 
-use crate::stwo_backend::{CircuitProver, fold_shape};
-use crate::tree_circuits::{SetupError, TreeCircuit, TreeProvers, circuit_keys};
+use crate::stwo_backend::{CircuitProver, circuit_config_of, fold_shape};
+use crate::tree_circuits::{SetupError, TreeCircuit, TreeProvers, check_fits, circuit_keys};
 
 #[test]
 fn test_the_standard_leaf_is_on_a_2_25_row_trace_and_the_folds_on_2_23() {
     // As the commitment configs say, which are computed from the targets, so no circuit is built.
     let config = AuthorizationProofConfig::STANDARD;
     let lifting_log_size = |target_sizes| {
-        let (_, pcs_config) = layout_and_pcs_config(target_sizes, config.fri_params);
-        pcs_config.trace_lifting_log_size
+        circuit_config_of(target_sizes, config.fri_params)
+            .pcs_config()
+            .trace_lifting_log_size
     };
     // Lifted to the trace size times the blowup of 2.
     assert_eq!(
@@ -40,11 +40,17 @@ fn test_the_standard_leaf_is_on_a_2_25_row_trace_and_the_folds_on_2_23() {
 #[ignore = "builds the standard circuits, about 10 GB, over a CI runner's 7 GB: run it with --run-ignored all"]
 fn test_the_standard_circuits_have_their_targets_layouts() {
     let provers = TreeProvers::build(&AuthorizationProofConfig::STANDARD).expect("the config fits");
-    let leaf_layout = &provers.leaf_shared_config.preprocessed_column_log_sizes;
-    let fold_layout = &provers.fold_shared_config.preprocessed_column_log_sizes;
-    assert_eq!(&layout(&provers.leaf), leaf_layout);
-    assert_eq!(&layout(&provers.leaf_fold), fold_layout);
-    assert_eq!(&layout(&provers.fold), fold_layout);
+    let leaf_layout = provers
+        .leaf_shared_config
+        .circuit_config()
+        .preprocessed_column_log_sizes();
+    let fold_layout = provers
+        .fold_shared_config
+        .circuit_config()
+        .preprocessed_column_log_sizes();
+    assert_eq!(layout(&provers.leaf), leaf_layout);
+    assert_eq!(layout(&provers.leaf_fold), fold_layout);
+    assert_eq!(layout(&provers.fold), fold_layout);
     assert_eq!(
         [&provers.leaf, &provers.leaf_fold, &provers.fold]
             .map(|prover| prover.preprocessed_circuit().trace_log_size()),
@@ -57,12 +63,18 @@ fn test_the_standard_circuits_have_their_targets_layouts() {
 #[test]
 fn test_the_insecure_test_leaf_has_a_larger_layout_than_its_folds() {
     let provers = TreeProvers::build(&ProofFormat::InsecureTest.config()).expect("the config fits");
-    let leaf_layout = &provers.leaf_shared_config.preprocessed_column_log_sizes;
-    let fold_layout = &provers.fold_shared_config.preprocessed_column_log_sizes;
+    let leaf_layout = provers
+        .leaf_shared_config
+        .circuit_config()
+        .preprocessed_column_log_sizes();
+    let fold_layout = provers
+        .fold_shared_config
+        .circuit_config()
+        .preprocessed_column_log_sizes();
     assert!(leaf_layout != fold_layout);
-    assert_eq!(&layout(&provers.leaf), leaf_layout);
-    assert_eq!(&layout(&provers.leaf_fold), fold_layout);
-    assert_eq!(&layout(&provers.fold), fold_layout);
+    assert_eq!(layout(&provers.leaf), leaf_layout);
+    assert_eq!(layout(&provers.leaf_fold), fold_layout);
+    assert_eq!(layout(&provers.fold), fold_layout);
     // A fixed column of 2^20 rows sets the trace size of all three.
     assert_eq!(
         [&provers.leaf, &provers.leaf_fold, &provers.fold]
@@ -85,6 +97,9 @@ fn test_a_leaf_on_a_larger_trace_than_its_folds_is_lifted_to_its_own_size() {
             m31_to_u32: 1 << 17,
             triple_xor: 1 << 19,
             blake_g_gate: 1 << 21,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
         },
         ..ProofFormat::InsecureTest.config()
     };
@@ -97,7 +112,7 @@ fn test_a_leaf_on_a_larger_trace_than_its_folds_is_lifted_to_its_own_size() {
     // Lifted to the trace size times the blowup of 2.
     assert_eq!(
         [&provers.leaf_shared_config, &provers.fold_shared_config]
-            .map(|shared| shared.pcs_config.trace_lifting_log_size),
+            .map(|shared| shared.circuit_config().pcs_config().trace_lifting_log_size),
         [22, 21]
     );
 }
@@ -128,8 +143,8 @@ fn test_the_standard_folds_take_these_rows_to_verify_two_proofs() {
     // fewer of each.
     let config = AuthorizationProofConfig::STANDARD;
     let rows_to_verify = |child_target_sizes| {
-        let (layout, pcs_config) = layout_and_pcs_config(child_target_sizes, config.fri_params);
-        raw_component_sizes(&fold_shape(&shared_config(layout, pcs_config)))
+        let circuit_config = circuit_config_of(child_target_sizes, config.fri_params);
+        raw_component_sizes(&fold_shape(&shared_config(circuit_config)))
     };
     assert_eq!(
         [
@@ -143,6 +158,9 @@ fn test_the_standard_folds_take_these_rows_to_verify_two_proofs() {
                 m31_to_u32: 1_087_622,
                 triple_xor: 600_080,
                 blake_g_gate: 6_000_800,
+                u32_add: 0,
+                sha256_schedule: 0,
+                sha256_rounds: 0,
             },
             ComponentSizes {
                 eq: 122_454,
@@ -150,6 +168,9 @@ fn test_the_standard_folds_take_these_rows_to_verify_two_proofs() {
                 m31_to_u32: 977_430,
                 triple_xor: 533_952,
                 blake_g_gate: 5_339_520,
+                u32_add: 0,
+                sha256_schedule: 0,
+                sha256_rounds: 0,
             },
         ]
     );
@@ -162,8 +183,8 @@ fn test_the_insecure_test_folds_take_these_rows_to_verify_two_proofs() {
     // 2^17 `qm31_ops` rows, 2^15 `m31_to_u32` rows, 2^14 `triple_xor` rows and 2^13 `eq` rows.
     let config = ProofFormat::InsecureTest.config();
     let rows_to_verify = |child_target_sizes| {
-        let (layout, pcs_config) = layout_and_pcs_config(child_target_sizes, config.fri_params);
-        raw_component_sizes(&fold_shape(&shared_config(layout, pcs_config)))
+        let circuit_config = circuit_config_of(child_target_sizes, config.fri_params);
+        raw_component_sizes(&fold_shape(&shared_config(circuit_config)))
     };
     assert_eq!(
         [
@@ -177,6 +198,9 @@ fn test_the_insecure_test_folds_take_these_rows_to_verify_two_proofs() {
                 m31_to_u32: 24_976,
                 triple_xor: 14_016,
                 blake_g_gate: 140_160,
+                u32_add: 0,
+                sha256_schedule: 0,
+                sha256_rounds: 0,
             },
             ComponentSizes {
                 eq: 4_648,
@@ -184,6 +208,9 @@ fn test_the_insecure_test_folds_take_these_rows_to_verify_two_proofs() {
                 m31_to_u32: 24_976,
                 triple_xor: 14_016,
                 blake_g_gate: 140_160,
+                u32_add: 0,
+                sha256_schedule: 0,
+                sha256_rounds: 0,
             },
         ]
     );
@@ -245,6 +272,104 @@ fn test_a_fold_over_the_target_is_refused() {
             target: 1 << 13,
         })
     );
+}
+
+#[test]
+fn test_a_row_over_the_target_of_any_component_is_refused_with_its_name() {
+    // Every component, the three SHA-256 ones included, which no circuit of a format uses yet
+    // (a target of 0): a circuit that needs one row over a component's target is refused with
+    // that component's name, and one at every target fits. The targets are taken apart without
+    // `..`, so a component added later fails here until the table has it.
+    let targets = ProofFormat::InsecureTest.config().fold_target_sizes;
+    let ComponentSizes {
+        eq,
+        qm31_ops,
+        m31_to_u32,
+        triple_xor,
+        blake_g_gate,
+        u32_add,
+        sha256_schedule,
+        sha256_rounds,
+    } = targets.clone();
+    let components = [
+        (
+            "eq",
+            eq,
+            ComponentSizes {
+                eq: eq + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "qm31_ops",
+            qm31_ops,
+            ComponentSizes {
+                qm31_ops: qm31_ops + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "triple_xor",
+            triple_xor,
+            ComponentSizes {
+                triple_xor: triple_xor + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "m31_to_u32",
+            m31_to_u32,
+            ComponentSizes {
+                m31_to_u32: m31_to_u32 + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "blake_g_gate",
+            blake_g_gate,
+            ComponentSizes {
+                blake_g_gate: blake_g_gate + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "u32_add",
+            u32_add,
+            ComponentSizes {
+                u32_add: u32_add + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "sha256_schedule",
+            sha256_schedule,
+            ComponentSizes {
+                sha256_schedule: sha256_schedule + 1,
+                ..targets.clone()
+            },
+        ),
+        (
+            "sha256_rounds",
+            sha256_rounds,
+            ComponentSizes {
+                sha256_rounds: sha256_rounds + 1,
+                ..targets.clone()
+            },
+        ),
+    ];
+    assert_eq!(check_fits(TreeCircuit::Fold, &targets, &targets), Ok(()));
+    for (component, target, rows) in components {
+        assert_eq!(
+            check_fits(TreeCircuit::Fold, &rows, &targets),
+            Err(SetupError::CircuitExceedsTarget {
+                circuit: TreeCircuit::Fold,
+                component,
+                rows: target + 1,
+                target,
+            }),
+            "{component}"
+        );
+    }
 }
 
 /// The keys a node pins for the insecure test format (design §8.8) are the keys of the circuits

@@ -13,22 +13,19 @@ use circuit_verifier::multiverifier::{
     CircuitVerifierInput, SharedConfig, build_multiverifier_circuit,
     build_multiverifier_context_from_shared_config,
 };
-use circuit_verifier::statement::circuit_verifier_proof_config;
+use circuit_verifier::verify::CircuitConfig;
 use circuits::context::FinalizedContext;
 use circuits::hash::HashValue;
 use circuits::ivalue::{IValue, NoValue};
-use circuits_stark_verifier::order_hash_map::OrderedHashMap;
 use circuits_stark_verifier::proof::Proof;
 use starknet_pq_ledger_core::Digest;
 use stwo::core::fields::qm31::QM31;
 use stwo::core::fri::FriParams;
-use stwo::core::pcs::PcsConfig;
 use stwo::core::vcs::blake2_hash::Blake2sHash;
 use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleChannel;
 use stwo::prover::ProvingError;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::caches::ProverCaches;
-use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 /// The proving repo's prover of one padded circuit, over the BLAKE2s Merkle channel the circuit
 /// verifier reads: the circuit's preprocessed trace, its FRI parameters and the shared caches.
@@ -71,7 +68,10 @@ pub(crate) fn prove_padded(
 ) -> Result<ProvenNode, ProvingError> {
     pad_to_targets(&mut context, target_sizes);
     let circuit_proof = prover.prove_circuit(context.values())?;
-    let (proof, public_data) = prepare_circuit_proof_for_circuit_verifier(circuit_proof);
+    // The circuit's config says which components its proof has: the SHA-256 ones only when
+    // the circuit uses them.
+    let (proof, public_data) =
+        prepare_circuit_proof_for_circuit_verifier(circuit_proof, prover.circuit_config());
     Ok(ProvenNode {
         proof,
         preprocessed_root: prover.preprocessed_root(),
@@ -110,14 +110,21 @@ pub(crate) fn serialize_proof(proof: &Proof<QM31>) -> Vec<u8> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MalformedProof;
 
-/// `proof_bytes` as exactly one proof of the circuit with `preprocessed_column_log_sizes`,
-/// proven under `pcs_config`. Nothing is verified.
+/// The config of a circuit padded to `target_sizes` and proven under `fri_params`: what a
+/// proof of it is verified against, and what a fold over such proofs is built with.
+pub(crate) fn circuit_config_of(
+    target_sizes: &ComponentSizes,
+    fri_params: FriParams,
+) -> CircuitConfig {
+    CircuitConfig::padded_to(fri_params, target_sizes)
+}
+
+/// `proof_bytes` as exactly one proof of a circuit with `circuit_config`. Nothing is verified.
 pub(crate) fn deserialize_proof(
     proof_bytes: &[u8],
-    preprocessed_column_log_sizes: &OrderedHashMap<PreProcessedColumnId, u32>,
-    pcs_config: PcsConfig,
+    circuit_config: &CircuitConfig,
 ) -> Result<Proof<QM31>, MalformedProof> {
-    let proof_config = circuit_verifier_proof_config(preprocessed_column_log_sizes, &pcs_config);
+    let proof_config = circuit_config.proof_config();
     let mut remaining = proof_bytes;
     let proof =
         deserialize_proof_with_config(&mut remaining, &proof_config).map_err(|_| MalformedProof)?;

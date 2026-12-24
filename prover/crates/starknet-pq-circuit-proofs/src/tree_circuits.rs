@@ -14,20 +14,19 @@
 use core::fmt;
 
 use circuit_common::finalize::{ComponentSizes, raw_component_sizes};
-use circuit_common::preprocessed::layout_and_pcs_config;
 use circuit_verifier::multiverifier::{SharedConfig, shared_config};
+use circuit_verifier::verify::CircuitConfig;
 use circuits::context::FinalizedContext;
 use circuits::ivalue::NoValue;
-use circuits_stark_verifier::order_hash_map::OrderedHashMap;
 use starknet_pq_proof_verifier::authorization_tree::TreeHashes;
 use starknet_pq_proof_verifier::{AuthorizationProofConfig, CircuitKeys};
 use stwo::core::fri::FriParams;
-use stwo::core::pcs::PcsConfig;
 use stwo::core::vcs::blake2_hash::Blake2sHash;
-use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::authorization_circuit::leaf_shape;
-use crate::stwo_backend::{Caches, CircuitProver, fold_shape, pad_and_build_prover};
+use crate::stwo_backend::{
+    Caches, CircuitProver, circuit_config_of, fold_shape, pad_and_build_prover,
+};
 
 /// One of the tree's three circuits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +84,10 @@ impl std::error::Error for SetupError {}
 /// use, and every proof opens that commitment.
 pub(crate) struct TreeProvers {
     pub config: AuthorizationProofConfig,
-    /// The layout and commitment config of a leaf proof, as the leaf fold verifies it.
+    /// The config of a leaf proof, as the leaf fold verifies it.
     pub leaf_shared_config: SharedConfig,
-    /// The layout and commitment config of a proof of either fold, as the fold verifies it: that
-    /// of every proof a verifier is given.
+    /// The config of a proof of either fold, as the fold verifies it: that of every proof a
+    /// verifier is given.
     pub fold_shared_config: SharedConfig,
     pub leaf: CircuitProver,
     pub leaf_fold: CircuitProver,
@@ -161,7 +160,7 @@ impl TreeProvers {
     }
 
     /// What proving and verifying need of the circuits: their hashes, the fold's root, and the
-    /// folds' layout.
+    /// folds' config.
     pub(crate) fn keys(&self) -> TreeKeys {
         TreeKeys {
             hashes: TreeHashes {
@@ -170,22 +169,17 @@ impl TreeProvers {
                 leaf_fold_circuit_hash: self.leaf_fold.circuit_hash().0,
                 fold_circuit_hash: self.fold.circuit_hash().0,
             },
-            preprocessed_column_log_sizes: self
-                .fold_shared_config
-                .preprocessed_column_log_sizes
-                .clone(),
-            pcs_config: self.fold_shared_config.pcs_config,
+            circuit_config: self.fold_shared_config.circuit_config().clone(),
             fold_root: self.fold.preprocessed_root(),
         }
     }
 }
 
-/// What the prover and the verifier keep of a tree's circuits: a few kilobytes.
+/// What the prover and the verifier keep of a tree's circuits: a few hundred bytes.
 pub(crate) struct TreeKeys {
     pub hashes: TreeHashes,
-    /// The folds' layout: that of every proof given to combine.
-    pub preprocessed_column_log_sizes: OrderedHashMap<PreProcessedColumnId, u32>,
-    pub pcs_config: PcsConfig,
+    /// The folds' config: that of every proof given to combine.
+    pub circuit_config: CircuitConfig,
     pub fold_root: Blake2sHash,
 }
 
@@ -228,11 +222,9 @@ pub fn circuit_keys(config: &AuthorizationProofConfig) -> Result<CircuitKeys, Se
     })
 }
 
-/// The layout and commitment config of a proof of a circuit padded to `target_sizes`, as a fold
-/// verifies it.
+/// The config of a proof of a circuit padded to `target_sizes`, as a fold verifies it.
 fn shared_config_of(target_sizes: &ComponentSizes, fri_params: FriParams) -> SharedConfig {
-    let (layout, pcs_config) = layout_and_pcs_config(target_sizes, fri_params);
-    shared_config(layout, pcs_config)
+    shared_config(circuit_config_of(target_sizes, fri_params))
 }
 
 /// The prover of `context` padded to `target_sizes`, under `fri_params` and with `caches`,
@@ -249,7 +241,11 @@ fn checked_prover(
     check_fits(circuit, &raw_component_sizes(&context), target_sizes)?;
     let prover = pad_and_build_prover(context, target_sizes, fri_params, caches);
     let layout = prover.preprocessed_circuit().preprocessed_trace.log_sizes();
-    if layout != shared_config.preprocessed_column_log_sizes {
+    if layout
+        != shared_config
+            .circuit_config()
+            .preprocessed_column_log_sizes()
+    {
         return Err(SetupError::LayoutMismatch { circuit });
     }
     Ok(prover)
@@ -261,12 +257,35 @@ fn check_fits(
     rows: &ComponentSizes,
     target_sizes: &ComponentSizes,
 ) -> Result<(), SetupError> {
+    let ComponentSizes {
+        eq,
+        qm31_ops,
+        m31_to_u32,
+        triple_xor,
+        blake_g_gate,
+        u32_add,
+        sha256_schedule,
+        sha256_rounds,
+    } = rows;
+    let ComponentSizes {
+        eq: eq_target,
+        qm31_ops: qm31_ops_target,
+        m31_to_u32: m31_to_u32_target,
+        triple_xor: triple_xor_target,
+        blake_g_gate: blake_g_gate_target,
+        u32_add: u32_add_target,
+        sha256_schedule: sha256_schedule_target,
+        sha256_rounds: sha256_rounds_target,
+    } = target_sizes;
     let components = [
-        ("eq", rows.eq, target_sizes.eq),
-        ("qm31_ops", rows.qm31_ops, target_sizes.qm31_ops),
-        ("triple_xor", rows.triple_xor, target_sizes.triple_xor),
-        ("m31_to_u32", rows.m31_to_u32, target_sizes.m31_to_u32),
-        ("blake_g_gate", rows.blake_g_gate, target_sizes.blake_g_gate),
+        ("eq", *eq, *eq_target),
+        ("qm31_ops", *qm31_ops, *qm31_ops_target),
+        ("triple_xor", *triple_xor, *triple_xor_target),
+        ("m31_to_u32", *m31_to_u32, *m31_to_u32_target),
+        ("blake_g_gate", *blake_g_gate, *blake_g_gate_target),
+        ("u32_add", *u32_add, *u32_add_target),
+        ("sha256_schedule", *sha256_schedule, *sha256_schedule_target),
+        ("sha256_rounds", *sha256_rounds, *sha256_rounds_target),
     ];
     match components
         .into_iter()
