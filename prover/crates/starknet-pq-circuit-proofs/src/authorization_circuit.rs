@@ -38,7 +38,9 @@ use stwo::core::fields::qm31::QM31;
 use crate::ledger_hash::ledger_hash;
 use crate::slh_circuit::verify_blake2s_signature;
 use crate::tx_signature::TxSignature;
-use crate::wires::{Byte, KeyWords, PUBLIC_KEY_BYTES, Word, assert_equal_words, constant_bytes};
+use crate::wires::{
+    Byte, KeyWords, PUBLIC_KEY_BYTES, Word, WordOrder, assert_equal_words, constant_bytes,
+};
 
 /// Bytes of an SLH-BLAKE2s-128s signature.
 const SIGNATURE_BYTES: usize = SMALL_128.signature_bytes();
@@ -158,7 +160,7 @@ fn verify_signature_of_key<Value: IValue>(
     let key_hash_words = words_from_bytes(context, &wires.key_hash);
     assert_equal_words(context, &hash_of_key.0, &key_hash_words);
 
-    let key = KeyWords::from_bytes(context, &wires.public_key);
+    let key = KeyWords::from_bytes(context, &wires.public_key, WordOrder::LittleEndian);
     // FIPS 205 Section 10.2's framing of a pure signature's message, before the message itself.
     let message_prefix = pure_message(TX_AUTHORIZATION_CONTEXT, &[])
         .expect("the transaction context is under 256 bytes");

@@ -18,12 +18,11 @@
 //! recomputes from the lists' outputs in the order they were combined.
 //!
 //! - `wires`: the wire types the circuits share and the gadgets that make and compare them: the
-//!   byte, word, limb and bit aliases, an SLH node and public key as words, constant bytes, the
-//!   bytes of a word, equality of words, and `half`, the inverse of two.
-//! - `sha256`: SHA-256 on constrained bytes and words, its padding and block compression.
+//!   byte, word, limb and bit aliases, the order of a word's bytes, an SLH node and public key as
+//!   words, constant bytes, the bytes of a word, equality of words, and `half`, the inverse of two.
 //! - `ledger_hash`: the protocol's hash in the circuit, the one place that follows it.
 //! - `slh_blake2s` and `slh_sha2`: the BLAKE2s and SHA2 hash suites of SLH-DSA, each the
-//!   verifier's `SlhHashes`.
+//!   verifier's `SlhHashes`, on the circuits crate's BLAKE2s and SHA-256 gates.
 //! - `slh_circuit`: SLH-BLAKE2s-128s and 128f and SLH-DSA-SHA2-128s signature constraints,
 //!   generic over the hash suite (`SlhHashes`).
 //!   The proof tree uses SLH-BLAKE2s-128s.
@@ -43,7 +42,6 @@
 mod authorization_circuit;
 mod authorization_prover;
 mod ledger_hash;
-mod sha256;
 mod slh_blake2s;
 pub mod slh_circuit;
 mod slh_sha2;

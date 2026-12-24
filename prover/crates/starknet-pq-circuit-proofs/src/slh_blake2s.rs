@@ -16,7 +16,7 @@ use starknet_pq_ledger_core::slh_dsa::Params;
 use starknet_pq_ledger_core::{DIGEST_BYTES, DomainTag};
 
 use crate::slh_circuit::SlhHashes;
-use crate::wires::{Byte, KeyWords, NodeWords, Word};
+use crate::wires::{Byte, KeyWords, NodeWords, Word, WordOrder};
 
 /// Words of the ledger hash's framing of an 8-byte tag: the tag's length, then the tag.
 const TAG_PREFIX_WORDS: usize = 3;
@@ -31,6 +31,8 @@ pub(crate) struct Blake2sHashes {
 }
 
 impl SlhHashes for Blake2sHashes {
+    const WORD_ORDER: WordOrder = WordOrder::LittleEndian;
+
     fn new<Value: IValue>(context: &mut Context<Value>, pk_seed: &NodeWords) -> Self {
         Self {
             pk_seed: *pk_seed,

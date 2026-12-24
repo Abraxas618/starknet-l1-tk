@@ -1,8 +1,9 @@
 //! The in-circuit verifier against the native one: it holds for every signature the native signer
 //! makes and fails on a changed signature, with fixed and with generated keys, messages and bit
-//! flips, and it fails on a changed message or key, with fixed ones. The digest split, the WOTS+
-//! digits and the chain-end selection are checked on their own, and the row counts of the 128f and
-//! SHA2 verifiers are pinned.
+//! flips, and it fails on a changed message or key, with fixed ones. The SHA2 verifier holds for
+//! the NIST vector and a native transaction signature and fails on a changed signature, message
+//! or key. The digest split, the WOTS+ digits and the chain-end selection are checked on their
+//! own, in both word orders, and the row counts of the 128f and SHA2 verifiers are pinned.
 
 use std::array::from_fn;
 
@@ -29,10 +30,12 @@ use crate::slh_circuit::{
     parent_index, select_chain_end, split_digest, verify_blake2s_signature,
     verify_sha2_128s_signature, wots_digits,
 };
-use crate::wires::wires_test::node_wires;
 use crate::wires::{
-    Bit, Byte, KeyWords, Limb, NODE_WORDS, NodeWords, PUBLIC_KEY_BYTES, Word, constant_bytes,
+    Bit, Byte, KeyWords, Limb, NODE_WORDS, NodeWords, PUBLIC_KEY_BYTES, Word, WordOrder,
+    constant_bytes,
 };
+
+const ORDERS: [WordOrder; 2] = [WordOrder::LittleEndian, WordOrder::BigEndian];
 
 const MESSAGE: &[u8] = b"\x00\x03ctxa message the circuit hashes";
 
@@ -56,7 +59,7 @@ fn test_sha2_128s_matches_a_native_transaction_signature_and_rejects_a_changed_p
     let tx_hash = TxHash::from([7; 32]);
     let authorization = signer.authorize_tx(&tx_hash).unwrap();
     assert!(authorization.is_valid_signature(&tx_hash));
-    let mut signature = little_endian_words(authorization.signature().as_bytes());
+    let mut signature = native_words(WordOrder::BigEndian, authorization.signature().as_bytes());
     let message = slh_dsa::pure_message(TX_AUTHORIZATION_CONTEXT, tx_hash.as_bytes()).unwrap();
     let key = authorization.public_key().as_bytes();
     assert!(sha2_holds(key, &signature, &message));
@@ -71,8 +74,25 @@ fn test_sha2_128s_matches_nist_acvp() {
     let message = vector_bytes(vector, "message=");
     let signature = vector_bytes(vector, "signature=");
     assert_eq!(signature.len(), SMALL_128.signature_bytes());
-    let signature = little_endian_words(&signature);
+    let signature = native_words(WordOrder::BigEndian, &signature);
     assert!(sha2_holds(&key, &signature, &message));
+}
+
+#[test]
+fn test_sha2_128s_rejects_a_changed_message_or_key() {
+    let vector = include_str!("../vectors/slh_dsa_sha2_128s.txt");
+    let key = vector_bytes(vector, "pk=");
+    let message = vector_bytes(vector, "message=");
+    let signature = native_words(WordOrder::BigEndian, &vector_bytes(vector, "signature="));
+    let mut other_message = message.clone();
+    other_message[0] ^= 1;
+    assert!(!sha2_holds(&key, &signature, &other_message));
+    let mut other_root = key.clone();
+    other_root[N] ^= 1;
+    assert!(!sha2_holds(&other_root, &signature, &message));
+    let mut other_seed = key.clone();
+    other_seed[0] ^= 1;
+    assert!(!sha2_holds(&other_seed, &signature, &message));
 }
 
 #[test]
@@ -144,15 +164,18 @@ proptest! {
         digest_128f in vec(any::<u8>(), FAST_128.digest_bytes),
         spare_bytes in any::<[u8; U32_N_BYTES]>(),
     ) {
-        for (params, digest) in [(&SMALL_128, &digest_128s), (&FAST_128, &digest_128f)] {
+        for ((params, digest), order) in [(&SMALL_128, &digest_128s), (&FAST_128, &digest_128f)]
+            .into_iter()
+            .flat_map(|digest| ORDERS.map(|order| (digest, order)))
+        {
             let mut context = Context::<QM31>::default();
             // The digest as words, the last word's spare bytes random, as H_msg leaves hash bytes
             // there: the split must not read them.
             let num_spare_bytes = digest.len().next_multiple_of(U32_N_BYTES) - digest.len();
             let padded: Vec<u8> = chain!(digest, &spare_bytes[..num_spare_bytes]).copied().collect();
-            let words: Vec<_> = little_endian_words(&padded).into_iter().map(QM31::pack_u32).collect();
+            let words: Vec<_> = native_words(order, &padded).into_iter().map(QM31::pack_u32).collect();
             let words: Vec<Word> = words.guess(&mut context);
-            let split = split_digest(&mut context, params, &words);
+            let split = split_digest(&mut context, params, &words, order);
             let (md, tree, leaf) = slh_dsa::split_digest(params, digest);
             let fors_indices: Vec<u64> = split
                 .fors_indices
@@ -163,10 +186,10 @@ proptest! {
                 .into_iter()
                 .map(u64::from)
                 .collect();
-            prop_assert_eq!(fors_indices, native_indices);
-            prop_assert_eq!(bits_value(&context, &split.tree_bits), tree);
-            prop_assert_eq!(bits_value(&context, &split.leaf_bits), u64::from(leaf));
-            prop_assert!(context.finalize(false).is_circuit_valid());
+            prop_assert_eq!(fors_indices, native_indices, "{:?}", order);
+            prop_assert_eq!(bits_value(&context, &split.tree_bits), tree, "{:?}", order);
+            prop_assert_eq!(bits_value(&context, &split.leaf_bits), u64::from(leaf), "{:?}", order);
+            prop_assert!(context.finalize(false).is_circuit_valid(), "{:?}", order);
         }
     }
 }
@@ -258,30 +281,48 @@ fn test_sha2_128s_verifier_takes_these_rows() {
     build_sha2(&mut context, &[0; PUBLIC_KEY_BYTES], &signature, MESSAGE);
     assert_eq!(
         raw_component_sizes(&context.finalize(false)),
+        // 3,999 compressions: 16 rounds, 6 schedule and 8 add rows each. The `qm31_ops` rows are
+        // the limb shifts of the messages and the traversal's own arithmetic.
         ComponentSizes {
-            eq: 5_462_294,
-            qm31_ops: 51_994_395,
-            m31_to_u32: 1_972_120,
-            triple_xor: 4_990_752,
+            eq: 1_459,
+            qm31_ops: 188_557,
+            m31_to_u32: 4_240,
+            triple_xor: 0,
             blake_g_gate: 0,
-            u32_add: 0,
-            sha256_schedule: 0,
-            sha256_rounds: 0,
+            u32_add: 31_992,
+            sha256_schedule: 23_994,
+            sha256_rounds: 63_984,
         }
     );
 }
 
-/// Checks the circuit's WOTS+ digits of `node` against the native ones, and that the circuit holds.
+/// Checks the circuit's WOTS+ digits of `node`, in either word order, against the native ones,
+/// and that the circuit holds.
 fn assert_circuit_digits_are_native(node: &Node) {
-    let mut context = Context::<QM31>::default();
-    let words = node_wires(&mut context, node);
-    let digits = wots_digits(&mut context, &words);
-    let values: Vec<u32> = digits
-        .iter()
-        .map(|digit| QM31::unpack_u32(&context.get(*digit.value.raw())))
-        .collect();
-    assert_eq!(values, slh_dsa::wots_digits(node).to_vec(), "{node:?}");
-    assert!(context.finalize(false).is_circuit_valid(), "{node:?}");
+    for order in ORDERS {
+        let mut context = Context::<QM31>::default();
+        let words: NodeWords = native_words(order, node)
+            .into_iter()
+            .map(QM31::pack_u32)
+            .collect::<Vec<_>>()
+            .guess(&mut context)
+            .try_into()
+            .expect("a node's words");
+        let digits = wots_digits(&mut context, &words, order);
+        let values: Vec<u32> = digits
+            .iter()
+            .map(|digit| QM31::unpack_u32(&context.get(*digit.value.raw())))
+            .collect();
+        assert_eq!(
+            values,
+            slh_dsa::wots_digits(node).to_vec(),
+            "{node:?} {order:?}"
+        );
+        assert!(
+            context.finalize(false).is_circuit_valid(),
+            "{node:?} {order:?}"
+        );
+    }
 }
 
 /// The value of `bits`, least significant first.
@@ -317,7 +358,13 @@ fn build_sha2<Value: IValue>(
     signature: &[u32],
     message: &[u8],
 ) {
-    let (key, signature, message) = guessed_inputs(context, public_key, signature, message);
+    let (key, signature, message) = guessed_inputs(
+        context,
+        public_key,
+        signature,
+        message,
+        WordOrder::BigEndian,
+    );
     verify_sha2_128s_signature(context, &key, &signature, &message);
 }
 
@@ -353,7 +400,10 @@ fn signed_with_seeds(
         .collect::<Vec<u8>>()
         .try_into()
         .expect("a whole public key");
-    (public_key, little_endian_words(&signature))
+    (
+        public_key,
+        native_words(WordOrder::LittleEndian, &signature),
+    )
 }
 
 /// Whether the native verifier accepts `signature`, as words, under `public_key`.
@@ -377,11 +427,15 @@ fn natively_holds(
     )
 }
 
-/// Words of `bytes`, each read little-endian.
-fn little_endian_words(bytes: &[u8]) -> Vec<u32> {
+/// Words of `bytes`, each read in `order`.
+fn native_words(order: WordOrder, bytes: &[u8]) -> Vec<u32> {
     let (words, tail) = bytes.as_chunks::<U32_N_BYTES>();
     assert!(tail.is_empty(), "whole words");
-    words.iter().copied().map(u32::from_le_bytes).collect()
+    let read = match order {
+        WordOrder::LittleEndian => u32::from_le_bytes,
+        WordOrder::BigEndian => u32::from_be_bytes,
+    };
+    words.iter().copied().map(read).collect()
 }
 
 fn build<Value: IValue>(
@@ -391,19 +445,27 @@ fn build<Value: IValue>(
     signature: &[u32],
     message: &[u8],
 ) {
-    let (key, signature, message) = guessed_inputs(context, public_key, signature, message);
+    let (key, signature, message) = guessed_inputs(
+        context,
+        public_key,
+        signature,
+        message,
+        WordOrder::LittleEndian,
+    );
     verify_blake2s_signature(context, params, &key, &signature, &message);
 }
 
-/// The verifier's inputs: the key and the signature guessed, the message constant.
+/// The verifier's inputs: the key and the signature guessed, the message constant, the key's
+/// words in `order` (the signature's words are given).
 fn guessed_inputs<Value: IValue>(
     context: &mut Context<Value>,
     public_key: &[u8; PUBLIC_KEY_BYTES],
     signature: &[u32],
     message: &[u8],
+    order: WordOrder,
 ) -> (KeyWords, Vec<Word>, Vec<Byte>) {
     let key_bytes = public_key.map(U8Wrapper::<Value>::from_u8).guess(context);
-    let key = KeyWords::from_bytes(context, &key_bytes);
+    let key = KeyWords::from_bytes(context, &key_bytes, order);
     let signature_values: Vec<_> = signature
         .iter()
         .map(|word| Value::pack_u32(*word))

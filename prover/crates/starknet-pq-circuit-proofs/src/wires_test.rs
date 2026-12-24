@@ -1,4 +1,5 @@
-//! The bytes of a word, and guessed bytes and nodes for the crate's tests.
+//! The bytes of a word, big-endian words of bytes, and guessed bytes and nodes for the crate's
+//! tests.
 
 use circuits::context::Context;
 use circuits::ivalue::IValue;
@@ -8,7 +9,7 @@ use circuits::wrappers::U8Wrapper;
 use starknet_pq_ledger_core::slh_dsa::Node;
 use stwo::core::fields::qm31::QM31;
 
-use crate::wires::{Byte, NODE_WORDS, NodeWords, Word, word_bytes};
+use crate::wires::{Byte, NODE_WORDS, NodeWords, Word, WordOrder, big_endian_words, word_bytes};
 
 /// The wires of `bytes`, guessed and range-checked.
 pub(crate) fn guessed_bytes(context: &mut Context<QM31>, bytes: &[u8]) -> Vec<Byte> {
@@ -20,6 +21,23 @@ pub(crate) fn guessed_bytes(context: &mut Context<QM31>, bytes: &[u8]) -> Vec<By
 pub(crate) fn node_wires(context: &mut Context<QM31>, node: &Node) -> NodeWords {
     let words: [u32; NODE_WORDS] = le_u32s_from_bytes(*node);
     words.map(QM31::pack_u32).guess(context)
+}
+
+#[test]
+fn test_big_endian_words_hold_the_first_byte_most_significant_and_pad_the_last() {
+    let mut context = Context::<QM31>::default();
+    let bytes = guessed_bytes(&mut context, &[1, 2, 3, 4, 5, 6]);
+    let words = big_endian_words(&mut context, &bytes);
+    let values: Vec<u32> = words
+        .iter()
+        .map(|word| context.get(*word.raw()).unpack_u32())
+        .collect();
+    assert_eq!(values, [0x0102_0304, 0x0506_0000]);
+    assert_eq!(WordOrder::BigEndian.bit_index(0, 0), 31);
+    assert_eq!(WordOrder::BigEndian.bit_index(3, 7), 0);
+    assert_eq!(WordOrder::LittleEndian.bit_index(0, 0), 7);
+    assert_eq!(WordOrder::LittleEndian.bit_index(3, 7), 24);
+    assert!(context.finalize(false).is_circuit_valid());
 }
 
 #[test]

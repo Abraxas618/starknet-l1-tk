@@ -24,6 +24,7 @@ stwo-constraint-framework.workspace = true
 [dev-dependencies]
 num-traits.workspace = true
 proptest.workspace = true
+sha2.workspace = true
 starknet-pq-test-utils.workspace = true
 
 [lints]

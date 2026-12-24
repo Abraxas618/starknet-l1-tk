@@ -3198,6 +3198,7 @@ dependencies = [
  "itertools 0.12.1",
  "num-traits",
  "proptest",
+ "sha2 0.11.1",
  "starknet-pq-authorization-proof",
  "starknet-pq-ledger-core",
  "starknet-pq-proof-verifier",
