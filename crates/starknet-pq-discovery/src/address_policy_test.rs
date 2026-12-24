@@ -90,6 +90,12 @@ fn private_network_groups_each_address_alone() {
     );
 }
 
+#[test]
+fn internet_shares_23_percent_of_a_book_and_a_private_network_all_of_it() {
+    assert_eq!(AddressPolicy::Internet.max_shared_percent(), 23);
+    assert_eq!(AddressPolicy::PrivateNetwork.max_shared_percent(), 100);
+}
+
 fn address(text: &str) -> PeerAddress {
     PeerAddress::new(text.parse().unwrap())
 }

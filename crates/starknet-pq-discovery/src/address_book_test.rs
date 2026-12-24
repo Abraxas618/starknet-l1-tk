@@ -12,6 +12,7 @@ use crate::address_book::{
 use crate::address_policy::AddressPolicy;
 use crate::book_key::BookKey;
 use crate::peer_address::PeerAddress;
+use crate::seen_address::SeenAddress;
 
 /// The clock of the tests, far enough from the epoch that no time before it underflows.
 const NOW: u64 = 1_800_000_000;
@@ -1196,7 +1197,169 @@ fn evicted_occupant_takes_its_new_slot_from_the_address_there() {
     assert_replaced(&book, occupant, newcomer);
 }
 
+#[test]
+fn shares_nothing_of_an_empty_book() {
+    assert_eq!(book().addresses_to_share(1_000, NOW, &mut draws(&[])), []);
+}
+
+/// On the internet a node tells 23 in 100 of the addresses it holds, rounded down.
+#[test]
+fn internet_book_shares_23_percent_of_its_addresses() {
+    for (num_addresses, num_shared) in [(4, 0), (5, 1), (99, 22), (100, 23)] {
+        let (book, peers) = book_of(AddressPolicy::Internet, num_addresses);
+        let shared_addresses = book.addresses_to_share(1_000, NOW, &mut random_numbers(1));
+        assert_eq!(shared_addresses.len(), num_shared, "of {num_addresses}");
+        let distinct_addresses = addresses_of(&shared_addresses);
+        assert_eq!(distinct_addresses.len(), num_shared);
+        assert!(distinct_addresses.is_subset(&peers.iter().copied().collect()));
+    }
+}
+
+#[test]
+fn private_network_book_shares_every_address() {
+    let (book, peers) = book_of(AddressPolicy::PrivateNetwork, 3);
+    // One number an address.
+    let shared_addresses = book.addresses_to_share(1_000, NOW, &mut draws(&[0, 0, 0]));
+    assert_eq!(shared_addresses.len(), 3);
+    assert_eq!(
+        addresses_of(&shared_addresses),
+        peers.iter().copied().collect()
+    );
+}
+
+#[test]
+fn shares_at_most_the_number_asked_for() {
+    let (book, peers) = book_of(AddressPolicy::PrivateNetwork, 10);
+    let shared_addresses = book.addresses_to_share(4, NOW, &mut random_numbers(1));
+    assert_eq!(shared_addresses.len(), 4);
+    let distinct_addresses = addresses_of(&shared_addresses);
+    assert_eq!(distinct_addresses.len(), 4);
+    assert!(distinct_addresses.is_subset(&peers.iter().copied().collect()));
+    assert_eq!(book.addresses_to_share(0, NOW, &mut draws(&[])), []);
+}
+
+/// The number drawn chooses among the addresses not yet taken, each with equal chance: of
+/// three addresses, the numbers 0, 1 and 2 give one each.
+#[test]
+fn shared_address_is_the_one_the_number_chooses() {
+    let (book, peers) = book_of(AddressPolicy::PrivateNetwork, 3);
+    let chosen_addresses: BTreeSet<PeerAddress> = (0..3)
+        .map(|number| {
+            let [shared_address] = book.addresses_to_share(1, NOW, &mut draws(&[number]))[..]
+            else {
+                panic!("one address was asked for");
+            };
+            shared_address.address
+        })
+        .collect();
+    assert_eq!(chosen_addresses, peers.iter().copied().collect());
+}
+
+#[test]
+fn shares_the_stored_time_of_an_address() {
+    let mut book = AddressBook::new(BookKey::new([7; 32]), AddressPolicy::PrivateNetwork);
+    let peer = in_group(1, 0, 1);
+    assert!(book.add(
+        AddressReport {
+            address: peer,
+            last_seen: NOW - DAY_SECS,
+            source: source(1),
+            time_penalty_secs: HOUR_SECS
+        },
+        NOW,
+        GRANTS
+    ));
+    assert_eq!(
+        book.addresses_to_share(1_000, NOW, &mut draws(&[0])),
+        [SeenAddress {
+            address: peer,
+            last_seen: NOW - DAY_SECS - HOUR_SECS
+        }]
+    );
+}
+
+/// An address of two new buckets and one of the tried table are each told once.
+#[test]
+fn shares_an_address_once_whatever_slots_it_holds() {
+    let mut book = AddressBook::new(BookKey::new([7; 32]), AddressPolicy::PrivateNetwork);
+    let new_peer = in_group(1, 0, 1);
+    let tried_peer = in_group(2, 0, 1);
+    assert!(book.add(
+        AddressReport {
+            address: new_peer,
+            last_seen: NOW - DAY_SECS,
+            source: source(1),
+            time_penalty_secs: 0
+        },
+        NOW,
+        GRANTS
+    ));
+    assert!(book.add(
+        AddressReport {
+            address: new_peer,
+            last_seen: NOW - DAY_SECS + 1,
+            source: source(2),
+            time_penalty_secs: 0
+        },
+        NOW,
+        GRANTS
+    ));
+    assert_eq!(new_slot_indexes(&book, new_peer).len(), 2);
+    assert!(add_from(&mut book, tried_peer, source(1)));
+    assert_eq!(book.mark_good(tried_peer, NOW), GoodOutcome::MovedToTried);
+    let shared_addresses = book.addresses_to_share(1_000, NOW, &mut draws(&[0, 0]));
+    assert_eq!(shared_addresses.len(), 2);
+    assert_eq!(
+        addresses_of(&shared_addresses),
+        BTreeSet::from([new_peer, tried_peer])
+    );
+}
+
+/// A terrible address is not told, and does not take the place of one that is.
+#[test]
+fn shares_no_terrible_address() {
+    let (mut book, peers) = book_of(AddressPolicy::PrivateNetwork, 2);
+    let terrible_peer = in_group(200, 0, 1);
+    let stale_last_seen = NOW - HORIZON_SECS - 1;
+    assert!(book.add(
+        AddressReport {
+            address: terrible_peer,
+            last_seen: stale_last_seen,
+            source: source(1),
+            time_penalty_secs: 0
+        },
+        NOW,
+        GRANTS
+    ));
+    assert!(entry(&book, terrible_peer).is_terrible(NOW));
+    for seed in 0..20 {
+        let shared_addresses = book.addresses_to_share(2, NOW, &mut random_numbers(seed));
+        assert_eq!(shared_addresses.len(), 2);
+        assert_eq!(
+            addresses_of(&shared_addresses),
+            peers.iter().copied().collect()
+        );
+    }
+}
+
 proptest! {
+    /// Whatever the numbers drawn, a book with no terrible address tells as many addresses as
+    /// its bounds allow, each one of its own and none twice.
+    #[test]
+    fn shared_addresses_are_distinct_addresses_of_the_book_within_the_bounds(
+        num_addresses in 0_u8..60,
+        max_addresses in 0_usize..20,
+        seed in any::<u64>(),
+    ) {
+        let (book, peers) = book_of(AddressPolicy::Internet, num_addresses);
+        let shared_addresses = book.addresses_to_share(max_addresses, NOW, &mut random_numbers(seed));
+        let num_shared = max_addresses.min(usize::from(num_addresses) * 23 / 100);
+        prop_assert_eq!(shared_addresses.len(), num_shared);
+        let distinct_addresses = addresses_of(&shared_addresses);
+        prop_assert_eq!(distinct_addresses.len(), num_shared);
+        prop_assert!(distinct_addresses.is_subset(&peers.iter().copied().collect()));
+        prop_assert!(shared_addresses.iter().all(|shared_address| shared_address.last_seen == NOW));
+    }
     /// Whatever the key, the addresses one source group reports stay within 64 new buckets.
     #[test]
     fn one_source_group_reaches_at_most_64_new_buckets(key in any::<[u8; 32]>(), source_group in any::<u8>()) {
@@ -1258,6 +1421,28 @@ proptest! {
         }
         assert_consistent(&book);
     }
+}
+
+/// A book of `policy` that holds `num_addresses` addresses in the new table, each of a group
+/// and from a source of its own and seen at `NOW`, and those addresses.
+fn book_of(policy: AddressPolicy, num_addresses: u8) -> (AddressBook, Vec<PeerAddress>) {
+    let mut book = AddressBook::new(BookKey::new([7; 32]), policy);
+    let peers: Vec<PeerAddress> = (0..num_addresses)
+        .map(|group| in_group(group, 0, 1))
+        .collect();
+    for (group, peer) in (0..num_addresses).zip(&peers) {
+        assert!(add_from(&mut book, *peer, source(group)));
+    }
+    assert_eq!(book.num_new(), usize::from(num_addresses));
+    (book, peers)
+}
+
+/// The addresses of `shared_addresses`, each once.
+fn addresses_of(shared_addresses: &[SeenAddress]) -> BTreeSet<PeerAddress> {
+    shared_addresses
+        .iter()
+        .map(|shared_address| shared_address.address)
+        .collect()
 }
 
 fn book_with_key(key_byte: u8) -> AddressBook {

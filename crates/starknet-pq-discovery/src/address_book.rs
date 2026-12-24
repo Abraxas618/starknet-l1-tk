@@ -38,6 +38,7 @@ use crate::address_policy::AddressPolicy;
 use crate::book_key::BookKey;
 use crate::net_group::NetGroup;
 use crate::peer_address::PeerAddress;
+use crate::seen_address::SeenAddress;
 
 /// Buckets of the new table.
 pub const NUM_NEW_BUCKETS: usize = 1 << 10;
@@ -424,6 +425,68 @@ impl AddressBook {
         }
     }
 
+    /// The addresses to tell a peer that asks for some (Core's `GetAddr_`): a uniformly
+    /// random choice among the addresses of both tables, each with its stored last-seen
+    /// time, of at most `max_addresses` and at most the share of the book its policy allows
+    /// ([`AddressPolicy::max_shared_percent`], of every address the book holds, rounded
+    /// down). A terrible address is left out. Takes at most one number of `random` for each
+    /// address the book holds.
+    pub fn addresses_to_share(
+        &self,
+        max_addresses: usize,
+        now: u64,
+        random: &mut impl FnMut() -> u64,
+    ) -> Vec<SeenAddress> {
+        // Each address once, in the order of the tables: an address of several new buckets
+        // is taken at the first slot it was given.
+        let mut candidates: Vec<PeerAddress> = self
+            .new_slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot_index, slot)| {
+                let address = (*slot)?;
+                match &self.entry(address).placement {
+                    Placement::New { slot_indexes } => {
+                        (slot_indexes.first() == Some(&slot_index)).then_some(address)
+                    }
+                    Placement::Tried => None,
+                }
+            })
+            .chain(self.tried_slots.iter().flatten().copied())
+            .collect();
+        let max_shared = candidates
+            .len()
+            .checked_mul(self.policy.max_shared_percent())
+            .expect("the slots of both tables times a percentage")
+            / 100;
+        let num_to_share = max_addresses.min(max_shared);
+        let mut shared_addresses = Vec::with_capacity(num_to_share);
+        // A shuffle that stops when it has given enough: each position takes one of the
+        // addresses not yet taken, with equal chance.
+        for position in 0..candidates.len() {
+            if shared_addresses.len() == num_to_share {
+                break;
+            }
+            let num_not_taken = candidates
+                .len()
+                .checked_sub(position)
+                .expect("a position is below the number of candidates");
+            let chosen = position
+                .checked_add(pick(random(), num_not_taken))
+                .expect("an index below the number of candidates");
+            candidates.swap(position, chosen);
+            let address = candidates[position];
+            let entry = self.entry(address);
+            if !entry.is_terrible(now) {
+                shared_addresses.push(SeenAddress {
+                    address,
+                    last_seen: entry.last_seen,
+                });
+            }
+        }
+        shared_addresses
+    }
+
     /// The occupant of a tried slot that an address of the new table waits for, for the node
     /// to dial as a test, or `None` if no address waits. `random` chooses among those that
     /// wait.
@@ -623,7 +686,7 @@ impl AddressBook {
 
 /// A count of this module as the integer a hash or a random number is reduced by.
 fn to_u64(count: usize) -> u64 {
-    u64::try_from(count).expect("a count of this module is at most 2^16")
+    u64::try_from(count).expect("a count of this module is at most the 81,920 slots of both tables")
 }
 
 /// The seconds from `then` to `now`. A clock that went back reads as no time passed: these
@@ -634,7 +697,8 @@ const fn secs_since(then: u64, now: u64) -> u64 {
 }
 
 /// One of `count` indexes, chosen by the uniformly random `random`. The bias of the
-/// remainder is below 2^-48 for the counts of this module, all at most 2^16.
+/// remainder is below 2^-47 for the counts of this module, all at most the 81,920 slots of
+/// both tables.
 fn pick(random: u64, count: usize) -> usize {
     usize::try_from(random % to_u64(count)).expect("a remainder below a `usize`")
 }

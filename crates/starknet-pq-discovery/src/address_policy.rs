@@ -26,6 +26,17 @@ impl AddressPolicy {
             }
     }
 
+    /// The most of its address book, in percent, that a node tells a peer that asks for
+    /// addresses. On the internet it is Bitcoin Core's 23, so that no one request reads the
+    /// book. A private network has too few addresses for a share of them to be any, and no
+    /// book worth hiding from its own nodes.
+    pub const fn max_shared_percent(self) -> usize {
+        match self {
+            Self::Internet => 23,
+            Self::PrivateNetwork => 100,
+        }
+    }
+
     /// The group of `address`.
     pub fn group(self, address: PeerAddress) -> NetGroup {
         match self {

@@ -10,18 +10,22 @@
 //!
 //! - [`address_book`]: the addresses a node has heard of and those it has connected to, in
 //!   two tables whose slots a secret key assigns ([`book_key`]), with the choice of an address
-//!   to dial and the replacement of an address a node has connected to.
+//!   to dial, the replacement of an address a node has connected to, and the addresses to
+//!   tell a peer that asks for some.
+//! - [`seen_address`]: an address with the time it was last seen, as nodes tell each other.
 //!
-//! Not here yet: address gossip and connection slots. Nothing uses this crate until they are.
+//! Not here yet: the messages of address gossip and connection slots. Nothing uses this crate until they are.
 
 pub mod address_book;
 pub mod address_policy;
 pub mod book_key;
 pub mod net_group;
 pub mod peer_address;
+pub mod seen_address;
 
 pub use address_book::{AddressBook, AddressReport, AttemptOutcome, GoodOutcome, SelectFrom};
 pub use address_policy::AddressPolicy;
 pub use book_key::BookKey;
 pub use net_group::NetGroup;
 pub use peer_address::PeerAddress;
+pub use seen_address::SeenAddress;

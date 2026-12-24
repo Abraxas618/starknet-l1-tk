@@ -537,6 +537,12 @@ Contents:
       answer, which may be the first of a time the node was offline. (Bitcoin Core takes any try of the last 4
       hours that got no answer as the test.) If it was not tested, the address takes the slot untested once its own last answer is
       over 40 minutes old.
+    - *Addresses to share.* What a node is to tell a peer that asks for addresses: a uniformly random choice
+      among the addresses of both tables, without those that would give their slot to another, each with the
+      time it was last seen (the address's encoding, then the time as a `u64`). At most the number the caller
+      asks for, and on the internet at most 23% of the book's addresses, rounded down, so that no one request
+      reads the book; a book of fewer than 5 addresses shares none. A private network shares up to all of
+      its addresses, where Bitcoin Core has one rule: such a network has too few for a share of them to be any.
 
 ### 1.2 What is ours
 
