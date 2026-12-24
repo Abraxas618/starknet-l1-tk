@@ -8,7 +8,7 @@ use starknet_pq_ledger_core::{Digest, SignatureScheme};
 use starknet_pq_proof_verifier::authorization_tree::TreeBuilder;
 use starknet_pq_proof_verifier::{AuthorizationProofConfig, AuthorizationVerifier, VerifyError};
 
-use crate::authorization_circuit::{AuthorizationWitness, leaf_with_witness};
+use crate::authorization_circuit::{AuthorizationWitness, LeafScheme, leaf_with_witness};
 use crate::stwo_backend::{
     ProvenNode, deserialize_proof, fold_with_witness, output_value, prove_padded, serialize_proof,
 };
@@ -20,7 +20,8 @@ use crate::tx_signature::TxSignature;
 pub enum ProveError {
     /// The list is empty: there is nothing to prove.
     Empty,
-    /// The signature at `signature_index` is of a scheme the circuit does not verify.
+    /// The signature at `signature_index` is of a scheme this prover does not prove: its leaves
+    /// verify SLH-BLAKE2s-128s signatures.
     UnsupportedScheme {
         signature_index: usize,
         scheme: SignatureScheme,
@@ -47,7 +48,7 @@ impl fmt::Display for ProveError {
                 scheme,
             } => write!(
                 formatter,
-                "signature {signature_index} is of {}, which the circuit does not verify",
+                "signature {signature_index} is of {}, which this prover does not prove",
                 scheme.name()
             ),
             Self::InvalidSignature { signature_index } => {
@@ -216,7 +217,7 @@ impl AuthorizationProver {
     fn prove_leaf(&self, witnesses: &[AuthorizationWitness]) -> Result<ProvenNode, ProveError> {
         // Every signature verified natively, so the circuit holds; one that does not is a
         // fault of this crate.
-        let context = leaf_with_witness(witnesses);
+        let context = leaf_with_witness(LeafScheme::SlhBlake2s128s, witnesses);
         if !context.is_circuit_valid() {
             return Err(ProveError::ProvingFailed);
         }
@@ -284,7 +285,7 @@ impl ProofInProgress<'_> {
     /// # Errors
     ///
     /// [`ProveError::UnsupportedScheme`] or [`ProveError::InvalidSignature`], with
-    /// `signature_index` the signature's position in the list, if the circuit cannot prove it:
+    /// `signature_index` the signature's position in the list, if the prover cannot prove it:
     /// it is not added, and the proof can go on without it, as the proof of a list without it.
     /// A caller that must prove a given list, such as the signatures of a range of blocks,
     /// cannot use it then. [`ProveError::ProvingFailed`] if a circuit does not hold or the

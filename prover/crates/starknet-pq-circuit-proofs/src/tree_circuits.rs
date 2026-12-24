@@ -29,7 +29,7 @@ use starknet_pq_proof_verifier::{
 use stwo::core::fri::FriParams;
 use stwo::core::vcs::blake2_hash::Blake2sHash;
 
-use crate::authorization_circuit::leaf_shape;
+use crate::authorization_circuit::{LeafScheme, leaf_shape};
 use crate::stwo_backend::{
     Caches, CircuitProver, circuit_config_of, fold_shape, pad_and_build_prover,
 };
@@ -141,7 +141,7 @@ impl TreeProvers {
         };
         let leaf = prover(
             TreeCircuit::Leaf,
-            leaf_shape(leaf_config.signatures),
+            leaf_shape(LeafScheme::SlhBlake2s128s, leaf_config.signatures),
             &leaf_config.target_sizes,
             &leaf_shared_config,
         )?;

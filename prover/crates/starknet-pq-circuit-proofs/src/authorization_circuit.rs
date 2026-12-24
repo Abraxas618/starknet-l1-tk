@@ -1,21 +1,23 @@
-//! The leaf circuit of an authorization proof.
+//! The leaf circuit of an authorization proof, one per scheme it verifies ([`LeafScheme`]).
 //!
 //! For an ordered list of `(tx_hash, key_hash)` entries (design §8.1), its witness is, per entry,
-//! the 32-byte transaction hash, the 32-byte key hash, and an SLH-BLAKE2s-128s public key and
-//! signature. It proves that for every entry:
+//! the 32-byte transaction hash, the 32-byte key hash, and a public key and signature of the
+//! leaf's scheme. It proves that for every entry:
 //!
 //! 1. the key hash is the key's: H(`ADDRESS_TAG`, scheme tag || key), what an account's
-//!    definition holds of a key (`PublicKey::key_hash`), with the SLH-BLAKE2s-128s tag a constant
+//!    definition holds of a key (`PublicKey::key_hash`), with the leaf's scheme tag a constant
 //!    of the preimage, so a key of another scheme never matches;
 //! 2. the signature verifies on the transaction hash under the transaction context: on
-//!    `0x00 || |context| || context || tx_hash`, pure SLH-DSA with a context (FIPS 205 §10.2).
+//!    `0x00 || |context| || context || tx_hash`, pure SLH-DSA with a context (FIPS 205 §10.2),
+//!    under the scheme's hash suite.
 //!
 //! Its single public output is [`authorization_list_hash`] of the entries, computed in the
 //! circuit from the same range-checked bytes the checks read, so the entries that are checked
 //! are exactly those the verifier hashes.
 //!
 //! The circuit does not hash transaction bodies: a signature signs the body's hash, which is
-//! the transaction hash. The circuit's shape therefore depends only on the number of entries.
+//! the transaction hash. The circuit's shape therefore depends only on its scheme and the number
+//! of entries.
 //!
 //! It does not say whose key signed: a transaction is authorized when the keys of its entries
 //! are keys of its account's definition, enough of them, which a node checks against its state
@@ -26,7 +28,7 @@
 use circuits::context::{Context, FinalizedContext};
 use circuits::ivalue::{IValue, NoValue};
 use circuits::ops::Guess;
-use circuits::utils::{le_u32s_from_bytes, words_from_bytes};
+use circuits::utils::{le_u32s_from_bytes, pack_be_u32s, words_from_bytes};
 use circuits::wrappers::{U8Wrapper, U32_N_BYTES};
 use itertools::chain;
 use starknet_pq_ledger_core::authorization::TX_AUTHORIZATION_CONTEXT;
@@ -36,22 +38,58 @@ use starknet_pq_ledger_core::{DIGEST_BYTES, Encode, SignatureScheme};
 use stwo::core::fields::qm31::QM31;
 
 use crate::ledger_hash::ledger_hash;
-use crate::slh_circuit::verify_blake2s_signature;
+use crate::slh_circuit::{verify_blake2s_signature, verify_sha2_128s_signature};
 use crate::tx_signature::TxSignature;
 use crate::wires::{
     Byte, KeyWords, PUBLIC_KEY_BYTES, Word, WordOrder, assert_equal_words, constant_bytes,
 };
 
-/// Bytes of an SLH-BLAKE2s-128s signature.
+/// Bytes of a signature of either leaf scheme: both are 128s parameter sets.
 const SIGNATURE_BYTES: usize = SMALL_128.signature_bytes();
 
-/// Words of an SLH-BLAKE2s-128s signature.
+/// Words of a signature of either leaf scheme.
 const SIGNATURE_WORDS: usize = SIGNATURE_BYTES / U32_N_BYTES;
 
+/// A scheme a leaf verifies: one the circuits have a verifier for, each with its hash suite and
+/// the order its words read bytes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LeafScheme {
+    SlhBlake2s128s,
+    SlhDsaSha2_128s,
+}
+
+impl LeafScheme {
+    /// The leaf scheme that verifies `scheme`'s signatures, if the circuits have one.
+    pub(crate) const fn of(scheme: SignatureScheme) -> Option<Self> {
+        match scheme {
+            SignatureScheme::SlhBlake2s128s => Some(Self::SlhBlake2s128s),
+            SignatureScheme::SlhDsaSha2_128s => Some(Self::SlhDsaSha2_128s),
+            SignatureScheme::SlhBlake2s128f | SignatureScheme::SlhDsaSha2_128f => None,
+        }
+    }
+
+    /// The scheme as the protocol names it.
+    pub(crate) const fn scheme(self) -> SignatureScheme {
+        match self {
+            Self::SlhBlake2s128s => SignatureScheme::SlhBlake2s128s,
+            Self::SlhDsaSha2_128s => SignatureScheme::SlhDsaSha2_128s,
+        }
+    }
+
+    /// The order of the bytes in the scheme's words: its hash suite's.
+    const fn word_order(self) -> WordOrder {
+        match self {
+            Self::SlhBlake2s128s => WordOrder::LittleEndian,
+            Self::SlhDsaSha2_128s => WordOrder::BigEndian,
+        }
+    }
+}
+
 /// One entry's witness: the entry itself, and the key and signature that make it true, the
-/// signature as the little-endian words the circuit reads it in.
+/// signature as the words of its scheme's order, which the circuit reads it in.
 #[derive(Clone)]
 pub(crate) struct AuthorizationWitness {
+    pub scheme: LeafScheme,
     pub tx_hash: [u8; DIGEST_BYTES],
     pub key_hash: [u8; DIGEST_BYTES],
     pub public_key: [u8; PUBLIC_KEY_BYTES],
@@ -59,34 +97,39 @@ pub(crate) struct AuthorizationWitness {
 }
 
 impl AuthorizationWitness {
-    /// The witness of `signature`, which must be SLH-BLAKE2s-128s.
+    /// The witness of `signature`, which must be of a leaf scheme.
     pub(crate) fn of(signature: &TxSignature) -> Self {
         let authorization = &signature.authorization;
-        assert_eq!(
-            authorization.scheme(),
-            SignatureScheme::SlhBlake2s128s,
-            "the circuit verifies SLH-BLAKE2s-128s only"
-        );
+        let scheme = LeafScheme::of(authorization.scheme())
+            .expect("a prover checks every signature's scheme before it builds a leaf");
         let signature_bytes: [u8; SIGNATURE_BYTES] = authorization
             .signature()
             .as_bytes()
             .try_into()
-            .expect("an SLH-BLAKE2s-128s signature is 7,856 bytes");
+            .expect("a 128s signature is 7,856 bytes");
+        let signature_words = match scheme.word_order() {
+            WordOrder::LittleEndian => le_u32s_from_bytes(signature_bytes),
+            WordOrder::BigEndian => pack_be_u32s(&signature_bytes)
+                .try_into()
+                .expect("a signature is whole words"),
+        };
         Self {
+            scheme,
             tx_hash: signature.tx_hash.0.0,
             key_hash: authorization.public_key().key_hash().0.0,
             public_key: authorization
                 .public_key()
                 .as_bytes()
                 .try_into()
-                .expect("an SLH-BLAKE2s-128s key is 32 bytes"),
-            signature_words: le_u32s_from_bytes(signature_bytes),
+                .expect("a 128s key is 32 bytes"),
+            signature_words,
         }
     }
 
-    /// An all-zero witness: only the shape matters to a verifier.
-    fn zero() -> Self {
+    /// An all-zero witness of `scheme`: only the shape matters to a verifier.
+    fn zero(scheme: LeafScheme) -> Self {
         Self {
+            scheme,
             tx_hash: [0; DIGEST_BYTES],
             key_hash: [0; DIGEST_BYTES],
             public_key: [0; PUBLIC_KEY_BYTES],
@@ -122,24 +165,38 @@ impl<Value: IValue> Guess<Value> for AuthorizationWitness {
     }
 }
 
-/// The leaf circuit for `witnesses`, in list order, with every wire's value: what the prover
-/// proves. Not yet padded.
-pub(crate) fn leaf_with_witness(witnesses: &[AuthorizationWitness]) -> FinalizedContext<QM31> {
-    build::<QM31>(witnesses)
+/// The leaf circuit of `scheme` for `witnesses`, in list order, with every wire's value: what the
+/// prover proves. Not yet padded.
+///
+/// # Panics
+///
+/// If a witness is of another scheme: a leaf verifies one.
+pub(crate) fn leaf_with_witness(
+    scheme: LeafScheme,
+    witnesses: &[AuthorizationWitness],
+) -> FinalizedContext<QM31> {
+    build::<QM31>(scheme, witnesses)
 }
 
-/// The leaf circuit for `num_signatures` entries, without values. Its gates and wiring are those of
-/// [`leaf_with_witness`] for every list of that length. Not yet padded.
-pub(crate) fn leaf_shape(num_signatures: usize) -> FinalizedContext<NoValue> {
-    build::<NoValue>(&vec![AuthorizationWitness::zero(); num_signatures])
+/// The leaf circuit of `scheme` for `num_signatures` entries, without values. Its gates and
+/// wiring are those of [`leaf_with_witness`] for every list of that length. Not yet padded.
+pub(crate) fn leaf_shape(scheme: LeafScheme, num_signatures: usize) -> FinalizedContext<NoValue> {
+    build::<NoValue>(
+        scheme,
+        &vec![AuthorizationWitness::zero(scheme); num_signatures],
+    )
 }
 
-fn build<Value: IValue>(witnesses: &[AuthorizationWitness]) -> FinalizedContext<Value> {
+fn build<Value: IValue>(
+    scheme: LeafScheme,
+    witnesses: &[AuthorizationWitness],
+) -> FinalizedContext<Value> {
     let mut context = Context::<Value>::new();
     let mut list_entries = Vec::new();
     for witness in witnesses {
+        assert_eq!(witness.scheme, scheme, "a leaf verifies one scheme");
         let wires = witness.guess(&mut context);
-        verify_signature_of_key(&mut context, &wires);
+        verify_signature_of_key(&mut context, scheme, &wires);
         list_entries.extend_from_slice(&wires.tx_hash);
         list_entries.extend_from_slice(&wires.key_hash);
     }
@@ -148,25 +205,33 @@ fn build<Value: IValue>(witnesses: &[AuthorizationWitness]) -> FinalizedContext<
     context.finalize(false)
 }
 
-/// Constrains the key of `wires` to have its key hash, and its signature to verify on its
-/// transaction hash under [`TX_AUTHORIZATION_CONTEXT`].
+/// Constrains the key of `wires`, of `scheme`, to have its key hash, and its signature to verify
+/// on its transaction hash under [`TX_AUTHORIZATION_CONTEXT`].
 fn verify_signature_of_key<Value: IValue>(
     context: &mut Context<Value>,
+    scheme: LeafScheme,
     wires: &AuthorizationWires,
 ) {
-    let scheme_tag = constant_bytes(context, &SignatureScheme::SlhBlake2s128s.encode());
+    let scheme_tag = constant_bytes(context, &scheme.scheme().encode());
     let encoded_key: Vec<Byte> = chain!(&scheme_tag, &wires.public_key).copied().collect();
     let hash_of_key = ledger_hash(context, ADDRESS_TAG, &encoded_key);
     let key_hash_words = words_from_bytes(context, &wires.key_hash);
     assert_equal_words(context, &hash_of_key.0, &key_hash_words);
 
-    let key = KeyWords::from_bytes(context, &wires.public_key, WordOrder::LittleEndian);
+    let key = KeyWords::from_bytes(context, &wires.public_key, scheme.word_order());
     // FIPS 205 Section 10.2's framing of a pure signature's message, before the message itself.
     let message_prefix = pure_message(TX_AUTHORIZATION_CONTEXT, &[])
         .expect("the transaction context is under 256 bytes");
     let message_prefix = constant_bytes(context, &message_prefix);
     let message: Vec<Byte> = chain!(&message_prefix, &wires.tx_hash).copied().collect();
-    verify_blake2s_signature(context, &SMALL_128, &key, &wires.signature, &message);
+    match scheme {
+        LeafScheme::SlhBlake2s128s => {
+            verify_blake2s_signature(context, &SMALL_128, &key, &wires.signature, &message);
+        }
+        LeafScheme::SlhDsaSha2_128s => {
+            verify_sha2_128s_signature(context, &key, &wires.signature, &message);
+        }
+    }
 }
 
 #[cfg(test)]

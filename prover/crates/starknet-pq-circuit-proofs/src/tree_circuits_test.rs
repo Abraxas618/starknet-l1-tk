@@ -229,6 +229,74 @@ fn test_the_insecure_test_folds_take_these_rows_to_verify_two_proofs() {
     );
 }
 
+/// The targets of the standard SHA2 leaf: 65 signatures, the most a 2^22-row `sha256_rounds`
+/// trace holds (`test_each_sha2_signature_adds_the_same_rows`).
+const STANDARD_SHA2_LEAF_TARGET_SIZES: ComponentSizes = ComponentSizes {
+    eq: 1 << 17,
+    qm31_ops: 1 << 24,
+    m31_to_u32: 1 << 19,
+    triple_xor: 1 << 11,
+    blake_g_gate: 1 << 14,
+    u32_add: 1 << 21,
+    sha256_schedule: 1 << 21,
+    sha256_rounds: 1 << 22,
+};
+
+/// The targets of the insecure test format's SHA2 leaf: one signature.
+const INSECURE_SHA2_LEAF_TARGET_SIZES: ComponentSizes = ComponentSizes {
+    eq: 1 << 11,
+    qm31_ops: 1 << 18,
+    m31_to_u32: 1 << 13,
+    triple_xor: 1 << 5,
+    blake_g_gate: 1 << 8,
+    u32_add: 1 << 15,
+    sha256_schedule: 1 << 15,
+    sha256_rounds: 1 << 16,
+};
+
+#[test]
+fn test_the_standard_fold_takes_these_rows_to_verify_two_sha2_leaf_proofs() {
+    // What a leaf fold of two SHA2 leaf proofs takes at the standard FRI config: a SHA2 leaf
+    // proof has about 1,700 columns to the BLAKE leaf's 300, so it costs the fold more.
+    let config = AuthorizationProofConfig::standard();
+    let circuit_config = circuit_config_of(&STANDARD_SHA2_LEAF_TARGET_SIZES, config.fri_params);
+    assert_eq!(
+        raw_component_sizes(&fold_shape(&shared_config(circuit_config))),
+        // Under 2^23 G-gate rows, so the folds' trace stays 2^23; the shared fold layout
+        // grows to hold it, `qm31_ops` on 2^23 and `eq` on 2^20 (section 4 of
+        // `docs/agents/SHA2_PROVING_DESIGN.md`).
+        ComponentSizes {
+            eq: 547_302,
+            qm31_ops: 7_437_587,
+            m31_to_u32: 1_475_402,
+            triple_xor: 789_344,
+            blake_g_gate: 7_893_440,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
+        }
+    );
+}
+
+#[test]
+fn test_the_insecure_test_fold_takes_these_rows_to_verify_two_sha2_leaf_proofs() {
+    let config = ProofFormat::InsecureTest.config();
+    let circuit_config = circuit_config_of(&INSECURE_SHA2_LEAF_TARGET_SIZES, config.fri_params);
+    assert_eq!(
+        raw_component_sizes(&fold_shape(&shared_config(circuit_config))),
+        ComponentSizes {
+            eq: 23_876,
+            qm31_ops: 356_409,
+            m31_to_u32: 47_720,
+            triple_xor: 25_408,
+            blake_g_gate: 254_080,
+            u32_add: 0,
+            sha256_schedule: 0,
+            sha256_rounds: 0,
+        }
+    );
+}
+
 #[test]
 fn test_leaves_that_break_their_invariant_or_the_prover_does_not_build_are_refused() {
     // Each is refused before any circuit is built.
