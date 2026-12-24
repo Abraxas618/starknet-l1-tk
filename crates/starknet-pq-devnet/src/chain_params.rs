@@ -80,8 +80,8 @@ pub const RECOVERY_KEY_TAG: DomainTag = DomainTag::new("SNPQ/DEVNET-RECOVERY-KEY
 // What a devnet node chooses for itself, which other nodes need not share: in the order of
 // the fields of `NodeConfig`, then of `ProducerConfig`.
 
-/// At least six gas per encoded byte bounds a signed block's transactions at 75 MB.
-/// The 256 MiB held for pending blocks fits three such blocks. A larger sync can
+/// At seven or more gas per encoded byte, a block carries under 64.3 MB of transactions.
+/// The 256 MiB held for pending blocks fits four such blocks. A larger sync can
 /// lose its deepest pending blocks first (design §4.5 step 8).
 const HELD_MAX_BYTES: usize = 1 << 28;
 /// The most the pool holds: 10,000 transactions, and 128 MiB of them.

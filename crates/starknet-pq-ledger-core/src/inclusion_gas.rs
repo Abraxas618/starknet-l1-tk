@@ -7,7 +7,7 @@ use crate::{
 };
 
 const BODY_BYTE_GAS: GasAmount = GasAmount(16);
-const SIGNATURE_BYTE: GasAmount = GasAmount(1);
+const SIGNATURE_BYTE: GasAmount = GasAmount(2);
 const SENDER_UPDATE: GasAmount = GasAmount(1_000);
 const POLICY_READ: GasAmount = GasAmount(500);
 pub(crate) const WATCHER_READ: GasAmount = GasAmount(4_000);

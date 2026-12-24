@@ -42,12 +42,12 @@ const preview: TransferPreview = {
   signersPending: false, newAccountGas: 0,
   waits: false,
   bodyBytes: 109,
-  gas: 52_660,
-  maxGas: 1_185_660,
+  gas: 60_516,
+  maxGas: 1_193_516,
   totalAmount: "1",
-  maxFee: "1185660",
-  estimatedFee: "52660",
-  balanceAfter: "999841242",
+  maxFee: "1193516",
+  estimatedFee: "60516",
+  balanceAfter: "999833386",
 };
 const signed: SignedTransfer = {
   hash: "0x" + "cd".repeat(32),
@@ -168,7 +168,7 @@ describe("SendSheet", () => {
 
   it("reviews and signs the exact chosen price, including the network maximum", async () => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({
-      ...preview, estimatedFee: "526600", maxFee: "11856600",
+      ...preview, estimatedFee: "605160", maxFee: "11935160",
     });
     const signAction = vi.fn<SignerClient["signAction"]>().mockResolvedValue(signed);
     const onSent = renderSheet({ previewAction, signAction }, node());
@@ -180,7 +180,7 @@ describe("SendSheet", () => {
     expect(price()).toHaveProperty("value", maximum);
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     await screen.findByText("0.00000000000000001 STRK");
-    expect(screen.getByText("Estimated fee").nextElementSibling?.textContent).toBe("0.0000000000005266 STRK");
+    expect(screen.getByText("Estimated fee").nextElementSibling?.textContent).toBe("0.00000000000060516 STRK");
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
     expect(previewAction.mock.calls.map(([, action]) => action.price)).toEqual(["10", "10"]);
@@ -230,9 +230,9 @@ describe("SendSheet", () => {
   it("shows the gas, estimate and maximum fee of the payment", async () => {
     renderSheet({ previewAction: vi.fn<SignerClient["previewAction"]>().mockResolvedValue(preview) }, node());
     fillAndReview();
-    await screen.findByText("52,660");
-    expect(screen.getByText("0.00000000000005266 STRK")).toBeDefined();
-    expect(screen.getByText("0.00000000000118566 STRK")).toBeDefined();
+    await screen.findByText("60,516");
+    expect(screen.getByText("0.000000000000060516 STRK")).toBeDefined();
+    expect(screen.getByText("0.000000000001193516 STRK")).toBeDefined();
   });
 
   it("prices and signs the metadata typed, in lower case, and shows it in the review", async () => {
@@ -761,8 +761,8 @@ describe("SendSheet on an account with a guardian", () => {
   });
 
   it.each([
-    { room: "exactly the fee", left: 52_660n, shown: "0 STRK", fits: true },
-    { room: "one base unit less than the fee", left: 52_659n, shown: "Not enough", fits: false },
+    { room: "exactly the fee", left: 60_516n, shown: "0 STRK", fits: true },
+    { room: "one base unit less than the fee", left: 60_515n, shown: "Not enough", fits: false },
   ])("with $room left under the delayed fee cap, confirming a transfer that waits is allowed: $fits", async ({ left, shown, fits }) => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({ ...preview, waits: true });
     const waitingFees = (BigInt(guardedPolicy.delayed_fee_cap) - left).toString();
@@ -770,12 +770,12 @@ describe("SendSheet on an account with a guardian", () => {
     fillAndReview();
     expect((await screen.findByText("Left under delayed fee cap")).nextElementSibling?.textContent).toBe(shown);
     expect(screen.getByRole("button", { name: "Sign with both keys" })).toHaveProperty("disabled", !fits);
-    expect(screen.queryAllByText(/delayed fee cap leaves 0\.000000000000052659 STRK/)).toHaveLength(fits ? 0 : 1);
+    expect(screen.queryAllByText(/delayed fee cap leaves 0\.000000000000060515 STRK/)).toHaveLength(fits ? 0 : 1);
   });
 
   it.each([
-    { left: 52_660n, advice: 1 },
-    { left: 52_659n, advice: 0 },
+    { left: 60_516n, advice: 1 },
+    { left: 60_515n, advice: 0 },
   ])("advises funding the account before release only when the transfer can be sent: $left left", async ({ left, advice }) => {
     const previewAction = vi.fn<SignerClient["previewAction"]>().mockResolvedValue({
       ...preview, waits: true, balanceAfter: (BigInt(preview.totalAmount) - 1n).toString(),

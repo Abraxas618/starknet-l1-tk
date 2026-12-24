@@ -393,9 +393,9 @@ release (policy reads, credits) is in no number.
 ### 2.5 What bounds the queue
 
 - **Gas.** With one BLAKE2s-128s signature, no metadata and no watchers,
-  a delayed request costs 100,892 gas for zero recipients or 137,660
+  a delayed request costs 108,748 gas for zero recipients or 145,516
   for one existing recipient. With 450,000,000 gas and 4,096 slots, a
-  block can queue 4,096 empty requests or 3,268 one-recipient requests.
+  block can queue 4,096 empty requests or 3,092 one-recipient requests.
 - **Schedule.** The longest transfer row waits one week. A watcher can extend
   the deadline to at most two weeks after the original request, even across
   multiple increases. Rows that are already due can wait longer for the release
@@ -696,7 +696,7 @@ body and network. Check byte lengths, triplet and scheme tags, malformed list
 counts, ordering, distinct keys and all signature bytes. [Inclusion gas](GAS_PRICING.md#inclusion-gas)
 depends on the body, the committed keys and the state at execution. A transfer
 with one BLAKE2s-128s signer, one existing recipient, no watchers and no
-metadata costs 52,660 gas immediately or 137,660 when queued. A missing
+metadata costs 60,516 gas immediately or 145,516 when queued. A missing
 recipient adds 1,000,000 in either case.
 
 ### 5.2 Node and wallet

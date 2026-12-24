@@ -1244,7 +1244,7 @@ async fn a_transfer_with_metadata_is_included_and_read_back_with_it() {
     // and policy read (1,500), the recipient credit (1,000) and one new account.
     assert_eq!(
         block["gas_used"],
-        json!((48_384 + 143 * 16 + 1_500 + 1_000 + 1_000_000).to_string())
+        json!((56_240 + 143 * 16 + 1_500 + 1_000 + 1_000_000).to_string())
     );
 
     api_server.stop().await;

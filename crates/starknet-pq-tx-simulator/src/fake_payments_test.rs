@@ -12,10 +12,10 @@ use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, FundedAccounts, SeedSource, WORKER_BALANCE,
 };
 
-// BLAKE2s-128s verification (40,000) and signature bytes (7,856), plus
+// BLAKE2s-128s verification (40,000) and 7,856 signature bytes at 2 gas each, plus
 // 16 gas per byte for the body (109), role counts (2) and tagged key (33).
 // The sender update, policy read and recipient credit add 1,000 + 500 + 1,000.
-const PINNED_GAS: u64 = 52_660;
+const PINNED_GAS: u64 = 60_516;
 
 fn default_payments(accounts: Arc<FundedAccounts>, range: Range<usize>, seed: u64) -> FakePayments {
     let mut payments = FakePayments::new(seed, DEFAULT_FEE_PARAMS.min_price(), false);
@@ -64,12 +64,12 @@ fn the_same_seed_account_and_nonce_give_the_same_payment() {
 fn each_workload_accepts_its_highest_affordable_price_and_rejects_higher_bids() {
     let scheme = SignatureScheme::SlhBlake2s128s;
     // The maximum for a payment includes delay, watcher reads and a new record.
-    let single = 1_185_660;
-    let guarded = 1_258_544;
-    let setup = 1_297_020;
-    let recovery_setup = 1_303_212;
-    let guardian_only_recovery = 1_327_712;
-    let sha2_128f_extra_gas = 104_232;
+    let single = 1_193_516;
+    let guarded = 1_274_256;
+    let setup = 1_304_876;
+    let recovery_setup = 1_311_068;
+    let guardian_only_recovery = 1_335_568;
+    let sha2_128f_extra_gas = 113_464;
     for (index, guardian, gas, principal) in [
         (0, None, single, MAX_PAYMENT_AMOUNT),
         (1, Some(scheme), setup + guarded, MAX_PAYMENT_AMOUNT),

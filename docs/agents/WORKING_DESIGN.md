@@ -2227,10 +2227,11 @@ The header's `gas_used` sums the gas consumed by the included transactions (item
 By default, a block allows 4,096 transactions and 450,000,000 inclusion gas. Releases have
 their own 450,000,000 gas budget and consume no transaction slots (item 30).
 
-Each signature costs at least 48,384 gas including its key and signature
-bytes. At most 9,300 signatures fit, below the prover's 16,384 per range.
-Every signed transaction costs at least six gas per encoded byte. A block
-therefore carries at most 75 MB of transactions, within the 128 MiB pool.
+Each signature costs at least 56,240 gas including its key and signature
+bytes. At most 8,001 signatures fit, below the prover's 16,384 per range.
+Including verification, each scheme costs at least seven gas per byte of
+key, tag and signature. The body and counts cost 16 gas per byte, so a block
+carries less than 64.3 MB of signed transactions, within the 128 MiB pool.
 Relay sends transaction lists and fetches transactions in batches of 32,
 so the whole block need not fit in one 64 MiB frame.
 

@@ -169,7 +169,7 @@ describe("the signer in WebAssembly", () => {
     expect(view).toMatchObject({ hash: signed.hash, metadata, signaturesVerify: true, bodyBytes: 141 });
     // It costs the gas of its 32 bytes, 16 each, and nothing else.
     const preview = JSON.parse(previewPayment(key, { ...request, metadata }, [], "1000000"));
-    expect(preview).toMatchObject({ bodyBytes: 141, gas: 52_660 + 32 * 16 });
+    expect(preview).toMatchObject({ bodyBytes: 141, gas: 60_516 + 32 * 16 });
     // What is not 32 bytes of hex is refused before anything is signed.
     expect(() => signPayment(key, { ...request, metadata: metadata.slice(0, -2) })).toThrow(/metadata/);
     key.free();
@@ -221,7 +221,7 @@ describe("the signer in WebAssembly", () => {
     expect(view).toMatchObject({ hash: signed.hash, sender: key.address, nonce: 4, transfers, signaturesVerify: true });
     // Two more credits and one new recipient account.
     const preview = JSON.parse(previewPayment(key, request, [first], "1000000"));
-    expect(preview.gas).toBe(52_660 + 2 * 1_000 + 96 * 16 + 1_000_000);
+    expect(preview.gas).toBe(60_516 + 2 * 1_000 + 96 * 16 + 1_000_000);
     expect(preview.totalAmount).toBe("1023");
     key.free();
   });
@@ -234,20 +234,20 @@ describe("the signer in WebAssembly", () => {
       // Account 450 starts with no transfer delay.
       waits: false,
       bodyBytes: 109,
-      gas: 52_660,
+      gas: 60_516,
       newAccountGas: 0,
-      maxGas: 52_660 + 1_000_000 + 85_000 + 48_000,
+      maxGas: 60_516 + 1_000_000 + 85_000 + 48_000,
       totalAmount: "1000",
-      maxFee: "2371320",
-      estimatedFee: "105320",
-      balanceAfter: "893680",
+      maxFee: "2387032",
+      estimatedFee: "121032",
+      balanceAfter: "877968",
     });
     const creating = JSON.parse(previewPayment(key, request, [recipient], "1000000"));
-    expect(creating.gas).toBe(1_052_660);
-    expect(creating.estimatedFee).toBe("2105320");
+    expect(creating.gas).toBe(1_060_516);
+    expect(creating.estimatedFee).toBe("2121032");
     expect(creating.balanceAfter).toBeNull();
     const first = JSON.parse(previewPayment(key, { ...request, nonce: 0 }, [], "1000000"));
-    expect(first).toMatchObject({ bodyBytes: 109, gas: 52_660, maxGas: 1_185_660 });
+    expect(first).toMatchObject({ bodyBytes: 109, gas: 60_516, maxGas: 1_193_516 });
     key.free();
   });
 
@@ -333,15 +333,15 @@ describe("the signer in WebAssembly", () => {
       }))).gas;
     const paysNow = gas({ waits: false, balance: "1000000" });
     // One owner and one guardian signature, including a guardian policy read.
-    expect(paysNow).toBe(101_544);
+    expect(paysNow).toBe(117_256);
     const waits = gas({ waits: true, balance: "1000000" });
     // Its queue entry and one existing recipient.
     expect(waits).toBe(paysNow + 85_000);
     expect(gas({ balance: "1000000" })).toBe(paysNow);
     // Three owner keys and two guardian keys: three signatures more than one of each.
     const counted = { waits: false, balance: "1000000", numOwnerSignatures: 3, numGuardianSignatures: 2 };
-    expect(gas(counted)).toBe(paysNow + 3 * 48_384);
-    expect(gas({ ...counted, numOwnerSignatures: 12, numGuardianSignatures: 6 })).toBe(paysNow + 16 * 48_384);
+    expect(gas(counted)).toBe(paysNow + 3 * 56_240);
+    expect(gas({ ...counted, numOwnerSignatures: 12, numGuardianSignatures: 6 })).toBe(paysNow + 16 * 56_240);
     expect(() => gas({ ...counted, numOwnerSignatures: 13 })).toThrow("13 owner signatures: a list that signs holds 1 to 12");
     expect(() => gas({ ...counted, numGuardianSignatures: 7 })).toThrow("7 guardian signatures: a list that signs holds 1 to 6");
     const policy = JSON.parse(odd.setupChange());
@@ -382,7 +382,7 @@ describe("the signer in WebAssembly", () => {
 
   it("gives the gas limits of starknet-pq-ledger-core", () => {
     expect(signer.blockGasLimit()).toBe(450_000_000n);
-    expect(signer.maxTxGas()).toBe(19_460_896n);
+    expect(signer.maxTxGas()).toBe(19_768_480n);
   });
 
   it("makes the account of a seed the browser drew, as the native build does", () => {

@@ -315,11 +315,11 @@ fn test_a_request_carries_the_metadata_it_names_and_none_otherwise() {
     // It costs the gas of its 32 bytes, at 16 a byte, and nothing else.
     let preview = preview_transfer(sender(), &body, &[], 1_000_000).unwrap();
     assert_eq!(preview.body_bytes, 141);
-    assert_eq!(preview.gas, 48_384 + 143 * 16 + 1_500 + 1_000);
-    assert_eq!(preview.gas, 53_172);
-    assert_eq!(preview.max_gas, 53_172 + 1_000_000 + 85_000 + 48_000);
+    assert_eq!(preview.gas, 56_240 + 143 * 16 + 1_500 + 1_000);
+    assert_eq!(preview.gas, 61_028);
+    assert_eq!(preview.max_gas, 61_028 + 1_000_000 + 85_000 + 48_000);
     assert_eq!(preview.total_amount, "250000");
-    assert_eq!(preview.estimated_fee, "106344");
+    assert_eq!(preview.estimated_fee, "122056");
 
     // It is signed with the rest of the body, and the node reads it back.
     let account = slh_sha2_account();
@@ -428,19 +428,19 @@ fn test_prices_a_later_payment_as_the_node_does() {
     let body = body(LATER_NONCE, &[(2, "250000")]);
     let preview = preview_transfer(sender(), &body, &[], 1_000_000).unwrap();
     assert_eq!(preview.body_bytes, 109);
-    assert_eq!(preview.gas, 48_384 + 111 * 16 + 1_500 + 1_000);
-    assert_eq!(preview.gas, 52_660);
-    assert_eq!(preview.max_gas, 52_660 + 1_000_000 + 85_000 + 48_000);
+    assert_eq!(preview.gas, 56_240 + 111 * 16 + 1_500 + 1_000);
+    assert_eq!(preview.gas, 60_516);
+    assert_eq!(preview.max_gas, 60_516 + 1_000_000 + 85_000 + 48_000);
     assert_eq!(preview.total_amount, "250000");
-    assert_eq!(preview.estimated_fee, "105320");
-    assert_eq!(preview.balance_after.as_deref(), Some("644680"));
+    assert_eq!(preview.estimated_fee, "121032");
+    assert_eq!(preview.balance_after.as_deref(), Some("628968"));
 
     let creating = preview_transfer(sender(), &body, &[address(2)], 1_000_000).unwrap();
-    assert_eq!(preview.max_fee, "2371320");
-    assert_eq!(creating.gas, 1_052_660);
+    assert_eq!(preview.max_fee, "2387032");
+    assert_eq!(creating.gas, 1_060_516);
     assert_eq!(creating.new_account_gas, 1_000_000);
-    assert_eq!(creating.max_gas, 1_185_660);
-    assert_eq!(creating.estimated_fee, "2105320");
+    assert_eq!(creating.max_gas, 1_193_516);
+    assert_eq!(creating.estimated_fee, "2121032");
 }
 
 #[test]
@@ -448,16 +448,16 @@ fn test_prices_the_first_payment_at_the_regular_rate() {
     let body = body(0, &[(2, "250000")]);
     let preview = preview_transfer(sender(), &body, &[], 1_000_000).unwrap();
     assert_eq!(preview.body_bytes, 109);
-    assert_eq!(preview.gas, 52_660);
-    assert_eq!(preview.max_gas, 52_660 + 1_000_000 + 85_000 + 48_000);
-    assert_eq!(preview.estimated_fee, "105320");
-    assert_eq!(preview.balance_after.as_deref(), Some("644680"));
+    assert_eq!(preview.gas, 60_516);
+    assert_eq!(preview.max_gas, 60_516 + 1_000_000 + 85_000 + 48_000);
+    assert_eq!(preview.estimated_fee, "121032");
+    assert_eq!(preview.balance_after.as_deref(), Some("628968"));
 }
 
 #[test]
 fn test_charges_a_new_record_once_per_distinct_recipient_the_payment_names() {
     let body = body(LATER_NONCE, &[(2, "1003"), (3, "20")]);
-    let two_transfers = 52_660 + 48 * 16 + 1_000;
+    let two_transfers = 60_516 + 48 * 16 + 1_000;
     let gas = |new_recipients: &[Address]| {
         preview_transfer(sender(), &body, new_recipients, 1_000_000)
             .unwrap()
@@ -483,15 +483,15 @@ fn test_charges_a_new_record_once_per_distinct_recipient_the_payment_names() {
 #[test]
 fn test_preview_checks_the_balance_at_the_estimated_fee() {
     let body = body(LATER_NONCE, &[(2, "250000")]);
-    let short = preview_transfer(sender(), &body, &[], 355_319).unwrap();
+    let short = preview_transfer(sender(), &body, &[], 371_031).unwrap();
     assert_eq!(short.balance_after, None);
-    let exact = preview_transfer(sender(), &body, &[], 355_320).unwrap();
+    let exact = preview_transfer(sender(), &body, &[], 371_032).unwrap();
     assert_eq!(exact.balance_after.as_deref(), Some("0"));
 }
 
 #[test]
 fn test_refuses_a_payment_whose_amount_and_fee_do_not_fit_a_u128() {
-    // The amount and the estimated fee of 105,320 each fit. Their sum overflows.
+    // The amount and the estimated fee of 121,032 each fit. Their sum overflows.
     let amount = (u128::MAX - 100_000).to_string();
     let body = body(LATER_NONCE, &[(2, &amount)]);
     assert_eq!(
@@ -672,9 +672,9 @@ fn test_counts_the_guardian_s_signature_beside_the_owner_s() {
     };
     assert_eq!(
         gas_of(SigningMode::Both),
-        gas_of(SigningMode::Owner) + 48_384 + 500
+        gas_of(SigningMode::Owner) + 56_240 + 500
     );
-    assert_eq!(gas_of(SigningMode::Both), 101_544);
+    assert_eq!(gas_of(SigningMode::Both), 117_256);
 }
 
 #[test]
@@ -695,19 +695,19 @@ fn test_prices_each_signature_the_context_counts_in_the_lists_the_mode_names() {
     let max_gas =
         |mode, num_owners, num_guardians| preview(mode, num_owners, num_guardians).unwrap().max_gas;
     let one = gas(SigningMode::Owner, 1, 1);
-    assert_eq!(gas(SigningMode::Both, 3, 2), one + 4 * 48_384 + 500);
-    assert_eq!(gas(SigningMode::Guardian, 1, 6), one + 5 * 48_384 + 500);
+    assert_eq!(gas(SigningMode::Both, 3, 2), one + 4 * 56_240 + 500);
+    assert_eq!(gas(SigningMode::Guardian, 1, 6), one + 5 * 56_240 + 500);
     assert_eq!(
         max_gas(SigningMode::Both, 12, 6),
-        max_gas(SigningMode::Owner, 1, 1) + 17 * 48_384 + 500 + 24_000
+        max_gas(SigningMode::Owner, 1, 1) + 17 * 56_240 + 500 + 24_000
     );
     // A count of a list the mode leaves out is not read, whatever it is.
-    assert_eq!(gas(SigningMode::Owner, 2, 0), one + 48_384);
-    assert_eq!(gas(SigningMode::Owner, 2, 7), one + 48_384);
+    assert_eq!(gas(SigningMode::Owner, 2, 0), one + 56_240);
+    assert_eq!(gas(SigningMode::Owner, 2, 7), one + 56_240);
     assert_eq!(gas(SigningMode::Guardian, 0, 1), one + 500);
     assert_eq!(gas(SigningMode::Guardian, 13, 1), one + 500);
     // A list the mode names holds one key to its cap.
-    assert_eq!(gas(SigningMode::Owner, 12, 1), one + 11 * 48_384);
+    assert_eq!(gas(SigningMode::Owner, 12, 1), one + 11 * 56_240);
     for (mode, num_owners, num_guardians, role, count) in [
         (SigningMode::Owner, 0, 1, SignerRole::Owner, 0),
         (SigningMode::Both, 13, 1, SignerRole::Owner, 13),
@@ -732,9 +732,9 @@ fn test_preview_prices_the_actual_keys_and_distinct_watchers() {
     };
     let preview =
         |values: &PreviewContext| preview_action(sender(), &body, SigningMode::Owner, values);
-    assert_eq!(preview(&values).unwrap().gas, 155_196);
+    assert_eq!(preview(&values).unwrap().gas, 178_764);
     values.owner_keys[0].scheme_type = SignatureScheme::SlhDsaSha2_128s.tag();
-    assert_eq!(preview(&values).unwrap().gas, 165_196);
+    assert_eq!(preview(&values).unwrap().gas, 188_764);
     values.owner_keys[0] = values.owner_keys[1].clone();
     assert_eq!(
         preview(&values),
@@ -748,9 +748,9 @@ fn test_preview_prices_the_actual_keys_and_distinct_watchers() {
 fn test_preview_limits_watcher_reads_for_each_signing_mode() {
     let body = body(LATER_NONCE, &[(2, "1")]);
     for (mode, cap, gas) in [
-        (SigningMode::Owner, 12, 100_660),
-        (SigningMode::Both, 18, 173_544),
-        (SigningMode::Guardian, 18, 125_160),
+        (SigningMode::Owner, 12, 108_516),
+        (SigningMode::Both, 18, 189_256),
+        (SigningMode::Guardian, 18, 133_016),
     ] {
         let preview = |num_watchers| {
             let values = PreviewContext {
@@ -774,7 +774,7 @@ fn test_preview_needs_all_signing_keys_before_quoting_a_fee() {
         |values: &PreviewContext| preview_action(sender(), &body, SigningMode::Both, values);
     let known = context(&[], 1_000_000);
     // Two BLAKE2s-128s signatures, a queued credit to a new account and 18 reads.
-    assert_eq!(preview(&known).unwrap().max_gas, 1_258_544);
+    assert_eq!(preview(&known).unwrap().max_gas, 1_274_256);
     for role in [SignerRole::Owner, SignerRole::Guardian] {
         let mut pending = known.clone();
         match role {
@@ -1073,7 +1073,7 @@ fn test_prices_a_change_by_the_policy_it_leaves() {
     .unwrap();
     assert_eq!(
         preview.gas,
-        48_384
+        56_240
             + 16 * (u64::try_from(preview.body_bytes).unwrap() + 2)
             + 1_500
             + 1_000_000
@@ -1116,7 +1116,7 @@ fn test_an_alert_prices_the_log_and_history_reads() {
     assert_eq!(preview.gas + 24_000, preview.max_gas);
     assert_eq!(
         preview.gas,
-        48_384 + 16 * (u64::try_from(preview.body_bytes).unwrap() + 2) + 1_500 + 5_000
+        56_240 + 16 * (u64::try_from(preview.body_bytes).unwrap() + 2) + 1_500 + 5_000
     );
     assert_eq!(preview.total_amount, "0");
 }

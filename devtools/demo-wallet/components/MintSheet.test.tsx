@@ -38,12 +38,12 @@ const preview: TransferPreview = {
   signersPending: false, newAccountGas: 0,
   waits: false,
   bodyBytes: 109,
-  gas: 52_660,
-  maxGas: 1_185_660,
+  gas: 60_516,
+  maxGas: 1_193_516,
   totalAmount: "10000000000000000000",
-  maxFee: "1185660",
-  estimatedFee: "52660",
-  balanceAfter: "89999999999999947340",
+  maxFee: "1193516",
+  estimatedFee: "60516",
+  balanceAfter: "89999999999999939484",
 };
 const signed: SignedTransfer = {
   hash: "0x" + "cd".repeat(32),
