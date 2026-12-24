@@ -511,6 +511,32 @@ Contents:
   does. Discovery v5 gives every node a record signed with a secp256k1 key, a classical identity that nothing
   else in a node needs. A post-quantum signature cannot take its place: a record holds 300 bytes, and an SLH-DSA
   signature is 7,856 B at the 128s parameters.)
+- **A library no node uses yet** (`starknet-pq-discovery`), after Bitcoin Core 28.0's address manager. The node
+  still does only what the first bullet says.
+    - *Address.* An IP address and a TCP port, encoded as a tag (1: IPv4, 2: IPv6), the IP's bytes and the port.
+      An IPv4-mapped IPv6 address is the IPv4 address and has no encoding of its own. One module knows what an
+      address is made of, so another format replaces it there.
+    - *Group.* Addresses one party is likely to control: an IPv4 /16, an IPv6 /32, a /36 within
+      `2001:470::/32`, and one group for every address the internet does not route.
+    - *Address policy.* A network on the internet takes the addresses the internet routes and groups them by
+      range. A private network (a devnet on one machine or in one cluster) takes every address that can be
+      dialed, each a group of its own.
+    - *Address book.* A new table (1,024 buckets) of addresses heard of and a tried table (256 buckets) of
+      addresses connected to, of 64 slots a bucket. A hash keyed with a secret of the node places an address:
+      one source group reaches 64 new buckets and one group 8 tried buckets. An address heard from several
+      sources is in up to 8 new buckets. An address not seen for 30 days, or that failed 3 attempts without
+      ever answering, or 10 with its last answer over a week old, gives its slot to another.
+    - *Selection.* A table (either with equal chance), a bucket among those that hold an address, then an
+      address, accepted by a chance that a try in the last 10 minutes divides by 100 and each failed attempt, up
+      to 8, multiplies by 0.66. Each address passed over raises the chance of the next by a fifth, so a book of
+      unlikely addresses still gives one, after a bounded number of tries.
+    - *Test before evict.* An address that answers and whose tried slot is taken waits, with at most 9 others,
+      for the node to dial the occupant. The occupant keeps the slot if it answered in the last 4 hours. If a
+      try of it failed since the address's own last answer and counted against it, the address takes the slot;
+      a try the node gave up on for its own reasons is no test, and neither is a failed one from before that
+      answer, which may be the first of a time the node was offline. (Bitcoin Core takes any try of the last 4
+      hours that got no answer as the test.) If it was not tested, the address takes the slot untested once its own last answer is
+      over 40 minutes old.
 
 ### 1.2 What is ours
 

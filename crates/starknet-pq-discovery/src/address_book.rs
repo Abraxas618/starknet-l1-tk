@@ -17,6 +17,16 @@
 //! An address reported by several sources is held in up to [`MAX_NEW_BUCKETS_PER_ADDRESS`]
 //! new buckets. Times are seconds since the Unix epoch, and the book takes the `now` of each
 //! call to be no earlier than that of the call before.
+//!
+//! A connection that works moves an address to the tried table. When its slot there is taken,
+//! the occupant is to be tested before it is evicted: the book remembers the newcomer
+//! ([`AddressBook::mark_good`]), the node dials the occupant
+//! ([`AddressBook::select_tried_collision`]), and [`AddressBook::resolve_collisions`] keeps the
+//! occupant if it answered in the last 4 hours, replaces it if a try of it failed and counted
+//! against it since the newcomer answered, and otherwise replaces it untested once the newcomer's own last answer is over 40
+//! minutes old.
+//!
+//! The book draws no randomness of its own: its caller passes uniformly random numbers.
 
 use std::collections::HashMap;
 use std::mem;
@@ -58,6 +68,21 @@ const MAX_ATTEMPTS_WITHOUT_SUCCESS: u32 = 3;
 /// than [`MIN_FAIL_SECS`] ago.
 const MAX_FAILURES: u32 = 10;
 const MIN_FAIL_SECS: u64 = 7 * DAY_SECS;
+/// The most addresses that wait for the occupant of their tried slot to be tested.
+const MAX_TRIED_COLLISIONS: usize = 10;
+/// An occupant of a tried slot whose last recorded answer is within this time keeps its slot.
+const REPLACEMENT_SECS: u64 = 4 * HOUR_SECS;
+/// How long an address waits for the occupant of its tried slot to be tested before it takes
+/// the slot untested.
+const TEST_WINDOW_SECS: u64 = 40 * 60;
+/// An address tried within this time is a hundred times less likely to be selected.
+const RECENT_ATTEMPT_SECS: u64 = 10 * 60;
+/// The failed attempts that lower the chance of selection: each multiplies it by 0.66, and
+/// those past this many no longer do.
+const MAX_ATTEMPTS_THAT_LOWER_CHANCE: u32 = 8;
+/// Certainty, as a chance of selection: chances are in units of 2^-30, since production code
+/// has no floating point.
+const CHANCE_ONE: u128 = 1 << 30;
 /// The age given to a report whose last-seen time is not believed.
 const UNBELIEVED_REPORT_AGE_SECS: u64 = 5 * DAY_SECS;
 /// Room for the longest preimage of a placement hash: the key, then two groups of at most 20
@@ -97,8 +122,20 @@ pub enum GoodOutcome {
     /// The address was in the tried table already.
     AlreadyTried,
     /// The address's slot in the tried table holds `occupant`, so the address stays in the
-    /// new table.
+    /// new table. The book remembers it for [`AddressBook::resolve_collisions`], unless
+    /// it already remembers as many as it holds.
     TriedSlotTaken { occupant: PeerAddress },
+}
+
+/// The tables [`AddressBook::select`] take an address from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectFrom {
+    /// The new table alone. Its addresses are those the node heard of, and those that
+    /// answered and have no slot of the tried table: one that waits for a slot, and one that
+    /// gave its slot to another.
+    NewTable,
+    /// Either table, with equal chance when both hold addresses.
+    EitherTable,
 }
 
 /// How an attempt to connect to an address ended, for [`AddressBook::mark_attempt`].
@@ -123,9 +160,16 @@ pub struct AddressBook {
     /// bucket.
     tried_slots: Vec<Option<PeerAddress>>,
     num_tried: usize,
-    /// When [`Self::mark_good`] was last called, for any address. `None` before the first
-    /// call.
+    /// When an address last counted as having answered: the last call of
+    /// [`Self::mark_good`], for any address, or the last time
+    /// [`Self::resolve_collisions`] gave a waiting address its slot. `None` before the first.
+    /// A failed attempt counts once between two such times.
     last_good: Option<u64>,
+    /// Addresses of the new table that a connection worked to and whose tried slot is taken:
+    /// at most [`MAX_TRIED_COLLISIONS`], each once. One no longer waits when it leaves the new
+    /// table, for the tried table or for good, or when [`Self::resolve_collisions`] finds that
+    /// the occupant of its slot answered.
+    tried_collisions: Vec<PeerAddress>,
 }
 
 impl AddressBook {
@@ -139,6 +183,7 @@ impl AddressBook {
             tried_slots: vec![None; NUM_TRIED_BUCKETS * BUCKET_SLOTS],
             num_tried: 0,
             last_good: None,
+            tried_collisions: Vec::new(),
         }
     }
 
@@ -249,6 +294,7 @@ impl AddressBook {
         self.entries
             .entry(address)
             .or_insert(Entry {
+                source,
                 last_seen: aged_last_seen,
                 last_try: None,
                 last_counted_attempt: None,
@@ -263,46 +309,37 @@ impl AddressBook {
     }
 
     /// Records that a connection to `address` worked at `now`: its failed attempts are
-    /// forgotten, and it moves to the tried table if its slot there is free.
+    /// forgotten, and it moves to the tried table if its slot there is free. If the slot is
+    /// taken the occupant stays until it is tested (see [`Self::resolve_collisions`]).
     pub fn mark_good(&mut self, address: PeerAddress, now: u64) -> GoodOutcome {
         self.last_good = Some(now);
         let Some(entry) = self.entries.get_mut(&address) else {
             return GoodOutcome::Unknown;
         };
-        entry.last_success = Some(now);
-        entry.last_try = Some(now);
-        entry.num_attempts = 0;
-        // The last-seen time stays: an address a node is connected to would otherwise show
-        // in what the node tells its peers.
+        entry.record_success(now);
         if entry.placement == Placement::Tried {
             return GoodOutcome::AlreadyTried;
         }
         let tried_slot_index = self.tried_slot_index(address);
         if let Some(occupant) = self.tried_slots[tried_slot_index] {
+            if self.tried_collisions.len() < MAX_TRIED_COLLISIONS
+                && !self.tried_collisions.contains(&address)
+            {
+                self.tried_collisions.push(address);
+            }
             return GoodOutcome::TriedSlotTaken { occupant };
         }
-        let entry = self
-            .entries
-            .get_mut(&address)
-            .expect("the address was found above");
-        let Placement::New { slot_indexes } = mem::replace(&mut entry.placement, Placement::Tried)
-        else {
-            unreachable!("the placement is not tried, checked above");
-        };
-        for slot_index in slot_indexes {
-            self.new_slots[slot_index] = None;
-        }
-        self.tried_slots[tried_slot_index] = Some(address);
-        self.num_tried += 1;
+        self.move_to_tried(address);
         GoodOutcome::MovedToTried
     }
 
     /// Records that the node tried to connect to `address` at `now`. An attempt that
     /// [`AttemptOutcome::Failed`] counts against the address, unless one already counted
-    /// since a connection to any address last worked: a node that is offline fails every
-    /// dial, which says nothing of the addresses. "Since" compares seconds, and the second of
-    /// that connection is part of it: an attempt counted in that second stands for the later
-    /// ones. An address the book does not hold is
+    /// since an address last counted as having answered ([`Self::mark_good`], or a waiting
+    /// address given its slot by [`Self::resolve_collisions`]): a node that is offline fails
+    /// every dial, which says nothing of the addresses. "Since" compares seconds, and the
+    /// second of that answer is part of it: an attempt counted in that second stands for the
+    /// later ones. An address the book does not hold is
     /// ignored.
     pub fn mark_attempt(&mut self, address: PeerAddress, outcome: AttemptOutcome, now: u64) {
         let last_good = self.last_good;
@@ -324,10 +361,190 @@ impl AddressBook {
         }
     }
 
+    /// An address to dial, from the tables `from` names. `None` if they hold no address.
+    ///
+    /// Within the table, every bucket that holds an address is as likely to be drawn as
+    /// another, whatever it holds. An address met is taken with a chance that a try in the
+    /// last ten minutes divides by 100 and each failed attempt, up to 8, multiplies by 0.66,
+    /// so the addresses taken are not spread as evenly as the draws. `random` gives uniformly
+    /// random numbers; the selection takes a bounded number of them.
+    pub fn select(
+        &self,
+        from: SelectFrom,
+        now: u64,
+        random: &mut impl FnMut() -> u64,
+    ) -> Option<PeerAddress> {
+        let num_new = self.num_new();
+        let from_tried = match from {
+            SelectFrom::NewTable => false,
+            SelectFrom::EitherTable => {
+                self.num_tried > 0 && (num_new == 0 || random().is_multiple_of(2))
+            }
+        };
+        let table = if from_tried {
+            &self.tried_slots
+        } else {
+            &self.new_slots
+        };
+        let occupied_buckets: Vec<&[Option<PeerAddress>; BUCKET_SLOTS]> = table
+            .as_chunks()
+            .0
+            .iter()
+            .filter(|bucket| bucket.iter().any(Option::is_some))
+            .collect();
+        if occupied_buckets.is_empty() {
+            return None;
+        }
+        // Each address passed over makes the next one likelier to be taken, by a fifth, so
+        // that a book of unlikely addresses still gives one.
+        let mut chance_factor = CHANCE_ONE;
+        loop {
+            let bucket = occupied_buckets[pick(random(), occupied_buckets.len())];
+            let first_slot = pick(random(), BUCKET_SLOTS);
+            let address = (0..BUCKET_SLOTS)
+                .find_map(|offset| {
+                    let slot = first_slot
+                        .checked_add(offset)
+                        .expect("a slot and an offset are each below 64");
+                    bucket[slot % BUCKET_SLOTS]
+                })
+                .expect("the bucket is one of those that hold an address");
+            let chance = chance_factor
+                .checked_mul(self.entry(address).selection_chance(now))
+                .expect("a factor below 2^43 times a chance of at most 2^30");
+            // The 30 high bits of the number, in the units of the product of two chances.
+            let draw = u128::from(random() >> 34) << 30;
+            if draw < chance {
+                return Some(address);
+            }
+            chance_factor = chance_factor
+                .checked_mul(6)
+                .expect("the factor stays below 2^43: every draw is below a larger one")
+                / 5;
+        }
+    }
+
+    /// The occupant of a tried slot that an address of the new table waits for, for the node
+    /// to dial as a test, or `None` if no address waits. `random` chooses among those that
+    /// wait.
+    pub fn select_tried_collision(&self, random: u64) -> Option<PeerAddress> {
+        if self.tried_collisions.is_empty() {
+            return None;
+        }
+        let candidate = self.tried_collisions[pick(random, self.tried_collisions.len())];
+        let occupant = self.tried_slots[self.tried_slot_index(candidate)]
+            .expect("no address leaves a tried slot but to the one that waited for it");
+        Some(occupant)
+    }
+
+    /// Settles the addresses that wait for a tried slot, at `now`, by the first of these that
+    /// holds:
+    ///
+    /// 1. The occupant answered within the last 4 hours: it keeps the slot, and the address
+    ///    stays in the new table and no longer waits.
+    /// 2. A try of the occupant failed no earlier than the address's own last answer, and
+    ///    counted against the occupant ([`Self::mark_attempt`]): the address takes the slot.
+    ///    A try that was [`AttemptOutcome::Inconclusive`] is no test. A failed one that came
+    ///    before that answer counts against the occupant and is no test either.
+    /// 3. Otherwise no try tested the occupant since the address answered: the address takes
+    ///    the slot untested once its own last answer, which a renewed connection to it moves,
+    ///    is over 40 minutes old, and waits until then.
+    ///
+    /// An address that takes a slot counts as having answered at `now`, as in Bitcoin Core:
+    /// another address that waits for the same slot then finds an occupant that answered, and
+    /// by rule 1 no longer waits.
+    pub fn resolve_collisions(&mut self, now: u64) {
+        for candidate in mem::take(&mut self.tried_collisions) {
+            // An address settled earlier in this pass may have sent an occupant back to the
+            // slot the candidate held in the new table: the book forgot the candidate.
+            let Some(candidate_entry) = self.entries.get(&candidate) else {
+                continue;
+            };
+            let candidate_last_success = candidate_entry
+                .last_success
+                .expect("an address that waits for a tried slot answered");
+            let occupant = self.tried_slots[self.tried_slot_index(candidate)]
+                .expect("no address leaves a tried slot but to the one that waited for it");
+            let occupant_entry = self.entry(occupant);
+            let occupant_last_success = occupant_entry
+                .last_success
+                .expect("an address in the tried table answered");
+            if secs_since(occupant_last_success, now) < REPLACEMENT_SECS {
+                continue;
+            }
+            // The test is a failed try that counted against the occupant, no earlier than
+            // the candidate's last answer. A try the node gave up on for its own reasons says
+            // nothing of the occupant. A failure from before the candidate answered counts
+            // against the occupant and is still no test: it may be the first of a time the
+            // node was offline. After a counted failure, a later one counts only once an
+            // address answered again, so the last counted one is the one to look at.
+            let occupant_failed_its_test = occupant_entry
+                .last_counted_attempt
+                .is_some_and(|failed| failed >= candidate_last_success);
+            if occupant_failed_its_test
+                || secs_since(candidate_last_success, now) > TEST_WINDOW_SECS
+            {
+                self.replace_in_tried(candidate, now);
+            } else {
+                self.tried_collisions.push(candidate);
+            }
+        }
+    }
+
+    /// Moves `address`, which waited for its slot of the tried table, into it at `now`.
+    fn replace_in_tried(&mut self, address: PeerAddress, now: u64) {
+        self.last_good = Some(now);
+        self.entries
+            .get_mut(&address)
+            .expect("the caller found the address in the book")
+            .record_success(now);
+        self.move_to_tried(address);
+    }
+
+    /// Moves `address` from the new table to its slot of the tried table. An occupant of that
+    /// slot goes back to the new table, to the slot its first source gives it, whose own
+    /// occupant gives way.
+    fn move_to_tried(&mut self, address: PeerAddress) {
+        let tried_slot_index = self.tried_slot_index(address);
+        let entry = self
+            .entries
+            .get_mut(&address)
+            .expect("the caller found the address in the book");
+        let Placement::New { slot_indexes } = mem::replace(&mut entry.placement, Placement::Tried)
+        else {
+            unreachable!("the caller found the address in the new table");
+        };
+        for slot_index in slot_indexes {
+            self.new_slots[slot_index] = None;
+        }
+        if let Some(occupant) = self.tried_slots[tried_slot_index] {
+            let new_slot_index =
+                self.new_slot_index(occupant, self.policy.group(self.entry(occupant).source));
+            self.clear_new_slot(new_slot_index);
+            self.new_slots[new_slot_index] = Some(occupant);
+            self.entries
+                .get_mut(&occupant)
+                .expect("an address in a slot has an entry")
+                .placement = Placement::New {
+                slot_indexes: vec![new_slot_index],
+            };
+            self.num_tried = self
+                .num_tried
+                .checked_sub(1)
+                .expect("an occupant of the tried table is counted");
+        }
+        self.tried_slots[tried_slot_index] = Some(address);
+        self.num_tried = self
+            .num_tried
+            .checked_add(1)
+            .expect("the tried table has 2^14 slots");
+    }
+
+    /// The entry of an address found in a slot or among those that wait for one.
     fn entry(&self, address: PeerAddress) -> &Entry {
         self.entries
             .get(&address)
-            .expect("an address in a slot has an entry")
+            .expect("an address the book places has an entry")
     }
 
     /// Empties a slot of the new table, and forgets its address if that was its last slot.
@@ -345,6 +562,7 @@ impl AddressBook {
         slot_indexes.retain(|held| *held != slot_index);
         if slot_indexes.is_empty() {
             self.entries.remove(&occupant);
+            self.tried_collisions.retain(|waiting| *waiting != occupant);
         }
     }
 
@@ -403,9 +621,22 @@ impl AddressBook {
     }
 }
 
-/// A table dimension as the integer the placement hashes are reduced by.
+/// A count of this module as the integer a hash or a random number is reduced by.
 fn to_u64(count: usize) -> u64 {
-    u64::try_from(count).expect("a table dimension is at most 2^10")
+    u64::try_from(count).expect("a count of this module is at most 2^16")
+}
+
+/// The seconds from `then` to `now`. A clock that went back reads as no time passed: these
+/// are local timers, which decide which address a node dials and keeps, and no state of the
+/// chain.
+const fn secs_since(then: u64, now: u64) -> u64 {
+    now.saturating_sub(then)
+}
+
+/// One of `count` indexes, chosen by the uniformly random `random`. The bias of the
+/// remainder is below 2^-48 for the counts of this module, all at most 2^16.
+fn pick(random: u64, count: usize) -> usize {
+    usize::try_from(random % to_u64(count)).expect("a remainder below a `usize`")
 }
 
 /// Where the book holds an address.
@@ -421,6 +652,8 @@ enum Placement {
 /// What the book knows of one address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
+    /// The peer that first reported the address.
+    source: PeerAddress,
     /// The stored last-seen time: that of a report, or five days before it arrived if its
     /// time was not believed, less the time penalty. Later reports move it in steps of an
     /// hour or a day.
@@ -462,6 +695,31 @@ impl Entry {
                     && self.num_attempts >= MAX_FAILURES
             }
         }
+    }
+
+    /// Records that the address answered at `now`: its failed attempts are forgotten. The
+    /// last-seen time stays: an address a node is connected to would otherwise show in what
+    /// the node tells its peers.
+    const fn record_success(&mut self, now: u64) {
+        self.last_success = Some(now);
+        self.last_try = Some(now);
+        self.num_attempts = 0;
+    }
+
+    /// The chance that a selection that meets the address takes it, in units of 2^-30
+    /// (Bitcoin Core's `GetChance`).
+    fn selection_chance(&self, now: u64) -> u128 {
+        let mut chance = CHANCE_ONE;
+        if self
+            .last_try
+            .is_some_and(|last_try| secs_since(last_try, now) < RECENT_ATTEMPT_SECS)
+        {
+            chance /= 100;
+        }
+        for _ in 0..self.num_attempts.min(MAX_ATTEMPTS_THAT_LOWER_CHANCE) {
+            chance = chance.checked_mul(66).expect("a chance is at most 2^30") / 100;
+        }
+        chance
     }
 
     /// The new buckets that hold the address: none for one in the tried table.

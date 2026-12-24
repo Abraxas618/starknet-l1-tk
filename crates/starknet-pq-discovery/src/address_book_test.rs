@@ -5,9 +5,9 @@ use proptest::prelude::*;
 
 use crate::address_book::{
     AddressBook, AddressReport, AttemptOutcome, BUCKET_SLOTS, DAY_SECS, Entry, GoodOutcome,
-    HORIZON_SECS, HOUR_SECS, MAX_NEW_BUCKETS_PER_ADDRESS, MIN_FAIL_SECS,
-    NEW_BUCKETS_PER_SOURCE_GROUP, NUM_NEW_BUCKETS, NUM_TRIED_BUCKETS, Placement,
-    TRIED_BUCKETS_PER_GROUP,
+    HORIZON_SECS, HOUR_SECS, MAX_NEW_BUCKETS_PER_ADDRESS, MAX_TRIED_COLLISIONS, MIN_FAIL_SECS,
+    NEW_BUCKETS_PER_SOURCE_GROUP, NUM_NEW_BUCKETS, NUM_TRIED_BUCKETS, Placement, REPLACEMENT_SECS,
+    SelectFrom, TEST_WINDOW_SECS, TRIED_BUCKETS_PER_GROUP,
 };
 use crate::address_policy::AddressPolicy;
 use crate::book_key::BookKey;
@@ -19,6 +19,11 @@ const NOW: u64 = 1_800_000_000;
 const GRANTS: u64 = 0;
 /// A `random` that grants no extra bucket.
 const DENIES: u64 = 1;
+
+/// A random number whose 30 high bits are `draw`, the part a selection compares to a chance.
+const fn chance_draw(draw: u64) -> u64 {
+    draw << 34
+}
 
 #[test]
 fn tables_have_bitcoin_core_dimensions() {
@@ -829,6 +834,368 @@ fn another_key_places_an_address_elsewhere() {
     );
 }
 
+#[test]
+fn select_from_empty_book_gives_none() {
+    assert_eq!(
+        book().select(SelectFrom::EitherTable, NOW, &mut draws(&[])),
+        None
+    );
+    assert_eq!(
+        book().select(SelectFrom::NewTable, NOW, &mut draws(&[])),
+        None
+    );
+}
+
+#[test]
+fn select_of_new_addresses_only_passes_over_the_tried_table() {
+    let mut book = book();
+    let peer = in_group(1, 0, 1);
+    assert!(add_from(&mut book, peer, source(1)));
+    assert_eq!(book.mark_good(peer, NOW), GoodOutcome::MovedToTried);
+    assert_eq!(
+        book.select(SelectFrom::NewTable, NOW + HOUR_SECS, &mut draws(&[])),
+        None
+    );
+    // A bucket, a first slot, and a draw against the chance.
+    assert_eq!(
+        book.select(
+            SelectFrom::EitherTable,
+            NOW + HOUR_SECS,
+            &mut draws(&[0, 0, 0])
+        ),
+        Some(peer)
+    );
+}
+
+#[test]
+fn select_takes_the_table_by_its_first_number_when_both_hold_addresses() {
+    let mut book = book();
+    let tried = in_group(1, 0, 1);
+    let new = in_group(2, 0, 1);
+    assert!(add_from(&mut book, tried, source(1)));
+    assert!(add_from(&mut book, new, source(1)));
+    assert_eq!(book.mark_good(tried, NOW), GoodOutcome::MovedToTried);
+    let later = NOW + HOUR_SECS;
+    assert_eq!(
+        book.select(SelectFrom::EitherTable, later, &mut draws(&[0, 0, 0, 0])),
+        Some(tried)
+    );
+    assert_eq!(
+        book.select(SelectFrom::EitherTable, later, &mut draws(&[1, 0, 0, 0])),
+        Some(new)
+    );
+    assert_eq!(
+        book.select(SelectFrom::NewTable, later, &mut draws(&[0, 0, 0])),
+        Some(new)
+    );
+}
+
+#[test]
+fn select_finds_the_address_of_a_bucket_from_any_first_slot() {
+    let mut book = book();
+    let peer = in_group(1, 0, 1);
+    assert!(add_from(&mut book, peer, source(1)));
+    // The address is in slot 46 of its bucket: the search meets it first when it starts
+    // there, and last, after the 63 other slots, when it starts at 47.
+    assert_eq!(new_slot_indexes(&book, peer)[0] % BUCKET_SLOTS, 46);
+    for first_slot in [0, 1, 46, 47, 63] {
+        assert_eq!(
+            book.select(
+                SelectFrom::EitherTable,
+                NOW,
+                &mut draws(&[0, first_slot, 0])
+            ),
+            Some(peer)
+        );
+    }
+}
+
+#[test]
+fn select_takes_an_address_when_the_draw_is_below_its_chance() {
+    let mut book = book();
+    let peer = in_group(1, 0, 1);
+    assert!(add_from(&mut book, peer, source(1)));
+    book.mark_attempt(peer, AttemptOutcome::Failed, NOW);
+    // One failed attempt, over ten minutes ago: a chance of 0.66, 708,669,603 in 2^30.
+    let later = NOW + HOUR_SECS;
+    assert_eq!(
+        book.select(
+            SelectFrom::EitherTable,
+            later,
+            &mut draws(&[0, 0, chance_draw(708_669_602)])
+        ),
+        Some(peer)
+    );
+    // Passed over at its chance, and taken the next time, when the chance is a fifth more.
+    let numbers = [
+        0,
+        0,
+        chance_draw(708_669_603),
+        0,
+        0,
+        chance_draw(850_403_522),
+    ];
+    let mut num_drawn = 0;
+    let selected = book.select(SelectFrom::EitherTable, later, &mut || {
+        num_drawn += 1;
+        numbers[num_drawn - 1]
+    });
+    assert_eq!(selected, Some(peer));
+    assert_eq!(num_drawn, 6);
+}
+
+/// The least likely address, tried a moment ago after more failures than lower its chance, is
+/// still given after a bounded number of draws, however high every draw is.
+#[test]
+fn select_gives_the_least_likely_address_within_a_bound() {
+    let mut book = book();
+    let peer = in_group(1, 0, 1);
+    assert!(add_from(&mut book, peer, source(1)));
+    book.entries.get_mut(&peer).unwrap().num_attempts = 100;
+    book.entries.get_mut(&peer).unwrap().last_try = Some(NOW);
+    let mut num_draws = 0;
+    let selected = book.select(SelectFrom::EitherTable, NOW, &mut || {
+        assert!(num_draws < 135, "the selection drew a 136th number");
+        num_draws += 1;
+        u64::MAX
+    });
+    assert_eq!(selected, Some(peer));
+    // Three numbers each of the 45 times the one address is met: the chance grows by a fifth
+    // 44 times.
+    assert_eq!(num_draws, 135);
+}
+
+#[test]
+fn selection_chance_falls_by_a_third_with_each_of_eight_failed_attempts() {
+    let mut entry = fresh_entry();
+    let chances = [
+        1_073_741_824,
+        708_669_603,
+        467_721_937,
+        308_696_478,
+        203_739_675,
+        134_468_185,
+        88_749_002,
+        58_574_341,
+        38_659_065,
+        38_659_065,
+    ];
+    for (num_attempts, chance) in (0..).zip(chances) {
+        entry.num_attempts = num_attempts;
+        assert_eq!(
+            entry.selection_chance(NOW),
+            chance,
+            "{num_attempts} attempts"
+        );
+    }
+}
+
+#[test]
+fn selection_chance_is_a_hundredth_within_ten_minutes_of_a_try() {
+    let mut entry = fresh_entry();
+    entry.last_try = Some(NOW - 599);
+    assert_eq!(entry.selection_chance(NOW), 10_737_418);
+    entry.last_try = Some(NOW - 600);
+    assert_eq!(entry.selection_chance(NOW), 1_073_741_824);
+}
+
+#[test]
+fn mark_good_remembers_once_an_address_whose_tried_slot_is_taken() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    assert_eq!(
+        book.mark_good(newcomer, NOW + 2),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    assert_waiting(&book, occupant, newcomer);
+    assert_eq!(book.select_tried_collision(0), Some(occupant));
+    assert_eq!(book.select_tried_collision(u64::MAX), Some(occupant));
+}
+
+#[test]
+fn select_tried_collision_gives_none_when_no_address_waits() {
+    assert_eq!(book().select_tried_collision(0), None);
+}
+
+#[test]
+fn eleventh_address_whose_tried_slot_is_taken_does_not_wait() {
+    let mut book = book();
+    let (occupant, newcomer) = tried_slot_collision(&book);
+    assert!(add_from(&mut book, occupant, source(1)));
+    assert!(add_from(&mut book, newcomer, source(2)));
+    assert_eq!(book.mark_good(occupant, NOW), GoodOutcome::MovedToTried);
+    // Ten that wait already, which this test asks nothing else of.
+    let waiting: Vec<PeerAddress> = (1..=10).map(|fourth| in_group(3, 0, fourth)).collect();
+    book.tried_collisions.clone_from(&waiting);
+    assert_eq!(
+        book.mark_good(newcomer, NOW + 1),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    assert_eq!(book.tried_collisions, waiting);
+}
+
+/// An answer within four hours outranks a failed try within them.
+#[test]
+fn occupant_that_answered_within_four_hours_keeps_its_slot() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    book.mark_attempt(occupant, AttemptOutcome::Failed, NOW + 2);
+    book.resolve_collisions(NOW + REPLACEMENT_SECS - 1);
+    assert_eq!(entry(&book, occupant).placement, Placement::Tried);
+    assert_eq!(new_slot_indexes(&book, newcomer).len(), 1);
+    assert_eq!(book.tried_collisions, []);
+    assert_consistent(&book);
+}
+
+/// Four hours after the occupant last answered and was last tried, nothing says it is alive,
+/// and the newcomer has waited longer than the test window.
+#[test]
+fn occupant_not_tested_within_the_window_loses_its_slot() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    book.resolve_collisions(NOW + REPLACEMENT_SECS);
+    assert_replaced(&book, occupant, newcomer);
+}
+
+#[test]
+fn newcomer_waits_for_the_test_window_before_taking_an_untested_slot() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    let answered = NOW + REPLACEMENT_SECS;
+    assert_eq!(
+        book.mark_good(newcomer, answered),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    book.resolve_collisions(answered + TEST_WINDOW_SECS);
+    assert_waiting(&book, occupant, newcomer);
+    book.resolve_collisions(answered + TEST_WINDOW_SECS + 1);
+    assert_replaced(&book, occupant, newcomer);
+}
+
+#[test]
+fn occupant_that_failed_its_test_loses_its_slot() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    let tested = NOW + REPLACEMENT_SECS + HOUR_SECS;
+    assert_eq!(
+        book.mark_good(newcomer, tested),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    book.resolve_collisions(tested);
+    assert_waiting(&book, occupant, newcomer);
+    book.mark_attempt(occupant, AttemptOutcome::Failed, tested);
+    book.resolve_collisions(tested);
+    assert_replaced(&book, occupant, newcomer);
+}
+
+/// A try the node gave up on for its own reasons is no test: the newcomer waits out the
+/// window as for an occupant never tried.
+#[test]
+fn inconclusive_try_of_the_occupant_does_not_cost_it_its_slot() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    let tested = NOW + REPLACEMENT_SECS + HOUR_SECS;
+    assert_eq!(
+        book.mark_good(newcomer, tested),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    book.mark_attempt(occupant, AttemptOutcome::Inconclusive, tested);
+    book.resolve_collisions(tested + TEST_WINDOW_SECS);
+    assert_waiting(&book, occupant, newcomer);
+    book.resolve_collisions(tested + TEST_WINDOW_SECS + 1);
+    assert_replaced(&book, occupant, newcomer);
+}
+
+/// A failure from before the newcomer answered counts against the occupant and is no test:
+/// it may be the first of a time the node was offline. The test is a try made since the
+/// newcomer answered.
+#[test]
+fn failed_try_from_before_the_newcomer_answered_is_no_test() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    let failed = NOW + REPLACEMENT_SECS + HOUR_SECS;
+    book.mark_attempt(occupant, AttemptOutcome::Failed, failed);
+    assert_eq!(entry(&book, occupant).num_attempts, 1);
+    assert_eq!(
+        book.mark_good(newcomer, failed + 1),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    book.resolve_collisions(failed + 2);
+    assert_waiting(&book, occupant, newcomer);
+    book.mark_attempt(occupant, AttemptOutcome::Failed, failed + 3);
+    book.resolve_collisions(failed + 3);
+    assert_replaced(&book, occupant, newcomer);
+}
+
+#[test]
+fn occupant_that_passed_its_test_keeps_its_slot() {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    let tested = NOW + REPLACEMENT_SECS + HOUR_SECS;
+    assert_eq!(book.mark_good(occupant, tested), GoodOutcome::AlreadyTried);
+    book.resolve_collisions(tested + 61);
+    assert_eq!(entry(&book, occupant).placement, Placement::Tried);
+    assert_eq!(new_slot_indexes(&book, newcomer).len(), 1);
+    assert_eq!(book.tried_collisions, []);
+    assert_consistent(&book);
+}
+
+#[test]
+fn address_forgotten_while_it_waits_no_longer_waits() {
+    let (mut book, _, newcomer) = book_with_tried_collision();
+    book.clear_new_slot(new_slot_indexes(&book, newcomer)[0]);
+    assert!(!book.contains(newcomer));
+    assert_eq!(book.tried_collisions, []);
+    book.resolve_collisions(NOW + DAY_SECS);
+    assert_consistent(&book);
+}
+
+/// An address that takes a slot untested counts as having answered then, so a second address
+/// that waits for the same slot does not take it in the same pass.
+#[test]
+fn second_address_that_waits_for_a_slot_does_not_replace_the_first() {
+    let mut book = book();
+    let (occupant, first) = tried_slot_collision(&book);
+    let tried_slot = book.tried_slot_index(occupant);
+    let second = (0..=255)
+        .flat_map(|third| (1..=255).map(move |fourth| in_group(1, third, fourth)))
+        .filter(|candidate| ![occupant, first].contains(candidate))
+        .find(|candidate| book.tried_slot_index(*candidate) == tried_slot)
+        .expect("65,280 addresses of a group with 512 tried slots hold a third for one slot");
+    for (peer, source_group) in [(occupant, 1), (first, 2), (second, 3)] {
+        assert!(add_from(&mut book, peer, source(source_group)));
+    }
+    assert_eq!(book.mark_good(occupant, NOW), GoodOutcome::MovedToTried);
+    for waiting in [first, second] {
+        assert_eq!(
+            book.mark_good(waiting, NOW + 1),
+            GoodOutcome::TriedSlotTaken { occupant }
+        );
+    }
+    let settled = NOW + REPLACEMENT_SECS;
+    book.resolve_collisions(settled);
+    assert_eq!(entry(&book, first).placement, Placement::Tried);
+    assert_eq!(entry(&book, first).last_success, Some(settled));
+    assert_eq!(new_slot_indexes(&book, second).len(), 1);
+    assert_eq!(new_slot_indexes(&book, occupant).len(), 1);
+    assert_eq!((book.num_new(), book.num_tried()), (2, 1));
+    assert_eq!(book.tried_collisions, []);
+    assert_consistent(&book);
+}
+
+/// An occupant sent back to the new table takes its slot there from an address that waits for
+/// a tried slot of its own: the book forgets that address before its turn in the same pass.
+#[test]
+fn address_evicted_from_the_new_table_during_a_pass_is_skipped() {
+    let (mut book, occupant, newcomer, squatter) = book_with_squatter();
+    // Pushed after the newcomer, so its turn comes second.
+    book.tried_collisions.push(squatter);
+    book.resolve_collisions(NOW + REPLACEMENT_SECS);
+    assert!(!book.contains(squatter));
+    assert_replaced(&book, occupant, newcomer);
+}
+
+/// The address an evicted occupant finds in its slot of the new table gives way to it.
+#[test]
+fn evicted_occupant_takes_its_new_slot_from_the_address_there() {
+    let (mut book, occupant, newcomer, squatter) = book_with_squatter();
+    book.resolve_collisions(NOW + REPLACEMENT_SECS);
+    assert!(!book.contains(squatter));
+    assert_replaced(&book, occupant, newcomer);
+}
+
 proptest! {
     /// Whatever the key, the addresses one source group reports stay within 64 new buckets.
     #[test]
@@ -855,12 +1222,14 @@ proptest! {
         prop_assert!(buckets.iter().all(|bucket| *bucket < NUM_TRIED_BUCKETS));
     }
 
-    /// After any history the tables, the entries and the counts agree.
+    /// After any history the tables, the entries, the counts and the addresses that wait
+    /// agree, and a selection gives an address of the table it was asked for.
     #[test]
-    fn book_stays_consistent(key in any::<[u8; 32]>(), steps in proptest::collection::vec(step(), 1..200)) {
+    fn book_stays_consistent(key in any::<[u8; 32]>(), steps in proptest::collection::vec(step(), 1..300)) {
         let mut book = AddressBook::new(BookKey::new(key), AddressPolicy::Internet);
-        for (index, step) in steps.into_iter().enumerate() {
-            let now = NOW + u64::try_from(index).unwrap();
+        let mut now = NOW;
+        for (gap_secs, step) in steps {
+            now += gap_secs;
             match step {
                 Step::Add { peer: (group, fourth), source_group, age_secs, random } => {
                     book.add(AddressReport { address: in_group(group, 0, fourth), last_seen: now - age_secs, source: source(source_group), time_penalty_secs: 0 }, now, random);
@@ -870,6 +1239,20 @@ proptest! {
                 }
                 Step::MarkAttempt { peer: (group, fourth), outcome } => {
                     book.mark_attempt(in_group(group, 0, fourth), outcome, now);
+                }
+                Step::ResolveCollisions => {
+                    book.resolve_collisions(now);
+                    assert_consistent(&book);
+                }
+                Step::Select { new_only, seed } => {
+                    let from = if new_only { SelectFrom::NewTable } else { SelectFrom::EitherTable };
+                    let selected = book.select(from, now, &mut random_numbers(seed));
+                    let num_candidates = if new_only { book.num_new() } else { book.entries.len() };
+                    prop_assert_eq!(selected.is_some(), num_candidates > 0);
+                    if let Some(selected) = selected {
+                        let placement = &entry(&book, selected).placement;
+                        prop_assert!(!new_only || *placement != Placement::Tried);
+                    }
                 }
             }
         }
@@ -946,6 +1329,22 @@ fn new_slot_collision(book: &AddressBook, source: PeerAddress) -> (PeerAddress, 
     );
 }
 
+/// The book of [`book_with_tried_collision`], its occupant and its newcomer, with a third
+/// address in the slot of the new table that the occupant goes back to if it is evicted.
+fn book_with_squatter() -> (AddressBook, PeerAddress, PeerAddress, PeerAddress) {
+    let (mut book, occupant, newcomer) = book_with_tried_collision();
+    let source_group = book.policy.group(source(1));
+    let occupant_new_slot = book.new_slot_index(occupant, source_group);
+    // An address of the occupant's group from the same source shares its bucket.
+    let squatter = (0..=255)
+        .flat_map(|third| (1..=255).map(move |fourth| in_group(1, third, fourth)))
+        .filter(|candidate| ![occupant, newcomer].contains(candidate))
+        .find(|candidate| book.new_slot_index(*candidate, source_group) == occupant_new_slot)
+        .expect("65,280 addresses of one bucket of 64 slots hold one for a given slot");
+    assert!(add_from(&mut book, squatter, source(1)));
+    (book, occupant, newcomer, squatter)
+}
+
 /// Two addresses of one group with the same slot of the tried table.
 fn tried_slot_collision(book: &AddressBook) -> (PeerAddress, PeerAddress) {
     let mut by_slot = HashMap::new();
@@ -1001,10 +1400,68 @@ fn assert_consistent(book: &AddressBook) {
     }
     assert_eq!(book.num_tried(), num_tried);
     assert_eq!(book.num_new(), num_new);
+    assert!(book.tried_collisions.len() <= MAX_TRIED_COLLISIONS);
+    let waiting: BTreeSet<PeerAddress> = book.tried_collisions.iter().copied().collect();
+    assert_eq!(
+        waiting.len(),
+        book.tried_collisions.len(),
+        "each waits once"
+    );
+    for address in waiting {
+        assert!(!new_slot_indexes(book, address).is_empty());
+        assert!(entry(book, address).last_success.is_some());
+    }
+}
+
+/// Random numbers given in order. Panics when asked for one more, which shows how many a
+/// call takes.
+fn draws(numbers: &[u64]) -> impl FnMut() -> u64 {
+    let mut numbers = numbers.iter().copied();
+    move || {
+        numbers
+            .next()
+            .expect("the call drew more numbers than the test gave")
+    }
+}
+
+/// A book with `occupant` in the tried table since `NOW` and `newcomer`, which answered at
+/// `NOW + 1`, waiting for the occupant's slot. Their first sources are `source(1)` and
+/// `source(2)`.
+fn book_with_tried_collision() -> (AddressBook, PeerAddress, PeerAddress) {
+    let mut book = book();
+    let (occupant, newcomer) = tried_slot_collision(&book);
+    assert!(add_from(&mut book, occupant, source(1)));
+    assert!(add_from(&mut book, newcomer, source(2)));
+    assert_eq!(book.mark_good(occupant, NOW), GoodOutcome::MovedToTried);
+    assert_eq!(
+        book.mark_good(newcomer, NOW + 1),
+        GoodOutcome::TriedSlotTaken { occupant }
+    );
+    (book, occupant, newcomer)
+}
+
+/// Asserts that `newcomer` took the tried slot and `occupant` went back to the new table.
+fn assert_replaced(book: &AddressBook, occupant: PeerAddress, newcomer: PeerAddress) {
+    assert_eq!(entry(book, newcomer).placement, Placement::Tried);
+    assert_eq!(
+        new_slot_indexes(book, occupant),
+        [book.new_slot_index(occupant, book.policy.group(source(1)))]
+    );
+    assert_eq!((book.num_new(), book.num_tried()), (1, 1));
+    assert_eq!(book.tried_collisions, []);
+    assert_consistent(book);
+}
+
+/// Asserts that `newcomer` still waits for the slot `occupant` holds.
+fn assert_waiting(book: &AddressBook, occupant: PeerAddress, newcomer: PeerAddress) {
+    assert_eq!(entry(book, occupant).placement, Placement::Tried);
+    assert_eq!(book.tried_collisions, [newcomer]);
+    assert_consistent(book);
 }
 
 fn fresh_entry() -> Entry {
     Entry {
+        source: source(1),
         last_seen: NOW,
         last_try: None,
         last_counted_attempt: None,
@@ -1030,12 +1487,18 @@ enum Step {
         peer: (u8, u8),
         outcome: AttemptOutcome,
     },
+    ResolveCollisions,
+    Select {
+        new_only: bool,
+        seed: u64,
+    },
 }
 
-fn step() -> impl Strategy<Value = Step> {
-    // Few groups and few hosts, so that addresses meet in buckets and slots.
-    let peer = (0..4u8, 1..40u8);
-    prop_oneof![
+/// A step and the seconds that pass before it.
+fn step() -> impl Strategy<Value = (u64, Step)> {
+    // Few groups and many hosts, so that addresses meet in buckets and slots of both tables.
+    let peer = (0..2u8, 1..=255u8);
+    let step = prop_oneof![
         4 => (peer.clone(), 0..6u8, 0..40 * DAY_SECS, 0..4u64).prop_map(
             |(peer, source_group, age_secs, random)| Step::Add {
                 peer,
@@ -1044,7 +1507,7 @@ fn step() -> impl Strategy<Value = Step> {
                 random
             }
         ),
-        1 => peer.clone().prop_map(|peer| Step::MarkGood { peer }),
+        4 => peer.clone().prop_map(|peer| Step::MarkGood { peer }),
         1 => (peer, any::<bool>()).prop_map(|(peer, failed)| Step::MarkAttempt {
             peer,
             outcome: if failed {
@@ -1053,5 +1516,22 @@ fn step() -> impl Strategy<Value = Step> {
                 AttemptOutcome::Inconclusive
             },
         }),
-    ]
+        1 => Just(Step::ResolveCollisions),
+        1 => (any::<bool>(), any::<u64>()).prop_map(|(new_only, seed)| Step::Select {
+            new_only,
+            seed
+        }),
+    ];
+    (0..3 * HOUR_SECS, step)
+}
+
+/// A generator of random numbers from a seed (SplitMix64), for a selection in a test.
+fn random_numbers(mut state: u64) -> impl FnMut() -> u64 {
+    move || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
+    }
 }
