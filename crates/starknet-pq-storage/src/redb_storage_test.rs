@@ -806,7 +806,7 @@ fn every_write_of_the_proven_chain_is_synced() {
     // range a reorg dropped.
     for ops in proven_chain_writes() {
         for op in ops {
-            assert!(must_survive_a_crash(&op), "{op:?}");
+            assert!(op.must_survive_a_crash(), "{op:?}");
         }
     }
 }
@@ -1237,7 +1237,7 @@ fn a_reopened_file_holds_every_write() {
 fn a_file_left_by_a_killed_process_opens_without_a_full_repair() {
     let last_synced = writes()
         .iter()
-        .rposition(|ops| ops.iter().any(must_survive_a_crash))
+        .rposition(|ops| ops.iter().any(WriteOp::must_survive_a_crash))
         .unwrap();
     let directory = TempDir::new().unwrap();
     let mut on_disk = open(&directory);

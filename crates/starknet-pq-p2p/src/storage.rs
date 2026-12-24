@@ -328,6 +328,42 @@ pub enum WriteOp {
     DeleteChainProof,
 }
 
+impl WriteOp {
+    /// Whether this operation requires a persistent store to sync the whole batch.
+    /// Only peer scores can wait for a later sync. A disconnect drops the affected ranges,
+    /// records, checkpoints and chain proof, but proven marks stay with their entries (§8.6).
+    /// `PutTx` syncs restored signatures because the node has no recovery pass to fetch them
+    /// again after a crash.
+    pub const fn must_survive_a_crash(&self) -> bool {
+        match self {
+            Self::PutScore { .. } | Self::DeleteScore { .. } => false,
+            Self::PutTx { .. }
+            | Self::MarkProven { .. }
+            | Self::PutBlock { .. }
+            | Self::SetBlockStatus { .. }
+            | Self::ConnectHead { .. }
+            | Self::DisconnectHead { .. }
+            | Self::PutStateRow(_)
+            | Self::PutBlockUndo { .. }
+            | Self::DeleteBlockUndo { .. }
+            | Self::PutBlockSignerKeys { .. }
+            | Self::DeleteBlockSignerKeys { .. }
+            | Self::PutBlockReleases { .. }
+            | Self::DeleteBlockReleases { .. }
+            | Self::PutTransferStatus { .. }
+            | Self::DeleteTransferStatus { .. }
+            | Self::PutProvenRange { .. }
+            | Self::DeleteProvenRange { .. }
+            | Self::PutBlockRecords { .. }
+            | Self::DeleteBlockRecords { .. }
+            | Self::PutCheckpoint { .. }
+            | Self::DeleteCheckpoint { .. }
+            | Self::PutChainProof { .. }
+            | Self::DeleteChainProof => true,
+        }
+    }
+}
+
 /// The reads of the execution state: what the rules read when a block is applied. The
 /// executor is given this trait and no other, so it cannot read node storage.
 pub trait StateStorage {
@@ -357,7 +393,7 @@ pub trait StateStorage {
 /// The node's tables (design §5.1): the execution state, and node storage, which holds what
 /// arrived from the network and what the node decided about it.
 pub trait Storage: StateStorage {
-    /// Applies `ops` in order as one atomic write.
+    /// Applies `ops` in order as one atomic write. See [`WriteOp::must_survive_a_crash`].
     fn write(&mut self, ops: Vec<WriteOp>);
 
     /// Any signed copy of this body, or `None` if none has signatures.

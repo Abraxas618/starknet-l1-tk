@@ -285,7 +285,7 @@ impl RedbStorage {
 
     fn try_write(&self, ops: Vec<WriteOp>) -> Result<(), redb::Error> {
         let mut transaction = begin_write(&self.database)?;
-        let durability = if ops.iter().any(must_survive_a_crash) {
+        let durability = if ops.iter().any(WriteOp::must_survive_a_crash) {
             Durability::Immediate
         } else {
             Durability::None
@@ -1012,39 +1012,6 @@ fn begin_write(database: &Database) -> Result<WriteTransaction, redb::Error> {
     let mut transaction = database.begin_write()?;
     transaction.set_quick_repair(true);
     Ok(transaction)
-}
-
-/// Only peer scores can wait for a later sync. A disconnect drops the affected ranges,
-/// records, checkpoints and chain proof, but proven marks stay with their entries (§8.6).
-/// `PutTx` syncs restored signatures because the node has no recovery pass to fetch them
-/// again after a crash.
-const fn must_survive_a_crash(op: &WriteOp) -> bool {
-    match op {
-        WriteOp::PutScore { .. } | WriteOp::DeleteScore { .. } => false,
-        WriteOp::PutTx { .. }
-        | WriteOp::MarkProven { .. }
-        | WriteOp::PutBlock { .. }
-        | WriteOp::SetBlockStatus { .. }
-        | WriteOp::ConnectHead { .. }
-        | WriteOp::DisconnectHead { .. }
-        | WriteOp::PutStateRow(_)
-        | WriteOp::PutBlockUndo { .. }
-        | WriteOp::DeleteBlockUndo { .. }
-        | WriteOp::PutBlockSignerKeys { .. }
-        | WriteOp::DeleteBlockSignerKeys { .. }
-        | WriteOp::PutBlockReleases { .. }
-        | WriteOp::DeleteBlockReleases { .. }
-        | WriteOp::PutTransferStatus { .. }
-        | WriteOp::DeleteTransferStatus { .. }
-        | WriteOp::PutProvenRange { .. }
-        | WriteOp::DeleteProvenRange { .. }
-        | WriteOp::PutBlockRecords { .. }
-        | WriteOp::DeleteBlockRecords { .. }
-        | WriteOp::PutCheckpoint { .. }
-        | WriteOp::DeleteCheckpoint { .. }
-        | WriteOp::PutChainProof { .. }
-        | WriteOp::DeleteChainProof => true,
-    }
 }
 
 fn proven_mark(bytes: &[u8]) -> Option<BlockHash> {
