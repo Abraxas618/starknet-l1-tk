@@ -21,6 +21,11 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
 
+# Every run reads the build caches, and only a run on main saves them (`save-if`). GitHub limits
+# the total size of a repository's caches and drops the least recently used first. A cache that a
+# pull request saved serves that pull request alone, and one that the merge queue saved serves no
+# later run, so theirs would take the place of main's, which serve all. Without a cache,
+# `test-build` and `prover` each compile RocksDB, which alone takes 10 minutes or more.
 jobs:
   # Which tests this change needs (`.github/scripts/test_selection.py`): the packages whose
   # files changed and every package that depends on them, from cargo's dependency graph. A file
@@ -67,6 +72,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check production Rust for floating-point arithmetic
@@ -128,6 +134,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: cargo-nextest
@@ -226,6 +233,7 @@ jobs:
         with:
           workspaces: prover
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         if: ${{ needs.changes.outputs.prover == 'true' }}
         with:
