@@ -3584,8 +3584,9 @@ protocol role: it is trusted by no one, and any node may run one.
     alone. It closes the open range if it contains signatures and reports
     where it stopped. An existing chain proof must match the prover's format
     for folding. A different format stops the prover with an error.
-  - **Coverage.** `spq-prover prove` requires the network to accept SLH-BLAKE2s-128s. A transaction
-    is covered only if all its signatures use that scheme and its signers resolve (8.2).
+  - **Coverage.** `spq-prover prove` requires the network to accept SLH-DSA-SHA2-128s or
+    SLH-BLAKE2s-128s, the schemes the proofs cover. A transaction is covered only if all its
+    signatures use those schemes and its signers resolve (8.2).
     Otherwise the prover marks the entire transaction `NotCovered` and sends none of its signatures
     to workers. Nodes keep and serve the signed transaction and verify all its signatures directly.
   - The process: `spq-prover prove --workers-listen ADDR`, with `spq-devnet run`'s flags for its node. It

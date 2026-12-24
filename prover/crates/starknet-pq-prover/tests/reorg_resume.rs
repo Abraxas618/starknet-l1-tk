@@ -36,9 +36,10 @@ use starknet_pq_net::service::NodeHandle;
 use starknet_pq_p2p::hash::BlockHash;
 use starknet_pq_p2p::node::ProvenEndProof;
 use starknet_pq_p2p::scheme_set::SchemeSet;
+use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_proof_verifier::{AuthorizationVerifier, ProofFormat};
-use starknet_pq_prover::chain_prover::{ChainProver, PROVEN_SCHEME};
+use starknet_pq_prover::chain_prover::ChainProver;
 use starknet_pq_prover::range_policy::RangePolicy;
 use starknet_pq_prover::worker_pool::WorkerPool;
 use starknet_pq_prover::worker_process::{WorkerConfig, run_worker};
@@ -58,7 +59,7 @@ const PARAMS: ChainParams = ChainParams {
     chain_id: ChainId::from_static("DEV_45"),
     difficulty: TEST_DIFFICULTY,
     fee_params: DEFAULT_FEE_PARAMS,
-    schemes: SchemeSet::single(PROVEN_SCHEME),
+    schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
     block_interval_secs: 10,
     difficulty_half_life_blocks: None,
     ..DEVNET_PARAMS

@@ -17,11 +17,12 @@ use starknet_pq_p2p::node::{Node, ProvenEndProof, ProvenHead};
 use starknet_pq_p2p::proven_range::ProvenRange;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::{MemoryStorage, Storage, WriteOp};
+use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_proof_verifier::ProofFormat;
 
 use crate::chain_proof_window::HeldChainProof;
-use crate::chain_prover::{ChainProver, OpenRange, PROVEN_SCHEME, ProverStopped, Work};
+use crate::chain_prover::{ChainProver, OpenRange, PROVEN_SCHEMES, ProverStopped, Work};
 use crate::range_policy::RangePolicy;
 use crate::worker_pool::WorkerPool;
 
@@ -31,7 +32,7 @@ const PARAMS: ChainParams = ChainParams {
     chain_id: ChainId::from_static("DEV_46"),
     difficulty: 100_000,
     fee_params: DEFAULT_FEE_PARAMS,
-    schemes: SchemeSet::single(PROVEN_SCHEME),
+    schemes: SchemeSet::single(SignatureScheme::SlhBlake2s128s),
     block_interval_secs: 10,
     difficulty_half_life_blocks: None,
     ..DEVNET_PARAMS
@@ -342,4 +343,18 @@ async fn test_with_no_proof_and_no_checkpoint_the_node_goes_back_to_genesis() {
         Ok(true)
     );
     assert_eq!(work.chain_proofs.latest(), None);
+}
+
+#[test]
+fn test_the_proven_schemes_are_those_of_every_format_s_leaves() {
+    // What the prover admits is what every format proves a leaf of, in the leaves' order.
+    for format in ProofFormat::ALL {
+        let leaf_schemes: Vec<SignatureScheme> = format
+            .config()
+            .leaves
+            .iter()
+            .map(|leaf| leaf.scheme)
+            .collect();
+        assert_eq!(leaf_schemes, PROVEN_SCHEMES, "{format:?}");
+    }
 }

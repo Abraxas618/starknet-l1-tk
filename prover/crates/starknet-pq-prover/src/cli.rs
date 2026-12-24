@@ -11,7 +11,7 @@ use starknet_pq_devnet::cli::{
 use starknet_pq_proof_verifier::ProofFormat;
 
 use crate::chain_prover::{
-    DEFAULT_RANGES_IN_FLIGHT, DEFAULT_REORG_DEPTH, MAX_RANGES_IN_FLIGHT, PROVEN_SCHEME,
+    DEFAULT_RANGES_IN_FLIGHT, DEFAULT_REORG_DEPTH, MAX_RANGES_IN_FLIGHT, PROVEN_SCHEMES,
 };
 use crate::prover_process::ProveConfig;
 use crate::range_policy::{MAX_RANGE_BLOCKS, MAX_RANGE_SIGNATURES, RangePolicy};
@@ -32,12 +32,14 @@ usage: spq-prover prove --workers-listen ADDR [--range-signatures N] [--range-bl
 `prove` runs a prover of a Starknet L1 development network (design section 8.9): a node that
 does not mine. It follows the chain, has its proving workers prove ranges of it, folds each
 range's proof onto one chain proof, and serves the result to the nodes that ask. The network
-must accept SLH-BLAKE2s-128s, the one scheme the proofs cover; a transaction with a signature
-of another scheme is not proven, and nodes fetch it whole. The prover's own process proves
-nothing: without a worker, nothing is proven.
+must accept a scheme the proofs cover, SLH-DSA-SHA2-128s or SLH-BLAKE2s-128s; a transaction
+with a signature of another scheme is not proven, and nodes fetch it whole. The prover's own
+process proves nothing: without a worker, nothing is proven.
 
 `work` runs a proving worker: a process without a node that connects to a prover, proves the
-ranges it is given and sends the proofs back. It takes about 93 GiB of memory and every core.
+ranges it is given and sends the proofs back. It takes every core and about 93 GiB of memory
+for a leaf of SLH-BLAKE2s-128s signatures, measured before the SLH-DSA-SHA2-128s leaf joined the
+format; that leaf is not measured yet.
 The connection is not authenticated or encrypted; the prover's node verifies every proof.
 
   --workers-listen ADDR  (prove) the address its proving workers connect to
@@ -56,8 +58,8 @@ The connection is not authenticated or encrypted; the prover's node verifies eve
   --prover HOST:PORT     (work) the --workers-listen address of the prover to work for; the
                          name is resolved at every dial
   --insecure-test-proofs make and check proofs of the insecure test format: one signature per
-                         leaf, a small trace and 4 queries, so no security at all, in about
-                         4.2 GB. For tests and local runs only. A prover and its workers must
+                         leaf, a small trace and 4 queries, so no security at all, in a few
+                         GB. For tests and local runs only. A prover and its workers must
                          agree
 
 The other flags of `prove` are those of `spq-devnet run`, but `--no-proofs`, since a prover's
@@ -87,7 +89,7 @@ pub enum ProverCliError {
     UnknownCommand(String),
     /// `prove` without `--workers-listen`.
     MissingWorkersListen,
-    /// `prove` on a network that does not accept [`PROVEN_SCHEME`], the one scheme the proofs
+    /// `prove` on a network that accepts none of [`PROVEN_SCHEMES`], the schemes the proofs
     /// cover: no transaction would be proven, so no range would ever close.
     ProvenSchemeNotAccepted,
     /// A flag of `prove`, of `work` or of the devnet node has no value, or a wrong one.
@@ -108,11 +110,15 @@ impl fmt::Display for ProverCliError {
             Self::MissingWorkersListen => {
                 write!(formatter, "`prove` needs `--workers-listen ADDR`")
             }
-            Self::ProvenSchemeNotAccepted => write!(
-                formatter,
-                "proofs cover {} signatures only, and the network does not accept them",
-                PROVEN_SCHEME.name()
-            ),
+            Self::ProvenSchemeNotAccepted => {
+                let [first, second] = PROVEN_SCHEMES;
+                write!(
+                    formatter,
+                    "proofs cover {} and {} signatures only, and the network accepts neither",
+                    first.name(),
+                    second.name()
+                )
+            }
             Self::Flag(error) => write!(formatter, "{error}"),
             Self::NotForWork(flag) => write!(formatter, "`work` does not take `{flag}`"),
             Self::NotForProve(flag) => write!(formatter, "`prove` does not take `{flag}`"),
@@ -137,7 +143,7 @@ impl From<CliError> for ProverCliError {
 /// not one of its flags or lacks its value, or `--prover` is not given; for `prove`, a flag
 /// without its value or with one out of range, a flag the devnet node refuses, the devnet
 /// node's `--no-proofs`, which a prover's node does not take, `--workers-listen` not given, or
-/// a network that does not accept the scheme the proofs cover.
+/// a network that accepts no scheme the proofs cover.
 pub fn parse_args(
     args: impl IntoIterator<Item = OsString>,
 ) -> Result<ProverCommand, ProverCliError> {
@@ -223,9 +229,12 @@ fn parse_prove_args(
         Command::Help => return Ok(ProverCommand::Help),
         Command::Run(devnet) => *devnet,
     };
-    // The network must accept the scheme the proofs cover. A transaction with a signature of
+    // The network must accept a scheme the proofs cover. A transaction with a signature of
     // another is not covered (design §8.2): its record says so, and nodes fetch it whole.
-    if !devnet.params.schemes.contains(PROVEN_SCHEME) {
+    if !PROVEN_SCHEMES
+        .iter()
+        .any(|scheme| devnet.params.schemes.contains(*scheme))
+    {
         return Err(ProverCliError::ProvenSchemeNotAccepted);
     }
     // A prover's node produces no blocks: it hands no candidate to a mining call.

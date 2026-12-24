@@ -146,9 +146,9 @@ impl Decode for ProofToCombine {
 pub enum NotProvenReason {
     /// The prover cancelled the job.
     Cancelled,
-    /// A signature of the range is not of the scheme the circuit verifies, or does not verify:
-    /// no proof of this list exists. For proofs to combine: one of them is not a
-    /// proof of the output given for it.
+    /// A signature of the range is not of a scheme the format proves a leaf of, or does not
+    /// verify: no proof of this list exists. For proofs to combine: one of them is not a proof
+    /// of the output given for it.
     CannotBeProven,
     /// A circuit did not hold or the proving backend failed: a fault of the worker's build.
     ProvingFailed,

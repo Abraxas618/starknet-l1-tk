@@ -6,7 +6,6 @@ use starknet_pq_p2p::transaction::{SignatureScheme, Transaction};
 use starknet_pq_test_utils::{FAKE_NETWORK, FakeAccount, FakeTxGenerator};
 
 use crate::block_authorizations::{BlockAuthorizations, block_authorizations};
-use crate::chain_prover::PROVEN_SCHEME;
 
 fn account(scheme: SignatureScheme, seed_byte: u8) -> FakeAccount {
     FakeAccount::from_seed(scheme, &vec![seed_byte; scheme.seed_bytes()]).unwrap()
@@ -29,7 +28,7 @@ fn entry(transaction: &Transaction, signer: &FakeAccount) -> TaggedAuthorization
 }
 
 #[test]
-fn test_only_transactions_signed_wholly_under_the_proven_scheme_are_covered() {
+fn test_only_transactions_signed_wholly_under_the_proven_schemes_are_covered() {
     let mut generator = FakeTxGenerator::new(1);
     let blake2s = account(SignatureScheme::SlhBlake2s128s, 1);
     let blake2s_guardian = account(SignatureScheme::SlhBlake2s128s, 2);
@@ -37,24 +36,30 @@ fn test_only_transactions_signed_wholly_under_the_proven_scheme_are_covered() {
     let blake2s_fast = account(SignatureScheme::SlhBlake2s128f, 4);
 
     let owner_alone = blake2s.sign_action(generator.tx_body(&blake2s)).unwrap();
-    let other_scheme = sha2.sign_action(generator.tx_body(&sha2)).unwrap();
-    // The proven family at another parameter set is another scheme.
+    let sha2_alone = sha2.sign_action(generator.tx_body(&sha2)).unwrap();
+    // A proven family at another parameter set is another scheme, which the proofs do not cover.
     let other_parameter_set = blake2s_fast
         .sign_action(generator.tx_body(&blake2s_fast))
         .unwrap();
-    // An owner of the proven scheme with a guardian of another: one signature the proof
-    // cannot cover leaves the whole transaction uncovered.
-    let mixed_signers = blake2s
+    // An owner of a proven scheme with a guardian of the other proven scheme: both signatures
+    // are covered, each in its scheme's subtree.
+    let mixed_proven_signers = blake2s
         .co_sign_action(generator.tx_body(&blake2s), &sha2)
+        .unwrap();
+    // An owner of a proven scheme with a guardian of an unproven one: one signature the proof
+    // cannot cover leaves the whole transaction uncovered.
+    let mixed_with_unproven = blake2s
+        .co_sign_action(generator.tx_body(&blake2s), &blake2s_fast)
         .unwrap();
     let co_signed = blake2s
         .co_sign_action(generator.tx_body(&blake2s), &blake2s_guardian)
         .unwrap();
     let transactions = [
         owner_alone.clone(),
-        other_scheme,
+        sha2_alone.clone(),
         other_parameter_set,
-        mixed_signers,
+        mixed_proven_signers.clone(),
+        mixed_with_unproven,
         co_signed.clone(),
     ];
 
@@ -73,30 +78,34 @@ fn test_only_transactions_signed_wholly_under_the_proven_scheme_are_covered() {
         owner_only_signer_keys,
         with_guardian_signer_keys,
         with_guardian_signer_keys,
+        with_guardian_signer_keys,
     ];
 
     let BlockAuthorizations {
         records,
         signatures,
     } = block_authorizations(FAKE_NETWORK, &transactions, &block_signer_keys);
+    let covered_by_owner = AuthorizationRecord::Covered {
+        owner_keys,
+        custody_keys: KeyBits::from_bits(0).unwrap(),
+    };
+    let covered_with_guardian = AuthorizationRecord::Covered {
+        owner_keys,
+        custody_keys: KeyBits::from_bits(0b1).unwrap(),
+    };
     assert_eq!(
         records,
         [
-            AuthorizationRecord::Covered {
-                owner_keys,
-                custody_keys: KeyBits::from_bits(0).unwrap(),
-            },
+            covered_by_owner,
+            covered_by_owner,
             AuthorizationRecord::NotCovered,
+            covered_with_guardian,
             AuthorizationRecord::NotCovered,
-            AuthorizationRecord::NotCovered,
-            AuthorizationRecord::Covered {
-                owner_keys,
-                custody_keys: KeyBits::from_bits(0b1).unwrap(),
-            },
+            covered_with_guardian,
         ]
     );
     // The covered transactions' signatures in block order, and within one the owner's, then
-    // the custodian's, each of the proven scheme.
+    // the custodian's, each under its own scheme.
     assert_eq!(
         signatures
             .iter()
@@ -104,29 +113,28 @@ fn test_only_transactions_signed_wholly_under_the_proven_scheme_are_covered() {
             .collect::<Vec<_>>(),
         [
             entry(&owner_alone, &blake2s),
+            entry(&sha2_alone, &sha2),
+            entry(&mixed_proven_signers, &blake2s),
+            entry(&mixed_proven_signers, &sha2),
             entry(&co_signed, &blake2s),
             entry(&co_signed, &blake2s_guardian),
         ]
-    );
-    assert_eq!(
-        signatures
-            .iter()
-            .map(|signature| signature.authorization.scheme())
-            .collect::<Vec<_>>(),
-        [PROVEN_SCHEME; 3]
     );
 }
 
 #[test]
 fn test_every_signature_of_a_transaction_several_keys_sign_in_each_role_is_covered() {
     let mut generator = FakeTxGenerator::new(3);
-    let sender = account(PROVEN_SCHEME, 1);
+    let sender = account(SignatureScheme::SlhBlake2s128s, 1);
     let mut owners = [
-        account(PROVEN_SCHEME, 6),
-        account(PROVEN_SCHEME, 7),
-        account(PROVEN_SCHEME, 8),
+        account(SignatureScheme::SlhBlake2s128s, 6),
+        account(SignatureScheme::SlhBlake2s128s, 7),
+        account(SignatureScheme::SlhBlake2s128s, 8),
     ];
-    let mut guardians = [account(PROVEN_SCHEME, 9), account(PROVEN_SCHEME, 10)];
+    let mut guardians = [
+        account(SignatureScheme::SlhBlake2s128s, 9),
+        account(SignatureScheme::SlhBlake2s128s, 10),
+    ];
     // A role's list is in the order of its public keys.
     owners.sort_by(|left, right| public_key(left).cmp(public_key(right)));
     guardians.sort_by(|left, right| public_key(left).cmp(public_key(right)));
@@ -184,8 +192,10 @@ fn test_every_signature_of_a_transaction_several_keys_sign_in_each_role_is_cover
 #[test]
 fn test_a_block_of_no_proven_signature_has_records_and_no_signature() {
     let mut generator = FakeTxGenerator::new(2);
-    let sha2 = account(SignatureScheme::SlhDsaSha2_128s, 5);
-    let transaction = sha2.sign_action(generator.tx_body(&sha2)).unwrap();
+    let sha2_fast = account(SignatureScheme::SlhDsaSha2_128f, 5);
+    let transaction = sha2_fast
+        .sign_action(generator.tx_body(&sha2_fast))
+        .unwrap();
     let owner_only_signer_keys = SignerKeys {
         owner_keys: KeyBits::from_bits(0b1).unwrap(),
         custody_keys: KeyBits::from_bits(0).unwrap(),

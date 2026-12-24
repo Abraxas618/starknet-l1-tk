@@ -1,6 +1,7 @@
 //! What a prover takes of one block (design §8.2, §8.3): the record of each transaction and
 //! the signatures a proof covers. A transaction needs both a representable signer
-//! layout and signatures entirely under [`PROVEN_SCHEME`]. Other transactions travel whole.
+//! layout and signatures each of a scheme in [`crate::chain_prover::PROVEN_SCHEMES`]. Other
+//! transactions travel whole.
 
 use itertools::zip_eq;
 use starknet_pq_circuit_proofs::TxSignature;
@@ -8,7 +9,7 @@ use starknet_pq_p2p::authorization_record::{AuthorizationRecord, SignerKeys, rec
 use starknet_pq_p2p::transaction::Transaction;
 use starknet_pq_p2p::units::ChainId;
 
-use crate::chain_prover::PROVEN_SCHEME;
+use crate::chain_prover::is_proven_scheme;
 
 /// The records and the covered signatures of one block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,9 +35,7 @@ pub(crate) fn block_authorizations(
         "the caller checks the signer keys are one per transaction"
     );
     let records: Vec<AuthorizationRecord> = zip_eq(transactions, block_signer_keys)
-        .map(|(transaction, &signer_keys)| {
-            record_of(transaction, signer_keys, |scheme| scheme == PROVEN_SCHEME)
-        })
+        .map(|(transaction, &signer_keys)| record_of(transaction, signer_keys, is_proven_scheme))
         .collect();
     let signatures = zip_eq(transactions, &records)
         .filter(|(_, record)| **record != AuthorizationRecord::NotCovered)

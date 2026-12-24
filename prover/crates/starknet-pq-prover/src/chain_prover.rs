@@ -31,9 +31,17 @@ use crate::range_policy::{NextBlock, RangePolicy, RecordsRoom, records_room};
 use crate::worker_pool::{FinishedProof, WorkerPool};
 use crate::worker_protocol::{JobId, NotProvenReason, ProofToCombine};
 
-/// The scheme whose signatures the circuit verifies (design §8.1): the transactions a proof
-/// covers.
-pub const PROVEN_SCHEME: SignatureScheme = SignatureScheme::SlhBlake2s128s;
+/// The schemes whose signatures the circuits verify (design §8.1), in tag order: a proof covers
+/// the transactions whose signatures are each of one of them.
+pub const PROVEN_SCHEMES: [SignatureScheme; 2] = [
+    SignatureScheme::SlhDsaSha2_128s,
+    SignatureScheme::SlhBlake2s128s,
+];
+
+/// Whether the proofs cover signatures of `scheme`.
+pub fn is_proven_scheme(scheme: SignatureScheme) -> bool {
+    PROVEN_SCHEMES.contains(&scheme)
+}
 
 /// How often a prover looks at its node's chain when it does not say.
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);

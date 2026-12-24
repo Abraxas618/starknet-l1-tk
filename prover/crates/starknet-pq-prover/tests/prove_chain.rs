@@ -2,11 +2,11 @@
 //! ranges, the records and one chain proof, which the stable verifier accepts for the entries
 //! of the chain's transactions.
 //!
-//! The network accepts SLH-BLAKE2s-128s, the scheme the proofs cover, and SLH-DSA-SHA2-128f,
-//! which they do not: its workers take the two in turn. A producer and a miner make
-//! blocks, and the transaction simulator sends a few payments from accounts of both and is then
-//! stopped, so the transactions are fixed while the chain goes on with empty blocks. The prover's
-//! node follows the chain, verifying signatures. A transaction with a signature of
+//! The network accepts the two schemes the proofs cover, SLH-DSA-SHA2-128s and SLH-BLAKE2s-128s,
+//! and SLH-DSA-SHA2-128f, which they do not: its accounts take the three in turn. A producer and
+//! a miner make blocks, and the transaction simulator sends a few payments from accounts of each
+//! and is then stopped, so the transactions are fixed while the chain goes on with empty blocks.
+//! The prover's node follows the chain, verifying signatures. A transaction with a signature of
 //! SLH-DSA-SHA2-128f is not covered: its record says so, and the proofs hold no entry of it. The
 //! prover proves under the insecure test format on one proving worker that connects to it over
 //! localhost: one range per block with a covered transaction (N = 1), each block taken once one
@@ -45,7 +45,7 @@ use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::{SignatureScheme, Transaction};
 use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_proof_verifier::{AuthorizationVerifier, ProofFormat};
-use starknet_pq_prover::chain_prover::{ChainProver, PROVEN_SCHEME};
+use starknet_pq_prover::chain_prover::{ChainProver, PROVEN_SCHEMES, is_proven_scheme};
 use starknet_pq_prover::range_policy::RangePolicy;
 use starknet_pq_prover::worker_pool::WorkerPool;
 use starknet_pq_prover::worker_process::{WorkerConfig, run_worker};
@@ -68,7 +68,7 @@ const PAYMENT_INTERVAL: Duration = Duration::from_secs(2);
 /// from each of which the transaction simulator pays in turn, so that a later transaction of an
 /// account is proven too, under the keys of its policy in force.
 const MIN_PAYMENTS: u64 = 5;
-/// The scheme the network accepts beside [`PROVEN_SCHEME`], which the proofs do not cover.
+/// The scheme the network accepts beside [`PROVEN_SCHEMES`], which the proofs do not cover.
 const UNPROVEN_SCHEME: SignatureScheme = SignatureScheme::SlhDsaSha2_128f;
 
 fn params() -> ChainParams {
@@ -76,7 +76,10 @@ fn params() -> ChainParams {
         chain_id: ChainId::from_static("DEV_44"),
         difficulty: TEST_DIFFICULTY,
         fee_params: DEFAULT_FEE_PARAMS,
-        schemes: SchemeSet::new(&[PROVEN_SCHEME, UNPROVEN_SCHEME]).expect("two distinct schemes"),
+        schemes: {
+            let [first, second] = PROVEN_SCHEMES;
+            SchemeSet::new(&[first, second, UNPROVEN_SCHEME]).expect("three distinct schemes")
+        },
         block_interval_secs: 10,
         difficulty_half_life_blocks: None,
         ..DEVNET_PARAMS
@@ -139,7 +142,7 @@ struct BlockWithTxs {
     block_hash: BlockHash,
     height: Height,
     num_txs: usize,
-    /// The entries of its covered transactions' signatures, those of [`PROVEN_SCHEME`] alone,
+    /// The entries of its covered transactions' signatures, those of [`PROVEN_SCHEMES`] alone,
     /// in block order: the sender's one key, then, for a transfer its guardian co-signs, the
     /// guardian's.
     entries: Vec<TaggedAuthorizationEntry>,
@@ -170,12 +173,12 @@ impl BlockWithTxs {
     }
 }
 
-/// Whether every signature `transaction` carries is of [`PROVEN_SCHEME`].
+/// Whether every signature `transaction` carries is of one of [`PROVEN_SCHEMES`].
 fn is_covered(transaction: &Transaction) -> bool {
     transaction
         .authorization
         .entries()
-        .all(|(_, signature)| signature.scheme() == PROVEN_SCHEME)
+        .all(|(_, signature)| is_proven_scheme(signature.scheme()))
 }
 
 /// The blocks of the node's chain that hold transactions, in chain order.
@@ -259,7 +262,7 @@ async fn a_prover_proves_its_node_s_chain_into_one_chain_proof() {
     // Covered transactions in two blocks at least, so that the chain proof is a fold, and an
     // uncovered one before the last of them, so that the proven chain holds one.
     wait_for(
-        "payments of both schemes in blocks on the prover's node",
+        "covered and uncovered payments in blocks on the prover's node",
         || async {
             let blocks = blocks_with_txs(&handle).await;
             // Exclude transfers that only bootstrap the simulator.
@@ -312,6 +315,17 @@ async fn a_prover_proves_its_node_s_chain_into_one_chain_proof() {
         .collect();
     let num_txs: usize = in_proven_chain.iter().map(|block| block.num_txs).sum();
     let num_entries: usize = proven_blocks.iter().map(|block| block.entries.len()).sum();
+    // The simulator's accounts take the schemes in turn, so the proven chain holds entries of
+    // both proven schemes: each is covered, not only the one the proofs covered before.
+    for scheme in PROVEN_SCHEMES {
+        assert!(
+            proven_blocks
+                .iter()
+                .any(|block| block.entries.iter().any(|entry| entry.scheme == scheme)),
+            "no proven entry of {}",
+            scheme.name()
+        );
+    }
     let last_proven = proven_blocks
         .last()
         .expect("blocks with covered transactions")
