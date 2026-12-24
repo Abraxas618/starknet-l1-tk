@@ -23,8 +23,8 @@ use redb::{
 use starknet_pq_ledger_core::encoding::{Decode, DecodeError, Encode, Reader, decode_exact};
 use starknet_pq_ledger_core::transaction::Transaction;
 use starknet_pq_ledger_core::{
-    AccountPolicyState, AccountRecord, Authorization, DELAYED_TRANSFER_KEY_BYTES, DIGEST_BYTES,
-    DelayedTransfer, DelayedTransferKey, RoleLists, TxBody, WatcherState,
+    AccountPolicyState, AccountRecord, DELAYED_TRANSFER_KEY_BYTES, DIGEST_BYTES, DelayedTransfer,
+    DelayedTransferKey, TxBody, WatcherState,
 };
 use starknet_pq_p2p::authorization_record::{AuthorizationRecord, SignerKeys};
 use starknet_pq_p2p::chain_proof::ChainProof;
@@ -39,14 +39,20 @@ use starknet_pq_p2p::transfer_status::TransferStatusEntry;
 use starknet_pq_p2p::tx_list_entry::TxListEntry;
 use starknet_pq_p2p::units::Height;
 use starknet_pq_pow::aux_pow::AuxPow;
-use tracing::error;
 
+use crate::disk_storage::{
+    DiskStorage, FORMAT_VERSION, OtherNetwork, TRANSFER_STATUS_KEY_BYTES, decoded, format_marker,
+    or_abort, proven_mark, signatures, transfer_status_key,
+};
+use crate::table_names::{
+    self, FORMAT_VERSION_KEY, HEAD_KEY, LATEST_CHAIN_PROOF_KEY, NETWORK_PARAMS_KEY,
+    NEXT_SEQUENCE_NUMBER_KEY,
+};
 use crate::table_rows::{
     decode_account, decode_block_records, decode_block_releases, decode_block_signer_keys,
-    decode_block_undo, decode_chain_head, decode_proven_mark, decode_stored_header, decode_tx_list,
-    encode_account, encode_authorization, encode_block_records, encode_block_releases,
-    encode_block_signer_keys, encode_block_undo, encode_chain_head, encode_stored_header,
-    encode_tx_list, score_key,
+    decode_block_undo, decode_chain_head, decode_stored_header, decode_tx_list, encode_account,
+    encode_authorization, encode_block_records, encode_block_releases, encode_block_signer_keys,
+    encode_block_undo, encode_chain_head, encode_stored_header, encode_tx_list, score_key,
 };
 
 type HashKey = &'static [u8; 32];
@@ -54,82 +60,42 @@ type EntryKey = &'static [u8; 2 * DIGEST_BYTES];
 type BodyTable = ReadOnlyTable<HashKey, &'static [u8]>;
 type EntryTable = ReadOnlyTable<EntryKey, &'static [u8]>;
 
-/// Transaction hash → protocol body, shared by all copies.
-const TX_BODIES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("tx_bodies");
-/// Transaction hash then signer keys hash → authorization or proven mark (design §8.7).
-const TXS: TableDefinition<'_, EntryKey, &[u8]> = TableDefinition::new("txs");
-const HEADERS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("headers");
-/// A block's AuxPoW, in its protocol encoding. Genesis has no row.
-const AUX_POWS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("aux_pows");
-/// A block's transaction list, each hash with the public keys of the block's copy.
-const BLOCK_TXS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("block_txs");
+const TX_BODIES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new(table_names::TX_BODIES);
+const TXS: TableDefinition<'_, EntryKey, &[u8]> = TableDefinition::new(table_names::TXS);
+const HEADERS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new(table_names::HEADERS);
+const AUX_POWS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new(table_names::AUX_POWS);
+const BLOCK_TXS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new(table_names::BLOCK_TXS);
 const TX_BLOCKS: MultimapTableDefinition<'_, HashKey, (HashKey, u32)> =
-    MultimapTableDefinition::new("tx_blocks");
-const MAIN_CHAIN: TableDefinition<'_, u64, HashKey> = TableDefinition::new("main_chain");
-const ACCOUNTS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("accounts");
-/// Address → stored policy with tagged public keys, cancellation count and any pending change.
-/// Accounts using the initial rules have no row.
+    MultimapTableDefinition::new(table_names::TX_BLOCKS);
+const MAIN_CHAIN: TableDefinition<'_, u64, HashKey> = TableDefinition::new(table_names::MAIN_CHAIN);
+const ACCOUNTS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new(table_names::ACCOUNTS);
 const ACCOUNT_POLICY_STATES: TableDefinition<'_, HashKey, &[u8]> =
-    TableDefinition::new("account_policy_states");
-/// Watcher address → current level with its bounded history of strict increases.
+    TableDefinition::new(table_names::ACCOUNT_POLICY_STATES);
 const WATCHER_HISTORY: TableDefinition<'_, HashKey, &[u8]> =
-    TableDefinition::new("watcher_history");
-/// The key of a delayed transfer, its release time then its sequence number, each big-endian →
-/// the encoded transfer that waits in the queue (`docs/agents/ACCOUNT_TX_DESIGN.md`, 2.1). The
-/// table's order is the order of its key bytes, which is the queue's.
+    TableDefinition::new(table_names::WATCHER_HISTORY);
 const DELAYED_TRANSFERS: TableDefinition<'_, &[u8; DELAYED_TRANSFER_KEY_BYTES], &[u8]> =
-    TableDefinition::new("delayed_transfers");
-/// The one row of the queue's counter, under [`NEXT_SEQUENCE_NUMBER_KEY`]; no row while it is
-/// 0.
-const DELAYED_META: TableDefinition<'_, &str, u64> = TableDefinition::new("delayed_meta");
-/// The `delayed_meta` row of the sequence number that the next transfer put in the queue takes.
-const NEXT_SEQUENCE_NUMBER_KEY: &str = "next_sequence_number";
-const BLOCK_UNDO: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("block_undo");
-const PEER_SCORES: TableDefinition<'_, &str, u8> = TableDefinition::new("peer_scores");
-const CHAIN_META: TableDefinition<'_, &str, &[u8]> = TableDefinition::new("chain_meta");
-
-/// `after` → the encoded range of the proven chain that starts after that block (design §8.4).
-const PROVEN_RANGES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("proven_ranges");
-/// Block hash → the records of the block's transactions, in block order (design §8.2).
-const BLOCK_RECORDS: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("block_records");
-/// Block hash → the keys that signed each of the block's transactions
-/// ([`encode_block_signer_keys`]), for a block of the current chain above genesis.
+    TableDefinition::new(table_names::DELAYED_TRANSFERS);
+const DELAYED_META: TableDefinition<'_, &str, u64> =
+    TableDefinition::new(table_names::DELAYED_META);
+const BLOCK_UNDO: TableDefinition<'_, HashKey, &[u8]> =
+    TableDefinition::new(table_names::BLOCK_UNDO);
+const PEER_SCORES: TableDefinition<'_, &str, u8> = TableDefinition::new(table_names::PEER_SCORES);
+const CHAIN_META: TableDefinition<'_, &str, &[u8]> = TableDefinition::new(table_names::CHAIN_META);
+const PROVEN_RANGES: TableDefinition<'_, HashKey, &[u8]> =
+    TableDefinition::new(table_names::PROVEN_RANGES);
+const BLOCK_RECORDS: TableDefinition<'_, HashKey, &[u8]> =
+    TableDefinition::new(table_names::BLOCK_RECORDS);
 const BLOCK_SIGNER_KEYS: TableDefinition<'_, HashKey, &[u8]> =
-    TableDefinition::new("block_signer_keys");
-/// Block hash → each row the block's release phase examined, with its hash and local effect
-/// ([`encode_block_releases`]), for every block of the current chain above genesis. A local
-/// table, not state.
-const BLOCK_RELEASES: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new("block_releases");
-/// The hash of the transaction that requested a delayed transfer, then the hash of a block of
-/// the current chain → what the block did with the transfer, encoded as
-/// [`TransferStatusEntry`] encodes, for every transfer that waits a block of the current chain
-/// requested or examined. The status index
-/// (`docs/agents/ACCOUNT_TX_DESIGN.md`, 4.4): a local table, not state.
+    TableDefinition::new(table_names::BLOCK_SIGNER_KEYS);
+const BLOCK_RELEASES: TableDefinition<'_, HashKey, &[u8]> =
+    TableDefinition::new(table_names::BLOCK_RELEASES);
 const TRANSFER_STATUS: TableDefinition<'_, &[u8; TRANSFER_STATUS_KEY_BYTES], &[u8]> =
-    TableDefinition::new("transfer_status");
-/// The bytes of a `transfer_status` key: a transaction hash and a block hash.
-const TRANSFER_STATUS_KEY_BYTES: usize = 64;
-/// The height a checkpoint ends at → the encoded chain proof (design §8.4).
-const CHECKPOINTS: TableDefinition<'_, u64, &[u8]> = TableDefinition::new("checkpoints");
+    TableDefinition::new(table_names::TRANSFER_STATUS);
+const CHECKPOINTS: TableDefinition<'_, u64, &[u8]> = TableDefinition::new(table_names::CHECKPOINTS);
 
-const HEAD_KEY: &str = "head";
-/// The `chain_meta` row of the node's latest chain proof (design §8.4); absent while it holds
-/// none.
-const LATEST_CHAIN_PROOF_KEY: &str = "latest_chain_proof";
-const NETWORK_PARAMS_KEY: &str = "network_params";
-/// File signature and version of the tables and row encodings.
-const FORMAT_VERSION_KEY: &str = "storage_format";
-pub const FORMAT_VERSION: u64 = 1;
 /// The most bytes redb caches of the file in memory: 256 MiB. Its own default is 1 GiB, which a
 /// node under load fills and then keeps.
 const CACHE_MAX_BYTES: usize = 1 << 28;
-
-fn format_marker(version: u64) -> [u8; 12] {
-    let mut marker = [0; 12];
-    marker[..4].copy_from_slice(b"SNPQ");
-    marker[4..].copy_from_slice(&version.to_be_bytes());
-    marker
-}
 
 /// Why a database file could not be opened.
 #[derive(Debug)]
@@ -163,13 +129,6 @@ impl fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// The file holds the chain of a network with other parameters.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OtherNetwork {
-    /// The parameters the file was first bound to.
-    pub stored: Vec<u8>,
-}
-
 /// Whose format a database file is in, as its `chain_meta` rows say.
 enum StoredFormat {
     /// This build's: [`FORMAT_VERSION`], or a new file.
@@ -184,13 +143,10 @@ pub struct RedbStorage {
     database: Database,
 }
 
-impl RedbStorage {
-    /// Opens the database file at `path`, creating it with empty tables if it does not exist.
-    ///
-    /// # Errors
-    ///
-    /// See [`OpenError`].
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, OpenError> {
+impl DiskStorage for RedbStorage {
+    type OpenError = OpenError;
+
+    fn open(path: impl AsRef<Path>) -> Result<Self, OpenError> {
         let database = Database::builder()
             .set_cache_size(CACHE_MAX_BYTES)
             .create(path)
@@ -201,20 +157,15 @@ impl RedbStorage {
         }
     }
 
-    /// Binds the file to a network: the first call stores `params`, the caller's description
-    /// of everything a chain depends on that the tables do not hold themselves, and every
-    /// later call, on this open or a later one, must give the same bytes.
-    ///
-    /// # Errors
-    ///
-    /// The file is bound to other parameters.
-    pub fn bind_to_network(&mut self, params: &[u8]) -> Result<(), OtherNetwork> {
+    fn bind_to_network(&mut self, params: &[u8]) -> Result<(), OtherNetwork> {
         match or_abort("chain_meta", self.try_bind_to_network(params)) {
             Some(stored) if stored != params => Err(OtherNetwork { stored }),
             _ => Ok(()),
         }
     }
+}
 
+impl RedbStorage {
     /// The parameters the file was bound to before this call, storing `params` if none.
     fn try_bind_to_network(&self, params: &[u8]) -> Result<Option<Vec<u8>>, redb::Error> {
         let transaction = begin_write(&self.database)?;
@@ -1014,20 +965,10 @@ fn begin_write(database: &Database) -> Result<WriteTransaction, redb::Error> {
     Ok(transaction)
 }
 
-fn proven_mark(bytes: &[u8]) -> Option<BlockHash> {
-    or_abort("txs", decode_proven_mark(bytes))
-}
-
 fn required_body(bodies: &BodyTable, tx_hash: TxHash) -> TxBody {
     let row =
         or_abort("tx_bodies", bodies.get(tx_hash.as_bytes())).expect("a stored entry has its body");
     or_abort("tx_bodies", decode_exact(row.value()))
-}
-
-fn signatures(bytes: &[u8]) -> Option<RoleLists<Authorization>> {
-    proven_mark(bytes)
-        .is_none()
-        .then(|| or_abort("txs", decode_exact(bytes)))
 }
 
 /// The entry must exist for a stored block. Only a proven mark has no signatures.
@@ -1042,40 +983,6 @@ fn signed_copy(bodies: &BodyTable, tx_hash: TxHash, bytes: &[u8]) -> Option<Tran
         body: required_body(bodies, tx_hash),
         authorization: signatures(bytes)?,
     })
-}
-
-fn or_abort<T, E: fmt::Display>(doing: &str, result: Result<T, E>) -> T {
-    match result {
-        Ok(value) => value,
-        Err(error) => {
-            error!(target: "storage", %error, "storage failed on {doing}; aborting");
-            std::process::abort()
-        }
-    }
-}
-
-/// The `transfer_status` key of the entry of block `block_hash` for the transfer `tx_hash`
-/// requested: the transaction's hash, then the block's hash, so that one transfer's entries are one
-/// range.
-fn transfer_status_key(tx_hash: TxHash, block_hash: BlockHash) -> [u8; TRANSFER_STATUS_KEY_BYTES] {
-    let mut key = [0; TRANSFER_STATUS_KEY_BYTES];
-    key[..32].copy_from_slice(tx_hash.as_bytes());
-    key[32..].copy_from_slice(block_hash.as_bytes());
-    key
-}
-
-/// A whole row, decoded.
-fn decoded<T, E: From<DecodeError> + fmt::Display>(
-    table: &str,
-    bytes: &[u8],
-    decode: impl FnOnce(&mut Reader<'_>) -> Result<T, E>,
-) -> T {
-    let mut reader = Reader::new(bytes);
-    let row = decode(&mut reader).and_then(|row| match reader.remaining_len() {
-        0 => Ok(row),
-        num_bytes => Err(DecodeError::TrailingBytes { num_bytes }.into()),
-    });
-    or_abort(table, row)
 }
 
 #[cfg(test)]

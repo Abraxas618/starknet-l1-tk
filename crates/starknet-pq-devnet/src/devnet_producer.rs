@@ -27,6 +27,7 @@ use starknet_pq_producer::runner::{
     RunConfig, RunError, RunningProducer, Status, launch_on_storage,
 };
 use starknet_pq_proof_verifier::{FormatVerifier, ProofFormat};
+use starknet_pq_storage::disk_storage::DiskStorage;
 use starknet_pq_storage::redb_storage::RedbStorage;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};

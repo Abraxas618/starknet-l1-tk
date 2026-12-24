@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use proptest::prelude::*;
-use redb::{ReadableTableMetadata, TableHandle};
+use redb::{Key, TableHandle, Value};
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_ledger_core::transaction::{Transfer, Transfers};
 use starknet_pq_ledger_core::{
@@ -33,10 +33,94 @@ use starknet_pq_pow::work::Work;
 use tempfile::TempDir;
 
 use super::*;
+use crate::disk_storage::disk_storage_test_support::{
+    TableRows, TestStorage, on_every_engine, open,
+};
 use crate::generated_state_rows::{
     GENERATED_KEY_PARTS, account_policy_state, configured, generated_account_policy_state,
     generated_queue_key, generated_queued_transfer, generated_watcher, queue_key, queued_transfer,
 };
+
+// The tests that hold for a storage on disk whatever its engine. The others are redb's own.
+on_every_engine! {
+    the_proven_chain_reads_back_as_from_the_memory_storage_and_outlives_a_reopen,
+    a_new_database_is_empty,
+    test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots,
+    every_write_reads_back_as_from_the_memory_storage,
+    transactions_read_in_one_go_are_those_read_one_by_one_in_order,
+    test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen,
+    test_forks_listing_the_same_keys_share_one_body_and_the_first_authorization,
+    test_a_mark_replaces_only_its_listed_signatures,
+    #[should_panic(expected = "a block must supply each body and entry it does not reuse")]
+    test_an_existing_body_cannot_supply_a_missing_entry,
+    #[should_panic(expected = "a stored entry has its body")]
+    test_even_a_proven_entry_requires_a_stored_body,
+    recovery_rejects_a_missing_height_and_a_mismatched_head,
+    a_reopened_database_holds_every_write,
+    a_write_is_applied_in_order,
+    an_aux_pow_is_stored_with_its_block_and_outlives_a_reopen,
+    a_database_stays_bound_to_the_network_params_it_was_first_given,
+    test_all_stored_forks_keep_their_listed_entries,
+    any_writes_of_state_rows_and_undo_records_read_back_as_from_the_memory_storage,
+    blocks_applied_then_reverted_leave_the_accounts_table_byte_for_byte_as_it_was,
+    test_watcher_undo_restores_a_full_history_after_pruning_and_reopen,
+}
+
+impl TestStorage for RedbStorage {
+    fn table_rows(&self, table: &str) -> TableRows {
+        let read = self.database.begin_read().unwrap();
+        match table {
+            table_names::TXS => rows_of::<EntryKey, &[u8]>(&read, table),
+            table_names::DELAYED_TRANSFERS => {
+                rows_of::<&[u8; DELAYED_TRANSFER_KEY_BYTES], &[u8]>(&read, table)
+            }
+            table_names::DELAYED_META => rows_of::<&str, u64>(&read, table),
+            _ => rows_of::<HashKey, &[u8]>(&read, table),
+        }
+    }
+
+    fn remove_row(&mut self, table: &str, key: &[u8]) {
+        let write = self.database.begin_write().unwrap();
+        if table == MAIN_CHAIN.name() {
+            let height = u64::from_be_bytes(key.try_into().unwrap());
+            write
+                .open_table(MAIN_CHAIN)
+                .unwrap()
+                .remove(height)
+                .unwrap();
+        } else {
+            let table: TableDefinition<'_, HashKey, &[u8]> = TableDefinition::new(table);
+            let key: &[u8; 32] = key.try_into().unwrap();
+            write.open_table(table).unwrap().remove(key).unwrap();
+        }
+        write.commit().unwrap();
+    }
+}
+
+/// The rows of a table whose keys are `K` and values `V`.
+fn rows_of<K: Key + 'static, V: Value + 'static>(read: &ReadTransaction, table: &str) -> TableRows {
+    read.open_table(TableDefinition::<K, V>::new(table))
+        .unwrap()
+        .iter()
+        .unwrap()
+        .map(|row| {
+            let (key, value) = row.unwrap();
+            (
+                big_endian::<K>(&key.value()),
+                big_endian::<V>(&value.value()),
+            )
+        })
+        .collect()
+}
+
+/// The bytes redb stores for `value`, but those of a number in big-endian order.
+fn big_endian<T: Value>(value: &T::SelfType<'_>) -> Vec<u8> {
+    let mut bytes = T::as_bytes(value).as_ref().to_vec();
+    if T::type_name() == u64::type_name() {
+        bytes.reverse();
+    }
+    bytes
+}
 
 /// A key of the test scheme's length that no seed gives: `sender` in every byte.
 fn public_key(sender: u8) -> PublicKey {
@@ -483,7 +567,7 @@ fn queue_rows(storage: &impl Storage) -> Vec<(DelayedTransferKey, DelayedTransfe
     rows
 }
 
-fn assert_same_contents(on_disk: &RedbStorage, in_memory: &MemoryStorage) {
+fn assert_same_contents(on_disk: &impl TestStorage, in_memory: &MemoryStorage) {
     let expected = contents(in_memory);
     assert_eq!(contents(on_disk), expected);
 
@@ -496,16 +580,13 @@ fn assert_same_contents(on_disk: &RedbStorage, in_memory: &MemoryStorage) {
         .map(|tx| tx.tx_hash)
         .collect();
     expected_hashes.sort_unstable();
-    let hashes: Vec<_> = table_bytes(on_disk, TX_BODIES)
+    let hashes: Vec<_> = on_disk
+        .table_rows(TX_BODIES.name())
         .into_iter()
-        .map(|(hash, _)| TxHash::from(hash))
+        .map(|(hash, _)| TxHash::from(<[u8; 32]>::try_from(hash).unwrap()))
         .collect();
     assert_eq!(hashes, expected_hashes);
-    let read = on_disk.database.begin_read().unwrap();
-    assert_eq!(
-        read.open_table(TXS).unwrap().len().unwrap(),
-        u64::try_from(hashes.len()).unwrap()
-    );
+    assert_eq!(on_disk.table_rows(TXS.name()).len(), hashes.len());
 }
 
 fn contents(storage: &impl Storage) -> Contents {
@@ -747,12 +828,11 @@ fn proven_contents(storage: &impl Storage) -> ProvenContents {
     }
 }
 
-#[test]
-fn the_proven_chain_reads_back_as_from_the_memory_storage_and_outlives_a_reopen() {
+fn the_proven_chain_reads_back_as_from_the_memory_storage_and_outlives_a_reopen<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
     let mut in_memory = MemoryStorage::new();
     {
-        let mut on_disk = open(&directory);
+        let mut on_disk = open::<S>(&directory);
         assert_eq!(proven_contents(&on_disk), proven_contents(&in_memory));
         assert_eq!(on_disk.checkpoint_heights(), vec![]);
         for (index, ops) in proven_chain_writes().into_iter().enumerate() {
@@ -774,7 +854,7 @@ fn the_proven_chain_reads_back_as_from_the_memory_storage_and_outlives_a_reopen(
     // What the script leaves: the first range as written the second time, its block's records,
     // its checkpoint, and the chain proof at it.
     let [genesis_hash, first_hash, second_hash] = proven_blocks();
-    let reopened = open(&directory);
+    let reopened = open::<S>(&directory);
     assert_eq!(proven_contents(&reopened), proven_contents(&in_memory));
     let kept = reopened.proven_range(genesis_hash).unwrap();
     assert_eq!(
@@ -811,20 +891,14 @@ fn every_write_of_the_proven_chain_is_synced() {
     }
 }
 
-fn open(directory: &TempDir) -> RedbStorage {
-    RedbStorage::open(directory.path().join("chain.redb")).unwrap()
+fn a_new_database_is_empty<S: TestStorage>() {
+    let directory = TempDir::new().unwrap();
+    assert_same_contents(&open::<S>(&directory), &MemoryStorage::new());
 }
 
-#[test]
-fn a_new_file_is_empty() {
+fn test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    assert_same_contents(&open(&directory), &MemoryStorage::new());
-}
-
-#[test]
-fn test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots() {
-    let directory = TempDir::new().unwrap();
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     let (block, stored) = block(BlockHash::default(), 1, 7);
     let paid = transaction(1, 0);
     let queued = transaction(2, 0);
@@ -865,10 +939,9 @@ fn test_block_bodies_read_effects_by_inclusion_and_keep_missing_slots() {
     assert!(raw[2].as_ref().unwrap().effect.is_none());
 }
 
-#[test]
-fn every_write_reads_back_as_from_the_memory_storage() {
+fn every_write_reads_back_as_from_the_memory_storage<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut on_disk = open(&directory);
+    let mut on_disk = open::<S>(&directory);
     let mut in_memory = MemoryStorage::new();
     for ops in writes() {
         on_disk.write(ops.clone());
@@ -898,10 +971,9 @@ fn every_write_reads_back_as_from_the_memory_storage() {
     assert_eq!(proven, vec![Some(genesis_hash), None, None]);
 }
 
-#[test]
-fn transactions_read_in_one_go_are_those_read_one_by_one_in_order() {
+fn transactions_read_in_one_go_are_those_read_one_by_one_in_order<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut on_disk = open(&directory);
+    let mut on_disk = open::<S>(&directory);
     let (held, other, never_written) = (transaction(1, 0), transaction(2, 0), transaction(3, 0));
     on_disk.write(vec![
         WriteOp::PutTx {
@@ -943,7 +1015,7 @@ fn copy_of(payment: &Transaction, signer: u8, signature: u8) -> Transaction {
     }
 }
 
-fn node(storage: RedbStorage) -> Node<RedbStorage, FixedTargetRules> {
+fn node<S: Storage>(storage: S) -> Node<S, FixedTargetRules> {
     let config = NodeConfig {
         chain_id: ChainId::DEVNET,
         relay_txs: true,
@@ -993,10 +1065,9 @@ fn node(storage: RedbStorage) -> Node<RedbStorage, FixedTargetRules> {
     Node::new(config, storage, rules, 1_700_000_000).unwrap()
 }
 
-#[test]
-fn test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen() {
+fn test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut disk = node(open(&directory)).into_storage();
+    let mut disk = node(open::<S>(&directory)).into_storage();
     let genesis = disk.head().unwrap();
     let (first_hash, first) = block(genesis.hash, 1, 1);
     let (second_hash, second) = block(genesis.hash, 1, 2);
@@ -1009,7 +1080,7 @@ fn test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen() {
             head: head_of(first_hash, &first),
         },
     ]);
-    let check = |disk, head| {
+    let check = |disk: S, head| {
         let mut node = node(disk);
         assert_eq!(node.head().hash, head);
         let now = 1_700_000_000;
@@ -1060,13 +1131,12 @@ fn test_a_node_serves_both_listed_copies_across_a_chain_switch_and_reopen() {
         },
     ]);
     drop(check(disk, second_hash));
-    check(open(&directory), second_hash);
+    check(open::<S>(&directory), second_hash);
 }
 
-#[test]
-fn test_forks_listing_the_same_keys_share_one_body_and_the_first_authorization() {
+fn test_forks_listing_the_same_keys_share_one_body_and_the_first_authorization<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     let payment = transaction(1, 0);
     let other_copy = copy_of(&payment, 1, 1);
     let (first_hash, first) = block(BlockHash::default(), 1, 1);
@@ -1075,33 +1145,26 @@ fn test_forks_listing_the_same_keys_share_one_body_and_the_first_authorization()
         store_block(first, vec![signed_tx(payment.clone())]),
         store_block(second, vec![signed_tx(other_copy)]),
     ]);
-    let read = disk.database.begin_read().unwrap();
-    let entries = read.open_table(TXS).unwrap();
-    assert_eq!(entries.len().unwrap(), 1);
     let entry = listed_entry(&payment);
     let key = entry.storage_key();
     assert_eq!(&key[..32], entry.tx_hash.as_bytes());
     assert_eq!(&key[32..], entry.signer_keys_hash().as_bytes());
     assert_eq!(
-        entries.get(&key).unwrap().unwrap().value(),
-        payment.authorization.encode()
+        disk.table_rows(TXS.name()),
+        vec![(key.to_vec(), payment.authorization.encode())]
     );
     assert_eq!(
-        table_bytes(&disk, TX_BODIES),
-        vec![(
-            *payment.tx_hash(ChainId::DEVNET).as_bytes(),
-            payment.body.encode()
-        )]
+        disk.table_rows(TX_BODIES.name()),
+        vec![(entry.tx_hash.as_bytes().to_vec(), payment.body.encode())]
     );
     for hash in [first_hash, second_hash] {
         assert_eq!(disk.block_copies(hash), Some(vec![payment.clone()]));
     }
 }
 
-#[test]
-fn test_a_mark_replaces_only_its_listed_signatures() {
+fn test_a_mark_replaces_only_its_listed_signatures<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     let payment = transaction(1, 0);
     // Put the mark first in a hash scan so finding the signed copy requires moving past it.
     let mut copies = [payment.clone(), copy_of(&payment, 2, 2)];
@@ -1123,7 +1186,7 @@ fn test_a_mark_replaces_only_its_listed_signatures() {
         store_block(third, vec![signed_tx(covered_copy)]),
     ]);
     drop(disk);
-    let disk = open(&directory);
+    let disk = open::<S>(&directory);
     assert_eq!(disk.block_copies(first_hash), None);
     assert_eq!(disk.block_copies(third_hash), None);
     assert_eq!(disk.proven_by(&covered_entry), Some(after));
@@ -1137,11 +1200,9 @@ fn test_a_mark_replaces_only_its_listed_signatures() {
     assert_eq!(disk.tx(uncovered_entry.tx_hash), Some(uncovered_copy));
 }
 
-#[test]
-#[should_panic(expected = "a block must supply each body and entry it does not reuse")]
-fn test_an_existing_body_cannot_supply_a_missing_entry() {
+fn test_an_existing_body_cannot_supply_a_missing_entry<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     let payment = transaction(1, 0);
     let other_entry = listed_entry(&copy_of(&payment, 2, 1));
     let (_, stored) = block(BlockHash::default(), 1, 1);
@@ -1154,11 +1215,9 @@ fn test_an_existing_body_cannot_supply_a_missing_entry() {
     ]);
 }
 
-#[test]
-#[should_panic(expected = "a stored entry has its body")]
-fn test_even_a_proven_entry_requires_a_stored_body() {
+fn test_even_a_proven_entry_requires_a_stored_body<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     let (hash, stored) = block(BlockHash::default(), 1, 1);
     let payment = transaction(1, 0);
     let entry = listed_entry(&payment);
@@ -1171,20 +1230,13 @@ fn test_even_a_proven_entry_requires_a_stored_body() {
             after: stored.header.parent_hash,
         }],
     )]);
-    let write = disk.database.begin_write().unwrap();
-    write
-        .open_table(TX_BODIES)
-        .unwrap()
-        .remove(tx_hash.as_bytes())
-        .unwrap();
-    write.commit().unwrap();
+    disk.remove_row(TX_BODIES.name(), tx_hash.as_bytes());
     disk.block_copies(hash);
 }
 
-#[test]
-fn recovery_rejects_a_missing_height_and_a_mismatched_head() {
+fn recovery_rejects_a_missing_height_and_a_mismatched_head<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut storage = open(&directory);
+    let mut storage = open::<S>(&directory);
     for ops in writes() {
         storage.write(ops);
         if storage.head().unwrap().height == Height(2) {
@@ -1193,16 +1245,10 @@ fn recovery_rejects_a_missing_height_and_a_mismatched_head() {
     }
     let head = storage.head().unwrap();
     assert_eq!(head.height, Height(2));
-    let transaction = storage.database.begin_write().unwrap();
-    transaction
-        .open_table(MAIN_CHAIN)
-        .unwrap()
-        .remove(1)
-        .unwrap();
-    transaction.commit().unwrap();
+    storage.remove_row(MAIN_CHAIN.name(), &1_u64.to_be_bytes());
     drop(storage);
 
-    let mut storage = open(&directory);
+    let mut storage = open::<S>(&directory);
     assert_eq!(
         ChainIndex::from_storage(&storage).unwrap_err(),
         ChainRecoveryError::MissingHeight(Height(1))
@@ -1219,16 +1265,15 @@ fn recovery_rejects_a_missing_height_and_a_mismatched_head() {
     );
 }
 
-#[test]
-fn a_reopened_file_holds_every_write() {
+fn a_reopened_database_holds_every_write<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
     let mut in_memory = MemoryStorage::new();
     for ops in writes() {
-        let mut on_disk = open(&directory);
+        let mut on_disk = open::<S>(&directory);
         on_disk.write(ops.clone());
         in_memory.write(ops);
         drop(on_disk);
-        assert_same_contents(&open(&directory), &in_memory);
+        assert_same_contents(&open::<S>(&directory), &in_memory);
     }
 }
 
@@ -1241,7 +1286,7 @@ fn a_file_left_by_a_killed_process_opens_without_a_full_repair() {
         .rposition(|ops| ops.iter().any(WriteOp::must_survive_a_crash))
         .unwrap();
     let directory = TempDir::new().unwrap();
-    let mut on_disk = open(&directory);
+    let mut on_disk = open::<RedbStorage>(&directory);
     let mut in_memory = MemoryStorage::new();
     for (index, ops) in writes().into_iter().enumerate() {
         on_disk.write(ops.clone());
@@ -1263,13 +1308,12 @@ fn a_file_left_by_a_killed_process_opens_without_a_full_repair() {
     assert!(open_result.is_ok(), "{:?}", open_result.err());
     drop(open_result);
 
-    assert_same_contents(&open(&killed_copy), &in_memory);
+    assert_same_contents(&open::<RedbStorage>(&killed_copy), &in_memory);
 }
 
-#[test]
-fn a_write_is_applied_in_order() {
+fn a_write_is_applied_in_order<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut storage = open(&directory);
+    let mut storage = open::<S>(&directory);
     let ip = "10.0.0.1".parse().unwrap();
     storage.write(vec![
         WriteOp::PutScore { ip, score: 1 },
@@ -1281,7 +1325,7 @@ fn a_write_is_applied_in_order() {
 #[test]
 fn a_file_another_process_holds_open_is_refused() {
     let directory = TempDir::new().unwrap();
-    let _held = open(&directory);
+    let _held = open::<RedbStorage>(&directory);
     let error = RedbStorage::open(directory.path().join("chain.redb")).unwrap_err();
     assert!(matches!(error, OpenError::Database(_)), "{error}");
 }
@@ -1444,12 +1488,11 @@ fn test_only_the_exact_storage_marker_is_accepted() {
     }
 }
 
-#[test]
-fn an_aux_pow_is_stored_with_its_block_and_outlives_a_reopen() {
+fn an_aux_pow_is_stored_with_its_block_and_outlives_a_reopen<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
     let (genesis_hash, genesis) = block(BlockHash::default(), 0, 0);
     let (first_hash, first) = block(genesis_hash, 1, 0);
-    let mut storage = open(&directory);
+    let mut storage = open::<S>(&directory);
     storage.write(vec![
         WriteOp::PutBlock {
             block_hash: genesis_hash,
@@ -1469,7 +1512,7 @@ fn an_aux_pow_is_stored_with_its_block_and_outlives_a_reopen() {
         block_hash: first_hash,
         status: BlockStatus::StateInvalid,
     }]);
-    let check = |storage: &RedbStorage| {
+    let check = |storage: &S| {
         assert_eq!(storage.aux_pow(first_hash), Some(aux_pow_of(&first)));
         assert_eq!(storage.aux_pow(genesis_hash), None);
         assert_eq!(storage.aux_pow(BlockHash::from([0xee; 32])), None);
@@ -1480,13 +1523,12 @@ fn an_aux_pow_is_stored_with_its_block_and_outlives_a_reopen() {
     };
     check(&storage);
     drop(storage);
-    check(&open(&directory));
+    check(&open::<S>(&directory));
 }
 
-#[test]
-fn a_file_stays_bound_to_the_network_params_it_was_first_given() {
+fn a_database_stays_bound_to_the_network_params_it_was_first_given<S: TestStorage>() {
     let directory = TempDir::new().unwrap();
-    let mut storage = open(&directory);
+    let mut storage = open::<S>(&directory);
     assert_eq!(storage.bind_to_network(b"network 1"), Ok(()));
     assert_eq!(storage.bind_to_network(b"network 1"), Ok(()));
     let other = OtherNetwork {
@@ -1495,7 +1537,7 @@ fn a_file_stays_bound_to_the_network_params_it_was_first_given() {
     assert_eq!(storage.bind_to_network(b"network 2"), Err(other.clone()));
     drop(storage);
     // Across opens too, and a refused call did not replace what is stored.
-    let mut reopened = open(&directory);
+    let mut reopened = open::<S>(&directory);
     assert_eq!(reopened.bind_to_network(b"network 2"), Err(other));
     assert_eq!(reopened.bind_to_network(b"network 1"), Ok(()));
 }
@@ -1589,100 +1631,52 @@ fn generated_state_op() -> impl proptest::strategy::Strategy<Value = WriteOp> {
     ]
 }
 
-/// The rows of a table keyed by 32 bytes, as key and value bytes, in the table's order.
-type TableBytes = Vec<([u8; 32], Vec<u8>)>;
+/// The state tables, in the order of [`expected_state_tables`].
+const STATE_TABLES: [&str; 5] = [
+    "accounts",
+    "account_policy_states",
+    "watcher_history",
+    "delayed_transfers",
+    "delayed_meta",
+];
 
-/// The rows of `table` as the file holds them, key and value bytes, in the table's order.
-fn table_bytes(storage: &RedbStorage, table: TableDefinition<'_, HashKey, &[u8]>) -> TableBytes {
-    let table = storage
-        .database
-        .begin_read()
-        .unwrap()
-        .open_table(table)
-        .unwrap();
-    table
-        .iter()
-        .unwrap()
-        .map(|row| {
-            let (key, value) = row.unwrap();
-            (*key.value(), value.value().to_vec())
-        })
-        .collect()
-}
-
-/// The rows of the `accounts` table as the file holds them.
-fn accounts_table_bytes(storage: &RedbStorage) -> TableBytes {
-    table_bytes(storage, ACCOUNTS)
-}
-
-/// The rows of the state tables, as key and value bytes, each table in its own order.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct StateTablesBytes {
-    /// Account records, policy states and watcher histories.
-    keyed_by_32_bytes: [TableBytes; 3],
-    delayed_transfers: Vec<([u8; DELAYED_TRANSFER_KEY_BYTES], Vec<u8>)>,
-    /// The rows of `delayed_meta`: the next sequence number, or none.
-    delayed_meta: Vec<(String, u64)>,
-}
-
-/// The rows of the state tables as the file holds them.
-fn state_tables_bytes(storage: &RedbStorage) -> StateTablesBytes {
-    let read = storage.database.begin_read().unwrap();
-    StateTablesBytes {
-        keyed_by_32_bytes: [
-            table_bytes(storage, ACCOUNTS),
-            table_bytes(storage, ACCOUNT_POLICY_STATES),
-            table_bytes(storage, WATCHER_HISTORY),
-        ],
-        delayed_transfers: read
-            .open_table(DELAYED_TRANSFERS)
-            .unwrap()
-            .iter()
-            .unwrap()
-            .map(|row| {
-                let (key, value) = row.unwrap();
-                (*key.value(), value.value().to_vec())
-            })
-            .collect(),
-        delayed_meta: read
-            .open_table(DELAYED_META)
-            .unwrap()
-            .iter()
-            .unwrap()
-            .map(|row| {
-                let (key, value) = row.unwrap();
-                (key.value().to_owned(), value.value())
-            })
-            .collect(),
-    }
+/// The rows of the state tables as the database holds them.
+fn state_tables(storage: &impl TestStorage) -> [TableRows; 5] {
+    STATE_TABLES.map(|table| storage.table_rows(table))
 }
 
 /// The rows of the state tables that hold `in_memory`'s state: one per row, none for an
 /// absent one, each table in key order, which is the table's.
-fn expected_state_tables_bytes(in_memory: &MemoryStorage) -> StateTablesBytes {
-    let mut tables = StateTablesBytes::default();
+fn expected_state_tables(in_memory: &MemoryStorage) -> [TableRows; 5] {
+    let mut tables = [const { TableRows::new() }; 5];
+    let [
+        accounts,
+        policies,
+        watchers,
+        delayed_transfers,
+        delayed_meta,
+    ] = &mut tables;
     for row in in_memory.state_rows() {
         match row {
             StateRow::Account(address, record) => {
-                tables.keyed_by_32_bytes[0].push((*address.as_bytes(), encode_account(&record)));
+                accounts.push((address.as_bytes().to_vec(), encode_account(&record)));
             }
             StateRow::AccountPolicyState(address, policy) => {
                 let policy = policy.expect("a row that is there is not absent");
-                tables.keyed_by_32_bytes[1].push((*address.as_bytes(), policy.encode()));
+                policies.push((address.as_bytes().to_vec(), policy.encode()));
             }
             StateRow::Watcher(address, watcher) => {
-                tables.keyed_by_32_bytes[2].push((*address.as_bytes(), watcher.encode()));
+                watchers.push((address.as_bytes().to_vec(), watcher.encode()));
             }
             StateRow::DelayedTransfer(key, delayed_transfer) => {
                 let delayed_transfer = delayed_transfer.expect("a row that is there is not absent");
-                tables
-                    .delayed_transfers
-                    .push((key.to_bytes(), delayed_transfer.encode()));
+                delayed_transfers.push((key.to_bytes().to_vec(), delayed_transfer.encode()));
             }
             StateRow::DelayedSequence(next_sequence_number) => {
-                tables
-                    .delayed_meta
-                    .push((NEXT_SEQUENCE_NUMBER_KEY.to_owned(), next_sequence_number));
+                delayed_meta.push((
+                    NEXT_SEQUENCE_NUMBER_KEY.as_bytes().to_vec(),
+                    next_sequence_number.to_be_bytes().to_vec(),
+                ));
             }
         }
     }
@@ -1690,9 +1684,9 @@ fn expected_state_tables_bytes(in_memory: &MemoryStorage) -> StateTablesBytes {
 }
 
 /// Checks that the two storages read the same state and the same undo records, and that the
-/// file's state tables are the memory storage's state, row for row and byte for byte.
+/// state tables on disk are the memory storage's state, row for row and byte for byte.
 fn assert_same_state_and_undo_records(
-    on_disk: &RedbStorage,
+    on_disk: &impl TestStorage,
     in_memory: &MemoryStorage,
     block_hashes: &[BlockHash],
 ) {
@@ -1738,10 +1732,7 @@ fn assert_same_state_and_undo_records(
             "the undo record of {block_hash:?}"
         );
     }
-    assert_eq!(
-        state_tables_bytes(on_disk),
-        expected_state_tables_bytes(in_memory)
-    );
+    assert_eq!(state_tables(on_disk), expected_state_tables(in_memory));
 }
 
 /// A generated block: the index of the account it rewards, and its transactions, each one
@@ -1752,7 +1743,7 @@ type GeneratedBlock = (u8, Vec<(u8, u8, u128)>);
 /// of its sender, which signs it: each nonce is the sender's at that point of the block.
 fn generated_txs(
     executor: &Executor,
-    on_disk: &RedbStorage,
+    on_disk: &impl StateStorage,
     block: &GeneratedBlock,
 ) -> Vec<(TxBody, Signers)> {
     let mut num_sent = [0u64; NUM_GENERATED_ACCOUNTS as usize];
@@ -1798,23 +1789,23 @@ fn assert_listed_entry(
     assert_eq!(storage.tx_body(entry.tx_hash).as_ref(), Some(&copy.body));
     assert!(storage.has_entry(&entry));
     assert_eq!(storage.proven_by(&entry), proof);
+    assert_eq!(storage.required_proof(&entry), proof);
     let expected_copy = proof.is_none().then_some(copy);
     assert_eq!(storage.listed_tx(&entry).as_ref(), expected_copy);
     assert_eq!(storage.stored_copy(&entry).as_ref(), expected_copy);
 }
 
-proptest::proptest! {
-    // Every write of the state is synced to the disk, so the cases are few.
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(32))]
+/// Every write of the state is synced to the disk, so the cases are few.
+const NUM_PROPERTY_CASES: u32 = 32;
 
-    /// Each step adds a sibling, optionally switches to it and optionally replaces
-    /// its signatures. Repeated body and key choices must keep any earlier mark.
-    #[test]
-    fn test_all_stored_forks_keep_their_listed_entries(
+/// Each step adds a sibling, optionally switches to it and optionally replaces
+/// its signatures. Repeated body and key choices must keep any earlier mark.
+fn test_all_stored_forks_keep_their_listed_entries<S: TestStorage>() {
+    proptest!(ProptestConfig::with_cases(NUM_PROPERTY_CASES), |(
         steps in proptest::collection::vec((0u8..3, 0u8..3, any::<bool>(), any::<bool>()), 2..9),
-    ) {
+    )| {
         let directory = TempDir::new().unwrap();
-        let mut disk = open(&directory);
+        let mut disk = open::<S>(&directory);
         let mut memory = MemoryStorage::new();
         let (parent_hash, parent) = block(BlockHash::default(), 0, 0);
         let genesis = head_of(parent_hash, &parent);
@@ -1861,20 +1852,23 @@ proptest::proptest! {
                 prop_assert_eq!(disk.blocks_including(entry.tx_hash), inclusions);
             }
         }
-    }
+    });
+}
 
-    /// Differential: after any writes of state rows and undo records, the file reads as the
-    /// memory storage does, its state tables hold that state byte for byte, with no
-    /// row for an absent value, and it reads the same once reopened.
-    #[test]
-    fn any_writes_of_state_rows_and_undo_records_read_back_as_from_the_memory_storage(
+/// Differential: after any writes of state rows and undo records, the database reads as the
+/// memory storage does, its state tables hold that state byte for byte, with no
+/// row for an absent value, and it reads the same once reopened.
+fn any_writes_of_state_rows_and_undo_records_read_back_as_from_the_memory_storage<
+    S: TestStorage,
+>() {
+    proptest!(ProptestConfig::with_cases(NUM_PROPERTY_CASES), |(
         writes in proptest::collection::vec(
             proptest::collection::vec(generated_state_op(), 1..6),
             1..6,
         ),
-    ) {
+    )| {
         let directory = TempDir::new().unwrap();
-        let mut on_disk = open(&directory);
+        let mut on_disk = open::<S>(&directory);
         let mut in_memory = MemoryStorage::new();
         let block_hashes: Vec<BlockHash> =
             (0..NUM_GENERATED_BLOCKS).map(generated_block_hash).collect();
@@ -1884,15 +1878,16 @@ proptest::proptest! {
             assert_same_state_and_undo_records(&on_disk, &in_memory, &block_hashes);
         }
         drop(on_disk);
-        assert_same_state_and_undo_records(&open(&directory), &in_memory, &block_hashes);
-    }
+        assert_same_state_and_undo_records(&open::<S>(&directory), &in_memory, &block_hashes);
+    });
+}
 
-    /// Undo, on disk: generated blocks are applied to the state the file holds and reverted
-    /// newest first from the undo records it holds. After each revert the `accounts` table is
-    /// byte for byte what it was before the block, and at every step the file reads as the
-    /// memory storage given the same writes.
-    #[test]
-    fn blocks_applied_then_reverted_leave_the_accounts_table_byte_for_byte_as_it_was(
+/// Undo, on disk: generated blocks are applied to the state the database holds and reverted
+/// newest first from the undo records it holds. After each revert the `accounts` table is
+/// byte for byte what it was before the block, and at every step the database reads as the
+/// memory storage given the same writes.
+fn blocks_applied_then_reverted_leave_the_accounts_table_byte_for_byte_as_it_was<S: TestStorage>() {
+    proptest!(ProptestConfig::with_cases(NUM_PROPERTY_CASES), |(
         funded in proptest::collection::vec(
             proptest::prelude::any::<bool>(),
             usize::from(NUM_GENERATED_ACCOUNTS),
@@ -1907,7 +1902,7 @@ proptest::proptest! {
             ),
             1..5,
         ),
-    ) {
+    )| {
         let rules = FixedTargetRules {
             target: CompactTarget::EASIEST,
             reward: Amount(1_000),
@@ -1918,7 +1913,7 @@ proptest::proptest! {
             .unwrap(),
         };
         let directory = TempDir::new().unwrap();
-        let mut on_disk = open(&directory);
+        let mut on_disk = open::<S>(&directory);
         let mut in_memory = MemoryStorage::new();
         // A funded account is past its first action, with the policy of its one key.
         let genesis_rows: Vec<WriteOp> = (0..NUM_GENERATED_ACCOUNTS)
@@ -1940,11 +1935,11 @@ proptest::proptest! {
 
         let mut executor = Executor::new(2);
         // Each applied block's header, with the table's bytes before the block.
-        let mut applied: Vec<(BlockHeader, TableBytes)> = Vec::new();
+        let mut applied: Vec<(BlockHeader, TableRows)> = Vec::new();
         let mut block_hashes: Vec<BlockHash> = Vec::new();
         let mut parent_hash = BlockHash::default();
         for block in &blocks {
-            let bytes_at_head = accounts_table_bytes(&on_disk);
+            let bytes_at_head = on_disk.table_rows(ACCOUNTS.name());
             let txs = generated_txs(&executor, &on_disk, block);
             let signed: Vec<SignedBody<'_>> = txs
                 .iter()
@@ -2010,13 +2005,13 @@ proptest::proptest! {
             let ops = executor.revert(&header, undo, &[]);
             on_disk.write(ops.clone());
             in_memory.write(ops);
-            proptest::prop_assert_eq!(accounts_table_bytes(&on_disk), bytes_before_block);
+            proptest::prop_assert_eq!(on_disk.table_rows(ACCOUNTS.name()), bytes_before_block);
             proptest::prop_assert_eq!(on_disk.block_undo(header.hash()), None);
             proptest::prop_assert_eq!(on_disk.block_signer_keys(header.hash()), None);
             proptest::prop_assert_eq!(on_disk.block_releases(header.hash()), None);
             assert_same_state_and_undo_records(&on_disk, &in_memory, &block_hashes);
         }
-    }
+    });
 }
 
 /// A directory holding `chain.redb`, a file whose one row is the `chain_meta` row `key` with
@@ -2057,8 +2052,7 @@ fn tables_and_meta_rows(path: &Path) -> (Vec<String>, Vec<(String, Vec<u8>)>) {
     (table_names, meta_rows)
 }
 
-#[test]
-fn test_watcher_undo_restores_a_full_history_after_pruning_and_reopen() {
+fn test_watcher_undo_restores_a_full_history_after_pruning_and_reopen<S: TestStorage>() {
     let address = sender_address(1);
     let mut full = WatcherState::default();
     let window = Delay::TwoWeeks.seconds();
@@ -2090,7 +2084,7 @@ fn test_watcher_undo_restores_a_full_history_after_pruning_and_reopen() {
 
     let directory = TempDir::new().unwrap();
     let (block_hash, stored) = block(BlockHash::default(), 1, 7);
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     let mut memory = MemoryStorage::new();
     let prior = StateRow::Watcher(address, full.clone());
     for ops in [
@@ -2107,13 +2101,10 @@ fn test_watcher_undo_restores_a_full_history_after_pruning_and_reopen() {
     ] {
         memory.write(ops.clone());
         disk.write(ops);
-        assert_eq!(
-            state_tables_bytes(&disk),
-            expected_state_tables_bytes(&memory)
-        );
+        assert_eq!(state_tables(&disk), expected_state_tables(&memory));
     }
     drop(disk);
-    let mut disk = open(&directory);
+    let mut disk = open::<S>(&directory);
     assert_eq!(disk.watcher(address), next);
     let undo = disk.block_undo(block_hash).unwrap();
     disk.write(Executor::new(0).revert(&stored.header, undo, &[]));
@@ -2121,5 +2112,5 @@ fn test_watcher_undo_restores_a_full_history_after_pruning_and_reopen() {
     assert_eq!(disk.block_undo(block_hash), None);
     full.transition(Delay::Zero, 2 * window + 1).unwrap();
     disk.write(vec![WriteOp::PutStateRow(StateRow::Watcher(address, full))]);
-    assert!(table_bytes(&disk, WATCHER_HISTORY).is_empty());
+    assert_eq!(disk.table_rows(WATCHER_HISTORY.name()), vec![]);
 }
