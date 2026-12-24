@@ -7,8 +7,9 @@
 #   docker build -f prover/Dockerfile -t <registry>/spq-prover:<tag> .
 
 #
-# The image is for x86-64 machines with AVX2 (x86-64-v3): Intel from Haswell on, and every AMD
-# machine of GCE. On a CPU without it the binary dies of an illegal instruction, and GCE's N1
+# The image is for x86-64 machines with AVX2 (x86-64-v3), whose CPUs all have PCLMULQDQ too: Intel
+# from Haswell on, and every AMD machine of GCE.
+# On a CPU without AVX2 the binary dies of an illegal instruction, and GCE's N1
 # family may still place a pod on one (Sandy Bridge, Ivy Bridge), so keep the prover's pods
 # off N1 or build with `--build-arg TARGET_CPU=x86-64`. The families measured here have it:
 # E2, C2D and N2. stwo compiles its AVX2
@@ -23,15 +24,19 @@
 # digest (`docker buildx imagetools inspect <tag>`).
 FROM --platform=linux/amd64 rust:slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS build
 ARG TARGET_CPU=x86-64-v3
+# For RocksDB, as in the root Dockerfile.
+RUN apt-get update && apt-get install -y --no-install-recommends g++ libclang-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 WORKDIR /src/prover
-# The flag is the target's alone, with the target named: build scripts and procedural macros run
+# `RUSTFLAGS` replaces the flags of `.cargo/config.toml`, whose CPU would else win over this one.
+# With the target named, the flags are the target's alone: build scripts and procedural macros run
 # on the machine that builds the image, which may lack the instructions (an emulated one does).
-RUN CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=${TARGET_CPU}" \
+RUN RUSTFLAGS="-C target-cpu=${TARGET_CPU} -C target-feature=+pclmulqdq" \
     cargo build --release --locked -p starknet-pq-prover --target x86_64-unknown-linux-gnu
 
-FROM --platform=linux/amd64 debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM --platform=linux/amd64 debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS prover
 RUN useradd --uid 10001 --create-home spq && mkdir /data && chown 10001 /data
 COPY --from=build /src/prover/target/x86_64-unknown-linux-gnu/release/spq-prover /usr/local/bin/spq-prover
 # The mode is set here, so the image does not depend on the mode of the file in the checkout.

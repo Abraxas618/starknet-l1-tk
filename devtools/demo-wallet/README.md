@@ -265,7 +265,8 @@ NEXT_PUBLIC_SPQ_RPC_URL=http://127.0.0.1:9545/v0 pnpm dev
 ```
 
 `pnpm dev` builds the signer, then serves the wallet on http://localhost:3000. It needs a node
-that serves the API at that URL. From the repository root run
+that serves the API at that URL, and building one needs a C++ compiler and libclang (the
+[root README](../../README.md#quickstart) names the packages). From the repository root run
 
 ```bash
 API_PORT=9545 scripts/devnet.sh 1

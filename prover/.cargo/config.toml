@@ -1,6 +1,9 @@
 # stwo's SIMD backend compiles its AVX2 code only when the target has AVX2, and a proof takes
 # about 1.8 times as long without. x86-64-v3 has it; a binary built so does not start on a CPU
-# without. The `RUSTFLAGS` environment variable replaces these flags, and CI sets the same
-# ones with it (`.github/workflows/ci.yml`).
+# without. Not `native`, since CI's cache moves between runners of different CPUs. The `RUSTFLAGS`
+# environment variable replaces these flags.
+#
+# RocksDB's C++ takes these flags too, and does not compile for a CPU with AVX but without
+# PCLMULQDQ. x86-64-v3 does not name that instruction. Every Intel and AMD CPU with AVX2 has it.
 [target.'cfg(target_arch = "x86_64")']
-rustflags = ["-C", "target-cpu=x86-64-v3"]
+rustflags = ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+pclmulqdq"]

@@ -54,6 +54,12 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    env:
+      # Clippy links nothing, so RocksDB's C++ need not be compiled for it: named a directory to
+      # link the library from, which need not exist, its build script writes the bindings alone.
+      # Only for a job that never links: in a target directory that also builds, setting and
+      # unsetting it compiles RocksDB again each time.
+      ROCKSDB_LIB_DIR: /not-linked-by-lint
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain from rust-toolchain.toml
@@ -206,11 +212,6 @@ jobs:
     defaults:
       run:
         working-directory: prover
-    env:
-      # AVX2, which every GitHub-hosted x86 runner has: stwo compiles its AVX2 code for the field
-      # and the FFT only when the target has it. Not `native`, since the cache moves between
-      # runners of different CPUs.
-      RUSTFLAGS: -C target-cpu=x86-64-v3
     steps:
       - if: ${{ needs.changes.outputs.prover != 'true' }}
         working-directory: .

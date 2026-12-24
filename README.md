@@ -56,7 +56,9 @@ for transfers. Account 5 also supports guardian recovery.
 
 ## Quickstart
 
-**Prerequisites:** [rustup](https://rustup.rs/) and [cargo-nextest](https://nexte.st/). The
+**Prerequisites:** [rustup](https://rustup.rs/), [cargo-nextest](https://nexte.st/), and, to
+compile RocksDB, a C++ compiler and libclang (`apt-get install g++ libclang-dev` on Debian and
+Ubuntu, the Xcode command line tools on macOS). The
 toolchains are pinned (`rust-toolchain.toml`, plus a nightly in `prover/rust-toolchain.toml`) and
 installed on the first build.
 

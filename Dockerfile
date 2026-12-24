@@ -19,6 +19,9 @@
 # digest, after the tag the digest was taken from; to update one, take the tag's current digest
 # (`docker buildx imagetools inspect <tag>`).
 FROM rust:slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS build
+# RocksDB is C++, compiled from source, and libclang reads its header for the bindings to it.
+RUN apt-get update && apt-get install -y --no-install-recommends g++ libclang-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
 # The commit the binary says it was built from (the API's `spq_getNetwork`); empty for none.

@@ -149,3 +149,6 @@ opt-level = 3
 # SLH-BLAKE2s signing computes millions of BLAKE2s compressions.
 [profile.dev.package.blake2]
 opt-level = 3
+# RocksDB's C++; see the root workspace's profile.
+[profile.dev.package.librocksdb-sys]
+opt-level = 1

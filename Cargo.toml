@@ -98,3 +98,8 @@ opt-level = 3
 # SLH-BLAKE2s also uses the hash implementation in primitives.
 [profile.dev.package.starknet-pq-primitives]
 opt-level = 3
+# RocksDB's C++. At this level it compiles as fast as unoptimized, and the library takes 42 MB:
+# unoptimized 222 MB, and with debug info too, the default, 995 MB.
+[profile.dev.package.librocksdb-sys]
+opt-level = 1
+debug = false

@@ -51,16 +51,54 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Two targets with one build stage, so one job, which compiles it once.
           - dockerfile: Dockerfile
-            target: node
-          - dockerfile: Dockerfile
-            target: devnet-tools
+            targets: node devnet-tools
           - dockerfile: prover/Dockerfile
-            target: ""
+            targets: prover
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Compiling RocksDB takes longer than the rest of an image's build, so a build links the
+      # library an earlier one compiled, if nothing that shapes it has changed since: the crates
+      # that compile it (their versions are in the lock file, their features in the storage crate's
+      # manifest) and the files named here.
+      # These images are thrown away. Those of `publish-images.yml` compile their own.
+      - name: Name what shapes the compiled RocksDB
+        id: shape
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          cd "$(dirname "$DOCKERFILE")"
+          {
+            grep -A 3 -E '^name = "(rocksdb|librocksdb-sys|lz4-sys|cc)"$' Cargo.lock
+            git ls-files --stage -- Dockerfile Cargo.toml rust-toolchain.toml .cargo \
+              :/crates/starknet-pq-storage/Cargo.toml :/.github/workflows/images.yml
+          } > "$RUNNER_TEMP/shape"
+          cat "$RUNNER_TEMP/shape"
+          echo "digest=$(sha256sum < "$RUNNER_TEMP/shape" | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      # The library and the configuration that links it. `COPY . .` takes both into the image's
+      # build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: rocksdb
+        with:
+          path: .cargo
+          key: rocksdb-${{ steps.shape.outputs.digest }}
       - name: docker build (no push)
         env:
           DOCKERFILE: ${{ matrix.dockerfile }}
-          TARGET: ${{ matrix.target }}
-        run: docker build -f "$DOCKERFILE" ${TARGET:+--target "$TARGET"} .
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          for target in $TARGETS; do
+            docker build -f "$DOCKERFILE" --target "$target" .
+          done
+      # The build stage is built already, so the first command only names it.
+      - name: Take out the compiled RocksDB, to keep
+        if: steps.rocksdb.outputs.cache-hit != 'true'
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          docker build -f "$DOCKERFILE" --target build -t build-stage .
+          mkdir .cargo
+          docker run --rm -v "$PWD/.cargo:/kept" build-stage \
+            sh -c 'cp "$(find target -name librocksdb.a)" /kept'
+          printf '[env]\nROCKSDB_LIB_DIR = "/src/.cargo"\nROCKSDB_STATIC = "1"\n' > .cargo/config.toml
