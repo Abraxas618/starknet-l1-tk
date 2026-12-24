@@ -24,7 +24,7 @@
 //!   parameters — 32-byte keys and 17,088-byte signatures, faster to sign.
 //!
 //! The circuit library supports both SLH-BLAKE2s variants and SLH-DSA-SHA2-128s.
-//! The current authorization proof formats cover only SLH-BLAKE2s-128s.
+//! The authorization proof formats cover SLH-DSA-SHA2-128s and SLH-BLAKE2s-128s.
 //!
 //! Signing is deterministic in all four, so a key signs a message the same way every time and
 //! needs no randomness: SLH-DSA's deterministic variant (FIPS 205 Algorithm 22 with `opt_rand` set

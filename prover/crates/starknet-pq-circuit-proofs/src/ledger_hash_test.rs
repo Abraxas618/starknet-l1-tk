@@ -38,14 +38,12 @@ fn test_ledger_hash_gadget_matches_the_native_ledger_hash() {
 }
 
 #[test]
-fn test_ledger_hash_matches_native_on_the_standard_leaf_list_length() {
-    // The standard leaf hashes its list of entries, a transaction hash and a key hash each.
-    let standard = AuthorizationProofConfig::standard();
-    let [leaf] = standard.leaves.as_slice() else {
-        panic!("the standard config has one leaf");
-    };
-    let num_bytes = leaf.signatures * AUTHORIZATION_ENTRY_BYTES;
-    assert_ledger_hash_matches(AUTHORIZATION_LIST_TAG, num_bytes);
+fn test_ledger_hash_matches_native_on_the_standard_leaves_list_lengths() {
+    // Each standard leaf hashes its list of entries, a transaction hash and a key hash each.
+    for leaf in &AuthorizationProofConfig::standard().leaves {
+        let num_bytes = leaf.signatures * AUTHORIZATION_ENTRY_BYTES;
+        assert_ledger_hash_matches(AUTHORIZATION_LIST_TAG, num_bytes);
+    }
 }
 
 /// Checks the gadget's hash of `num_bytes` bytes of data under `domain` against the native one,

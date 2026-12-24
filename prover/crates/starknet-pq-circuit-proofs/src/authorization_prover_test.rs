@@ -2,52 +2,73 @@
 //! builds a circuit.
 
 use starknet_pq_ledger_core::{Authorization, Signature, SignatureScheme};
+use starknet_pq_proof_verifier::{LeafConfig, ProofFormat};
 use starknet_pq_test_utils::{FAKE_NETWORK, FakeTxGenerator};
 
 use crate::authorization_prover::{ProveError, check_signatures};
 use crate::tx_signature::TxSignature;
 
+/// The leaves of the insecure test format: one of each scheme the formats prove.
+fn leaves() -> Vec<LeafConfig> {
+    ProofFormat::InsecureTest.config().leaves
+}
+
 #[test]
 fn test_empty_list_is_refused() {
-    assert_eq!(check_signatures(&[]), Err(ProveError::Empty));
+    assert_eq!(check_signatures(&leaves(), &[]), Err(ProveError::Empty));
 }
 
 #[test]
-fn test_valid_signatures_pass() {
-    assert_eq!(
-        check_signatures(&signed(SignatureScheme::SlhBlake2s128s, 2)),
-        Ok(())
-    );
+fn test_valid_signatures_of_either_proven_scheme_pass() {
+    let mut signatures = signed(SignatureScheme::SlhBlake2s128s, 2);
+    signatures.extend(signed(SignatureScheme::SlhDsaSha2_128s, 1));
+    assert_eq!(check_signatures(&leaves(), &signatures), Ok(()));
 }
 
 #[test]
-fn test_a_signature_of_another_scheme_is_refused() {
+fn test_a_signature_of_a_scheme_the_config_does_not_prove_is_refused() {
     let mut signatures = signed(SignatureScheme::SlhBlake2s128s, 1);
     signatures.extend(signed(SignatureScheme::SlhDsaSha2_128s, 1));
+    let blake2s_leaf: Vec<LeafConfig> = leaves()
+        .into_iter()
+        .filter(|leaf| leaf.scheme == SignatureScheme::SlhBlake2s128s)
+        .collect();
     assert_eq!(
-        check_signatures(&signatures),
+        check_signatures(&blake2s_leaf, &signatures),
         Err(ProveError::UnsupportedScheme {
             signature_index: 1,
             scheme: SignatureScheme::SlhDsaSha2_128s,
+        })
+    );
+    let mut signatures = signed(SignatureScheme::SlhDsaSha2_128s, 1);
+    signatures.extend(signed(SignatureScheme::SlhDsaSha2_128f, 1));
+    assert_eq!(
+        check_signatures(&leaves(), &signatures),
+        Err(ProveError::UnsupportedScheme {
+            signature_index: 1,
+            scheme: SignatureScheme::SlhDsaSha2_128f,
         })
     );
 }
 
 #[test]
 fn test_a_tampered_signature_is_refused() {
-    let mut signatures = signed(SignatureScheme::SlhBlake2s128s, 2);
-    let authorization = &signatures[1].authorization;
-    let mut signature_bytes = authorization.signature().as_bytes().to_vec();
-    signature_bytes[100] ^= 1;
-    signatures[1].authorization = Authorization::new(
-        authorization.public_key().clone(),
-        Signature::new(SignatureScheme::SlhBlake2s128s, &signature_bytes).expect("same length"),
-    )
-    .expect("same scheme");
-    assert_eq!(
-        check_signatures(&signatures),
-        Err(ProveError::InvalidSignature { signature_index: 1 })
-    );
+    for scheme in leaves().iter().map(|leaf| leaf.scheme) {
+        let mut signatures = signed(scheme, 2);
+        let authorization = &signatures[1].authorization;
+        let mut signature_bytes = authorization.signature().as_bytes().to_vec();
+        signature_bytes[100] ^= 1;
+        signatures[1].authorization = Authorization::new(
+            authorization.public_key().clone(),
+            Signature::new(scheme, &signature_bytes).expect("same length"),
+        )
+        .expect("same scheme");
+        assert_eq!(
+            check_signatures(&leaves(), &signatures),
+            Err(ProveError::InvalidSignature { signature_index: 1 }),
+            "{scheme:?}"
+        );
+    }
 }
 
 #[test]
@@ -56,7 +77,7 @@ fn test_a_signature_on_another_transaction_is_refused() {
     let mut signatures = signed(SignatureScheme::SlhBlake2s128s, 2);
     signatures[1].tx_hash = signatures[0].tx_hash;
     assert_eq!(
-        check_signatures(&signatures),
+        check_signatures(&leaves(), &signatures),
         Err(ProveError::InvalidSignature { signature_index: 1 })
     );
 }
@@ -75,7 +96,7 @@ fn test_two_keys_may_sign_one_transaction() {
         )
         .expect("the owner signs alone")
     });
-    assert_eq!(check_signatures(&signatures), Ok(()));
+    assert_eq!(check_signatures(&leaves(), &signatures), Ok(()));
     assert_eq!(signatures[0].tx_hash, signatures[1].tx_hash);
     assert_eq!(
         signatures.map(|signature| signature.entry().entry.key_hash),

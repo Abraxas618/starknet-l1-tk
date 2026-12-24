@@ -2,8 +2,8 @@
 //! crate pins: no circuit is built and no nightly toolchain is used.
 //!
 //! The proof is committed (`tests/vectors/insecure_test_two_signatures.proof`): the prover
-//! workspace made it of two fake signatures under the insecure test format, and a test there
-//! checks that it still makes the same bytes
+//! workspace made it of two fake signatures, one of each scheme the format proves, under the
+//! insecure test format, and a test there checks that it still makes the same bytes
 //! (`test_the_committed_proof_vector_is_the_proof_of_its_signatures`). Both workspaces use
 //! the same fixed hashes and fake accounts, independent of the current transaction encoding.
 
@@ -17,18 +17,26 @@ use starknet_pq_test_utils::proof_vector_inputs;
 
 const VECTOR: &[u8] = include_bytes!("vectors/insecure_test_two_signatures.proof");
 
-/// The vector's entries, both of SLH-BLAKE2s-128s keys.
+/// The vector's entries: an SLH-BLAKE2s-128s key's, then an SLH-DSA-SHA2-128s key's.
 fn vector_entries() -> Vec<TaggedAuthorizationEntry> {
-    proof_vector_inputs()
+    let entries: Vec<TaggedAuthorizationEntry> = proof_vector_inputs()
         .into_iter()
         .map(|(tx_hash, key)| TaggedAuthorizationEntry {
             entry: AuthorizationEntry {
                 tx_hash,
                 key_hash: key.public_key().key_hash(),
             },
-            scheme: SignatureScheme::SlhBlake2s128s,
+            scheme: key.public_key().scheme(),
         })
-        .collect()
+        .collect();
+    assert_eq!(
+        entries.iter().map(|entry| entry.scheme).collect::<Vec<_>>(),
+        [
+            SignatureScheme::SlhBlake2s128s,
+            SignatureScheme::SlhDsaSha2_128s
+        ]
+    );
+    entries
 }
 
 #[test]
@@ -40,9 +48,11 @@ fn the_pinned_keys_verify_a_proof_of_the_prover_for_its_entries_only() {
     // By its output, as a node checks a chain proof.
     let output = verifier.list_output(&entries).expect("two entries");
     assert_eq!(verifier.verify_output(VECTOR, &output), Ok(()));
+    // The entries are of different schemes, so their order in the list does not change the
+    // tree: each is in its scheme's subtree.
+    assert_eq!(verifier.verify(VECTOR, &[entries[1], entries[0]]), Ok(()));
 
-    // Other entries: swapped, one dropped, and a key that did not sign.
-    let swapped = [entries[1], entries[0]];
+    // Other entries: one dropped, and a key that did not sign.
     let other_key = [
         entries[0],
         TaggedAuthorizationEntry {
@@ -54,8 +64,8 @@ fn the_pinned_keys_verify_a_proof_of_the_prover_for_its_entries_only() {
         },
     ];
     for (name, other) in [
-        ("swapped", &swapped[..]),
-        ("one dropped", &entries[..1]),
+        ("the SHA2 entry dropped", &entries[..1]),
+        ("the BLAKE2s entry dropped", &entries[1..]),
         ("another key hash", &other_key[..]),
     ] {
         assert_eq!(
@@ -64,18 +74,33 @@ fn the_pinned_keys_verify_a_proof_of_the_prover_for_its_entries_only() {
             "{name}"
         );
     }
-    // An entry under a scheme the format proves no leaf of has no proof at all.
-    let other_scheme = [
-        entries[0],
+    // An entry under the other proven scheme falls in the other subtree, whose root no proof of
+    // it has; one under a scheme the format proves no leaf of has no proof at all.
+    let schemes_swapped = [
         TaggedAuthorizationEntry {
             scheme: SignatureScheme::SlhDsaSha2_128s,
+            ..entries[0]
+        },
+        TaggedAuthorizationEntry {
+            scheme: SignatureScheme::SlhBlake2s128s,
             ..entries[1]
         },
     ];
     assert_eq!(
-        verifier.verify(VECTOR, &other_scheme),
+        verifier.verify(VECTOR, &schemes_swapped),
+        Err(VerifyError::Rejected)
+    );
+    let unproven_scheme = [
+        entries[0],
+        TaggedAuthorizationEntry {
+            scheme: SignatureScheme::SlhDsaSha2_128f,
+            ..entries[1]
+        },
+    ];
+    assert_eq!(
+        verifier.verify(VECTOR, &unproven_scheme),
         Err(VerifyError::UnprovenScheme(
-            SignatureScheme::SlhDsaSha2_128s
+            SignatureScheme::SlhDsaSha2_128f
         ))
     );
 }

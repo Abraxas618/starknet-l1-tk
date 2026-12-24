@@ -1,18 +1,21 @@
-//! Proving a list of signatures: a leaf proof per `signatures` of them, those of the config's one
-//! leaf, folded two by two by the leaf fold, then two by two by the fold, into one root proof (see
+//! Proving a list of signatures: in a subtree per scheme, a leaf proof per `signatures` of the
+//! scheme's, folded two by two by its leaf fold, then two by two by the fold; then the subtrees'
+//! roots folded from the left into one root proof (see
 //! `starknet_pq_proof_verifier::authorization_tree`), all at once or as the signatures arrive.
 
 use core::fmt;
 
 use starknet_pq_ledger_core::{Digest, SignatureScheme};
 use starknet_pq_proof_verifier::authorization_tree::TreeBuilder;
-use starknet_pq_proof_verifier::{AuthorizationProofConfig, AuthorizationVerifier, VerifyError};
+use starknet_pq_proof_verifier::{
+    AuthorizationProofConfig, AuthorizationVerifier, LeafConfig, VerifyError,
+};
 
-use crate::authorization_circuit::{AuthorizationWitness, LeafScheme, leaf_with_witness};
+use crate::authorization_circuit::{AuthorizationWitness, leaf_with_witness};
 use crate::stwo_backend::{
     ProvenNode, deserialize_proof, fold_with_witness, output_value, prove_padded, serialize_proof,
 };
-use crate::tree_circuits::{SetupError, TreeKeys, TreeProvers};
+use crate::tree_circuits::{LeafProvers, SetupError, TreeKeys, TreeProvers};
 use crate::tx_signature::TxSignature;
 
 /// Why no authorization proof was made.
@@ -20,8 +23,7 @@ use crate::tx_signature::TxSignature;
 pub enum ProveError {
     /// The list is empty: there is nothing to prove.
     Empty,
-    /// The signature at `signature_index` is of a scheme this prover does not prove: its leaves
-    /// verify SLH-BLAKE2s-128s signatures.
+    /// The signature at `signature_index` is of a scheme the config has no leaf of.
     UnsupportedScheme {
         signature_index: usize,
         scheme: SignatureScheme,
@@ -48,7 +50,7 @@ impl fmt::Display for ProveError {
                 scheme,
             } => write!(
                 formatter,
-                "signature {signature_index} is of {}, which this prover does not prove",
+                "signature {signature_index} is of {}, which the config proves no leaf of",
                 scheme.name()
             ),
             Self::InvalidSignature { signature_index } => {
@@ -85,9 +87,10 @@ impl CombinedSide {
     }
 }
 
-/// Makes authorization proofs under one config. Holds the provers of the three circuits, with
+/// Makes authorization proofs under one config. Holds the provers of the tree's circuits, with
 /// their preprocessed traces and the commitments to them, which every proof borrows. Under
-/// [`AuthorizationProofConfig::standard`] a prover peaks near 93 GiB while it proves.
+/// [`AuthorizationProofConfig::standard`] a prover peaked near 93 GiB while it proved a
+/// SLH-BLAKE2s-128s leaf, measured before the SHA2 leaf and the larger fold layout it brought.
 pub struct AuthorizationProver {
     provers: TreeProvers,
     keys: TreeKeys,
@@ -96,8 +99,7 @@ pub struct AuthorizationProver {
 }
 
 impl AuthorizationProver {
-    /// A prover for `config`'s tree. Builds and commits to its three circuits, which takes
-    /// seconds.
+    /// A prover for `config`'s tree. Builds and commits to its circuits, which takes seconds.
     ///
     /// # Errors
     ///
@@ -123,21 +125,22 @@ impl AuthorizationProver {
     /// [`crate::AuthorizationVerifier`] of the same config recomputes it.
     ///
     /// Each signature is first verified natively, so a false statement is reported with the
-    /// signature it concerns rather than as a failed proof. Then the leaves are proven one by
-    /// one, each folded in as soon as its partner exists: for `l = ⌈n / signatures⌉`
-    /// leaves, `l` leaf proofs at the leaf's trace size, then `⌈l / 2⌉` leaf folds and
-    /// `max(1, ⌈l / 2⌉ - 1)` folds at the folds' trace size. Beyond `signatures`, the prover
-    /// holds one leaf's witnesses, the circuit being proven, and at most ⌊log2(⌈l / 2⌉)⌋ + 2
-    /// finished proofs.
+    /// signature it concerns rather than as a failed proof. Then, in the subtree of its scheme,
+    /// the leaves are proven one by one, each folded in as soon as its partner exists: for a
+    /// scheme with `n` signatures and `l = ⌈n / signatures⌉` leaves, `l` leaf proofs at the
+    /// leaf's trace size, then `⌈l / 2⌉` leaf folds and `max(1, ⌈l / 2⌉ - 1)` folds at the
+    /// folds' trace size; then one fold per subtree beyond the first. Beyond the signatures of
+    /// an unproven leaf per scheme, the prover holds the circuit being proven and at most
+    /// ⌊log2(⌈l / 2⌉)⌋ + 2 finished proofs per scheme.
     ///
     /// # Errors
     ///
     /// [`ProveError::Empty`] for no signatures; [`ProveError::UnsupportedScheme`] for the first
-    /// one that is not SLH-BLAKE2s-128s; [`ProveError::InvalidSignature`] for the first one
-    /// that does not verify; [`ProveError::ProvingFailed`] if a circuit does not hold or the
+    /// one of a scheme the config has no leaf of; [`ProveError::InvalidSignature`] for the first
+    /// one that does not verify; [`ProveError::ProvingFailed`] if a circuit does not hold or the
     /// backend fails.
     pub fn prove(&self, signatures: &[TxSignature]) -> Result<Vec<u8>, ProveError> {
-        check_signatures(signatures)?;
+        check_signatures(&self.provers.config.leaves, signatures)?;
         let mut proof = self.start();
         for signature in signatures {
             proof.push_checked(signature)?;
@@ -146,13 +149,22 @@ impl AuthorizationProver {
     }
 
     /// A proof to which signatures are pushed as they arrive. Each leaf is proven, and folded
-    /// in, as soon as its signatures are pushed, so [`ProofInProgress::finish`] has only the
-    /// last leaf, its leaf fold and the folds of the trailing subtrees left to prove.
+    /// in, as soon as its signatures are pushed, so [`ProofInProgress::finish`] has only each
+    /// scheme's last leaf, its leaf fold and the folds of the trailing subtrees left to prove,
+    /// and the folds of the schemes' roots.
     pub fn start(&self) -> ProofInProgress<'_> {
         ProofInProgress {
             prover: self,
-            leaf_witnesses: Vec::with_capacity(self.provers.leaf_config.signatures),
-            tree: TreeBuilder::new(),
+            subtrees: self
+                .provers
+                .leaves
+                .iter()
+                .map(|leaf| SchemeSubtree {
+                    leaf_witnesses: Vec::with_capacity(leaf.config.signatures),
+                    tree: TreeBuilder::new(),
+                    num_signatures: 0,
+                })
+                .collect(),
             num_signatures: 0,
             failed: false,
         }
@@ -214,32 +226,33 @@ impl AuthorizationProver {
         })
     }
 
-    fn prove_leaf(&self, witnesses: &[AuthorizationWitness]) -> Result<ProvenNode, ProveError> {
+    /// Proves `leaf`'s circuit of `witnesses`, which are of its scheme.
+    fn prove_leaf(
+        &self,
+        leaf: &LeafProvers,
+        witnesses: &[AuthorizationWitness],
+    ) -> Result<ProvenNode, ProveError> {
         // Every signature verified natively, so the circuit holds; one that does not is a
         // fault of this crate.
-        let context = leaf_with_witness(LeafScheme::SlhBlake2s128s, witnesses);
+        let context = leaf_with_witness(leaf.scheme, witnesses);
         if !context.is_circuit_valid() {
             return Err(ProveError::ProvingFailed);
         }
-        prove_padded(
-            context,
-            &self.provers.leaf_config.target_sizes,
-            &self.provers.leaf,
-        )
-        .map_err(|_| ProveError::ProvingFailed)
+        prove_padded(context, &leaf.config.target_sizes, &leaf.leaf)
+            .map_err(|_| ProveError::ProvingFailed)
     }
 
-    /// Proves `fold` of `left` and then `right`: two leaf proofs for the leaf fold, two proofs of
-    /// either fold for the fold.
+    /// Proves `fold` of `left` and then `right`: two leaf proofs of a scheme for its leaf fold,
+    /// two proofs of any fold for the fold.
     fn prove_fold(
         &self,
-        fold: TreeFold,
+        fold: TreeFold<'_>,
         left: &ProvenNode,
         right: &ProvenNode,
     ) -> Result<ProvenNode, ProveError> {
         let provers = &self.provers;
         let (children_shared_config, prover) = match fold {
-            TreeFold::LeafFold => (&provers.leaf_shared_config, &provers.leaf_fold),
+            TreeFold::LeafFold(leaf) => (&leaf.shared_config, &leaf.leaf_fold),
             TreeFold::Fold => (&provers.fold_shared_config, &provers.fold),
         };
         // Each child was proven here by the circuit `fold` takes its children from, or accepted
@@ -254,27 +267,52 @@ impl AuthorizationProver {
     }
 }
 
-/// One of the tree's two folds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TreeFold {
-    /// Verifies two leaf proofs.
-    LeafFold,
-    /// Verifies two proofs of either fold.
+/// One of the tree's folds.
+#[derive(Clone, Copy)]
+enum TreeFold<'provers> {
+    /// Verifies two leaf proofs of a scheme: its leaf fold.
+    LeafFold(&'provers LeafProvers),
+    /// Verifies two proofs of any fold.
     Fold,
+}
+
+/// The subtree of one scheme's signatures, as it is built.
+struct SchemeSubtree {
+    /// The witnesses of the leaf not proven yet, fewer than the leaf's signatures.
+    leaf_witnesses: Vec<AuthorizationWitness>,
+    tree: TreeBuilder<ProvenNode>,
+    num_signatures: usize,
+}
+
+impl SchemeSubtree {
+    /// Proves `leaf`'s circuit of the full leaf's witnesses and folds it in.
+    fn prove_full_leaf(
+        &mut self,
+        prover: &AuthorizationProver,
+        leaf: &LeafProvers,
+    ) -> Result<(), ProveError> {
+        let witnesses = std::mem::take(&mut self.leaf_witnesses);
+        let proven = prover.prove_leaf(leaf, &witnesses)?;
+        self.tree.push_leaf(
+            proven,
+            &mut |left, right| prover.prove_fold(TreeFold::LeafFold(leaf), left, right),
+            &mut |left, right| prover.prove_fold(TreeFold::Fold, left, right),
+        )
+    }
 }
 
 /// The proof of a list of signatures pushed one by one: [`AuthorizationProver::prove`] of the
 /// same signatures in the same order gives the same proof.
 ///
-/// It holds the witnesses of the leaf being filled and at most ⌊log2(⌈leaves / 2⌉)⌋ + 2 finished
-/// proofs, not the signatures.
+/// It holds, per scheme, the witnesses of the leaf being filled and at most
+/// ⌊log2(⌈leaves / 2⌉)⌋ + 2 finished proofs, not the signatures.
 pub struct ProofInProgress<'prover> {
     prover: &'prover AuthorizationProver,
-    /// The witnesses of the leaf not proven yet, fewer than the leaf's `signatures`.
-    leaf_witnesses: Vec<AuthorizationWitness>,
-    tree: TreeBuilder<ProvenNode>,
+    /// The subtree of each scheme the config proves, one per leaf of `prover.provers`, in
+    /// their order.
+    subtrees: Vec<SchemeSubtree>,
     num_signatures: usize,
-    /// A leaf or a fold failed, so the tree lost a node: every later call fails.
+    /// A leaf or a fold failed, so a tree lost a node: every later call fails.
     failed: bool,
 }
 
@@ -294,7 +332,11 @@ impl ProofInProgress<'_> {
         if self.failed {
             return Err(ProveError::ProvingFailed);
         }
-        check_signature(self.num_signatures, signature)?;
+        check_signature(
+            &self.prover.provers.config.leaves,
+            self.num_signatures,
+            signature,
+        )?;
         self.push_checked(signature)
     }
 
@@ -303,8 +345,10 @@ impl ProofInProgress<'_> {
         self.num_signatures
     }
 
-    /// The root proof's bytes over every signature pushed. The last leaf, if not full, is
-    /// filled by repeating the last signature, as [`AuthorizationProver::prove`] does.
+    /// The root proof's bytes over every signature pushed. Each scheme's last leaf, if not full,
+    /// is filled by repeating its last signature, as [`AuthorizationProver::prove`] does; the
+    /// roots of the schemes' subtrees are then folded from the left, in the order of the
+    /// config's leaves.
     ///
     /// # Errors
     ///
@@ -317,75 +361,87 @@ impl ProofInProgress<'_> {
         if self.num_signatures == 0 {
             return Err(ProveError::Empty);
         }
-        if let Some(last) = self.leaf_witnesses.last().cloned() {
-            let leaf_signatures = self.prover.provers.leaf_config.signatures;
-            self.leaf_witnesses.resize(leaf_signatures, last);
-            self.prove_full_leaf()?;
-        }
         let prover = self.prover;
-        let root = self.tree.finish(
-            &mut |left, right| prover.prove_fold(TreeFold::LeafFold, left, right),
-            &mut |left, right| prover.prove_fold(TreeFold::Fold, left, right),
-        )?;
+        let mut root: Option<ProvenNode> = None;
+        let subtrees = std::mem::take(&mut self.subtrees);
+        for (leaf, mut subtree) in prover.provers.leaves.iter().zip(subtrees) {
+            if subtree.num_signatures == 0 {
+                continue;
+            }
+            if let Some(last) = subtree.leaf_witnesses.last().cloned() {
+                subtree.leaf_witnesses.resize(leaf.config.signatures, last);
+                subtree.prove_full_leaf(prover, leaf)?;
+            }
+            let subtree_root = subtree.tree.finish(
+                &mut |left, right| prover.prove_fold(TreeFold::LeafFold(leaf), left, right),
+                &mut |left, right| prover.prove_fold(TreeFold::Fold, left, right),
+            )?;
+            root = Some(match root {
+                None => subtree_root,
+                Some(left) => prover.prove_fold(TreeFold::Fold, &left, &subtree_root)?,
+            });
+        }
+        let root = root.expect("a signature was pushed, so a subtree has one");
         Ok(serialize_proof(&root.proof))
     }
 
     /// [`Self::push`] of a signature that was verified natively.
     fn push_checked(&mut self, signature: &TxSignature) -> Result<(), ProveError> {
-        self.leaf_witnesses
-            .push(AuthorizationWitness::of(signature));
+        let prover = self.prover;
+        let witness = AuthorizationWitness::of(signature);
+        let (leaf, subtree) = prover
+            .provers
+            .leaves
+            .iter()
+            .zip(&mut self.subtrees)
+            .find(|(leaf, _)| leaf.scheme == witness.scheme)
+            .expect("the signature's scheme was checked to be one the config has a leaf of");
+        subtree.leaf_witnesses.push(witness);
+        subtree.num_signatures += 1;
         self.num_signatures += 1;
-        if self.leaf_witnesses.len() == self.prover.provers.leaf_config.signatures {
-            self.prove_full_leaf()?;
+        if subtree.leaf_witnesses.len() == leaf.config.signatures {
+            // A leaf or a fold lost is a tree lost: the proof is marked failed.
+            let result = subtree.prove_full_leaf(prover, leaf);
+            self.failed = result.is_err();
+            result?;
         }
         Ok(())
     }
-
-    /// Proves the full leaf of `leaf_witnesses` and folds it in, or marks the proof failed.
-    fn prove_full_leaf(&mut self) -> Result<(), ProveError> {
-        let prover = self.prover;
-        let witnesses = std::mem::take(&mut self.leaf_witnesses);
-        let result = prover.prove_leaf(&witnesses).and_then(|leaf| {
-            self.tree.push_leaf(
-                leaf,
-                &mut |left, right| prover.prove_fold(TreeFold::LeafFold, left, right),
-                &mut |left, right| prover.prove_fold(TreeFold::Fold, left, right),
-            )
-        });
-        self.failed = result.is_err();
-        result
-    }
 }
 
-/// Checks natively what the leaf circuit proves of `signatures`, so a list the prover cannot
-/// prove is refused before any circuit is built.
+/// Checks natively what the leaf circuits of a config with `leaves` prove of `signatures`, so a
+/// list the prover cannot prove is refused before any circuit is built.
 ///
 /// # Errors
 ///
 /// [`ProveError::Empty`] for no signatures; [`ProveError::UnsupportedScheme`] for the first one
-/// that is not SLH-BLAKE2s-128s; [`ProveError::InvalidSignature`] for the first one that does
-/// not verify.
-fn check_signatures(signatures: &[TxSignature]) -> Result<(), ProveError> {
+/// of a scheme `leaves` has no leaf of; [`ProveError::InvalidSignature`] for the first one that
+/// does not verify.
+fn check_signatures(leaves: &[LeafConfig], signatures: &[TxSignature]) -> Result<(), ProveError> {
     if signatures.is_empty() {
         return Err(ProveError::Empty);
     }
     for (signature_index, signature) in signatures.iter().enumerate() {
-        check_signature(signature_index, signature)?;
+        check_signature(leaves, signature_index, signature)?;
     }
     Ok(())
 }
 
-/// Checks natively what the leaf circuit proves of `signature`, at `signature_index` in its
-/// list: that its key signed its transaction hash. The key's hash is the entry's by
-/// construction ([`TxSignature::entry`]).
+/// Checks natively what the leaf circuit of its scheme proves of `signature`, at
+/// `signature_index` in its list: that its key signed its transaction hash. The key's hash is
+/// the entry's by construction ([`TxSignature::entry`]).
 ///
 /// # Errors
 ///
-/// [`ProveError::UnsupportedScheme`] if it is not SLH-BLAKE2s-128s;
+/// [`ProveError::UnsupportedScheme`] if `leaves` has no leaf of its scheme;
 /// [`ProveError::InvalidSignature`] if it does not verify.
-fn check_signature(signature_index: usize, signature: &TxSignature) -> Result<(), ProveError> {
+fn check_signature(
+    leaves: &[LeafConfig],
+    signature_index: usize,
+    signature: &TxSignature,
+) -> Result<(), ProveError> {
     let scheme = signature.authorization.scheme();
-    if scheme != SignatureScheme::SlhBlake2s128s {
+    if !leaves.iter().any(|leaf| leaf.scheme == scheme) {
         return Err(ProveError::UnsupportedScheme {
             signature_index,
             scheme,

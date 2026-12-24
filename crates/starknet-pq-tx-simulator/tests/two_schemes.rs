@@ -22,8 +22,7 @@ const NUM_WORKERS: usize = 4;
 /// Transactions of each account that must be included before the check passes.
 const TARGET_TXS_PER_ACCOUNT: u64 = 2;
 
-/// The schemes the network accepts, in tag order. Of the two, only SLH-BLAKE2s-128s is the
-/// scheme the signature circuit verifies.
+/// The schemes the network accepts, in tag order: the two the authorization proofs verify.
 const SCHEMES: [SignatureScheme; 2] = [
     SignatureScheme::SlhDsaSha2_128s,
     SignatureScheme::SlhBlake2s128s,

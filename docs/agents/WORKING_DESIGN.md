@@ -1907,8 +1907,8 @@ The events that add no points:
   a change to a guardian or watcher trigger a check of every account that names it?
 - **The signature scheme** (to change later). The schemes a network accepts are a config value, a set
   of one or more of SLH-DSA over BLAKE2s or over SHA-2, each at the 128s and 128f parameters.
-  A devnet node accepts all four by default. SLH-BLAKE2s-128s is the one the authorization proofs verify;
-  they verify none of the others yet. A transaction with a signature under a scheme outside the set is never
+  A devnet node accepts all four by default. SLH-DSA-SHA2-128s and SLH-BLAKE2s-128s are the ones the
+  authorization proofs verify; they verify neither 128f scheme yet. A transaction with a signature under a scheme outside the set is never
   includable (4.4, step 2). An account's keys may be of any scheme of the set, so one network holds
   accounts of different schemes, and an account that adds a key of another scheme holds keys of several.
   All four rest on a hash function alone. Their tags in the encoding are 1 (SLH-DSA-SHA2-128s),
@@ -2854,8 +2854,8 @@ fold output   BLAKE2s(circuit_hash_left ‖ output_left ‖ circuit_hash_right �
 
 - **A leaf** verifies `SIGNATURES_PER_LEAF` signatures; **a leaf fold** verifies two leaf proofs; **a fold**
   verifies two proofs of either fold. The two folds have one layout, so any two of their proofs fold, and the
-  result has the size of one. A leaf may have a larger layout than the folds, since a fold's rows grow little
-  with the size of the proofs it verifies. Each scheme's part of a list (8.4) is cut, in order, into leaves of that scheme; the last leaf is filled by
+  result has the size of one. Each leaf has a layout of its own, which may be larger than the folds', since
+  a fold's rows grow little with the size of the proofs it verifies. Each scheme's part of a list (8.4) is cut, in order, into leaves of that scheme; the last leaf is filled by
   repeating the last entry. The leaf fold folds the leaves two by two, left to right, a last leaf with itself;
   the fold then folds those two by two, left to right, layer by layer, and a last node without a partner moves
   up a layer. A single leaf fold folds with itself, so the root is always a proof of the fold.
@@ -2865,28 +2865,38 @@ fold output   BLAKE2s(circuit_hash_left ‖ output_left ‖ circuit_hash_right �
   its transaction list (item 35). A covered record must have the bits of those keys under the policies in
   force at the transaction's point in its block (8.3, item 34).
 - **Not a proof of execution.** This one proves which keys signed, and names no header and no state.
-- **SHA-256 compression.** The circuit library constrains one 64-byte
-  block at a time and returns the next eight chaining words. The caller
-  supplies the padding and big-endian words. The authorization proof formats
-  below do not yet use this primitive.
+- **SHA-256 compression.** The proving repo's circuits crate constrains it with three
+  components of its own (`u32_add`, `sha256_schedule`, `sha256_rounds`), present in a proof only
+  when the circuit uses them: one compression is 6 schedule, 16 rounds and 8 add rows. The
+  SLH-DSA-SHA2-128s leaf uses them; the other circuits use none. The SLH-BLAKE2s-128s leaf's
+  key did not move with them; the folds' did, with the fold layout, grown to hold the fold of
+  two SHA2 leaf proofs.
 - **Format.** A one-byte tag fixes the circuit and its parameters, and a node accepts only its network's. Tag 0
-  is the standard format (`AuthorizationProofConfig::standard`: 99 signatures per leaf, the most its 2^25-row
+  is the standard format (`AuthorizationProofConfig::standard`: 99 signatures per SLH-BLAKE2s-128s leaf, the most its 2^25-row
   trace holds, under folds on a 2^23-row trace, FRI at blowup 2 with 153 queries and 27 bits of grinding:
   103.5 bits in the query phase in the Johnson radius regime, 0.5 bit a query; in the commit phase, 24 bits of
   grinding before the first folding challenge and, as each fold of step 4 shrinks the domain 16 times, 4 bits
   fewer before each later one, down to none: six grinds on the 2^23-row trace of the root proof, 24, 20, 16,
   12, 8 and 4 bits, each round at least as sound as the first). A format proves the signatures of a set of
   schemes, each with a leaf and a leaf fold of its own (`AuthorizationProofConfig::leaves`, in the order of
-  the schemes' tags), under one fold; both formats prove SLH-BLAKE2s-128s alone today. Tag 255 (`crates/starknet-pq-proof-verifier`) is an insecure test format (one signature per
-  leaf, folds of a smaller layout than the leaf's, 4 queries) that proves in seconds on a laptop, for tests
-  and local runs only.
+  the schemes' tags), under one fold; both formats prove SLH-DSA-SHA2-128s (tag 1) and
+  SLH-BLAKE2s-128s (tag 2). The standard SHA2 leaf verifies 65 signatures, the most a 2^22-row
+  `sha256_rounds` trace holds (3,999 compressions a signature), on a 2^24-row trace; the folds'
+  layout holds the fold of two of its proofs (7,893,440 G-gate rows of the 2^23). Tag 255
+  (`crates/starknet-pq-proof-verifier`) is an insecure test format (one signature per leaf of
+  either scheme, each leaf on a layout of its own, 4 queries) that proves in seconds on
+  a laptop, for tests and local runs only.
 - **Signature circuit.** The library checks both BLAKE2s parameter sets and SLH-DSA-SHA2-128s.
   The builder fixes the hash suite, parameters and signature length. Both 128s circuits use
   30 digest bytes. BLAKE2s-128f uses 34 bytes from two MGF1 blocks. SHA2-128s uses MGF1 even
   for its first digest block. Its tree hashes reuse the padded public seed and encode each
-  address in 22 bytes. The proof formats above still use only SLH-BLAKE2s-128s.
+  address in 22 bytes, on the SHA-256 components above, its words big-endian as SHA-256 reads
+  them. A leaf fixes its scheme's tag in the key hash it computes, so a key of the other scheme
+  never matches it.
 - **Costs** under the standard format, measured with `authorization_proof_cost` on an e2-standard-32 (Intel at
-  2.2 GHz), the machine the devnet's workers run on:
+  2.2 GHz), the machine the devnet's workers run on, before the SHA2 leaf and the larger fold
+  layout it brought (the SHA2 leaf's cost is not measured yet; by its cells it is about a tenth
+  over the BLAKE2s leaf's for 65 signatures, about 1.6 times per signature):
   - a proof is 1,185,700 bytes whatever it covers (1,185,676 measured before the commit-phase grinding, whose
     six 4-byte nonces, one per grind, the proving crates' size formula adds), against 7,856 bytes per
     signature, so it is smaller than the signatures it covers from 151 of them; `MAX_AUTHORIZATION_PROOF_BYTES` is 2 MiB;
@@ -3572,11 +3582,11 @@ protocol role: it is trusted by no one, and any node may run one.
     proves nothing itself, so without a worker nothing is proven.
 - **What a prover computes once** (built: `tree_circuits`, `stwo_backend`). Every proof of a circuit opens the
   same commitment to the circuit's fixed columns (its preprocessed trace: the wiring of its gates and the lookup
-  tables). A prover makes it once for each of the three circuits when it starts, with the FFT twiddles of the
+  tables). A prover makes it once for each of the five circuits when it starts, with the FFT twiddles of the
   largest one's trace size, which serve the smaller ones too, and each proof borrows them; the proofs are the
   same bytes as when each made its own.
   At the test format a proof takes 6 to 12% less time for it (on 4 cores: 2.45 s to 2.30 s
-  a proof built for AVX2, 4.7 s to 4.1 s built for no target CPU). The three commitments are held as long as
+  a proof built for AVX2, 4.7 s to 4.1 s built for no target CPU). The five commitments are held as long as
   the prover; their size at the standard format is to be measured.
 - **Building it for the machine's CPU.** The proving backend compiles its AVX2 and AVX-512 code only when the
   build's target has them. `prover/.cargo/config.toml` therefore builds x86-64 for `x86-64-v3` (AVX2): without a
@@ -3597,9 +3607,8 @@ RANGE_MAX_BLOCKS        blocks at which a range closes                          
 PROVER_REORG_DEPTH      blocks back for which the prover keeps every chain proof     100
                         (and the last one at or before them), of the proof it last
                         read from its node and those it made since (8.11)
-SIGNATURES_PER_LEAF     signatures one leaf of a scheme verifies; fixed per scheme   99
-                        by the format tag (SLH-BLAKE2s-128s, the one scheme of the
-                        standard format)
+SIGNATURES_PER_LEAF     signatures one leaf of a scheme verifies; fixed per scheme   65 (SHA2), 99 (BLAKE2s)
+                        by the format tag
 PROOF_REQUEST_TIMEOUT   how long a request for ranges over blocks the node holds     5 s
                         waits for its listing
 INTERVAL_REPLY_TIMEOUT  how long each reply of an interval's sync may take, the      30 s

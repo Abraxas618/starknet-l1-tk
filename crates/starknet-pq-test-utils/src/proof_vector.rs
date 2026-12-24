@@ -18,13 +18,16 @@ pub fn proof_vector_inputs() -> [(TxHash, SigningKey); 2] {
         0xca, 0xf4, 0xc9, 0x8a, 0x19, 0x2b, 0xfe, 0x9b, 0x19, 0x28, 0xef, 0x2d, 0xc1, 0x7e, 0x0d,
         0x98, 0x7b,
     ]);
-    // The two fixed signing seeds start at offsets 0 and 88 of this stream.
+    // The two fixed signing seeds start at offsets 0 and 88 of this stream: an SLH-BLAKE2s-128s
+    // key, then an SLH-DSA-SHA2-128s one, so the vector covers both schemes the formats prove.
     let mut stream = FakeRng::from_seed(41);
-    let scheme = SignatureScheme::SlhBlake2s128s;
-    let first_key = SigningKey::from_seed(scheme, &stream.bytes(scheme.seed_bytes()))
+    let first_scheme = SignatureScheme::SlhBlake2s128s;
+    let first_key = SigningKey::from_seed(first_scheme, &stream.bytes(first_scheme.seed_bytes()))
         .expect("the fake stream supplies a full seed");
     stream.bytes(5 * 8);
-    let second_key = SigningKey::from_seed(scheme, &stream.bytes(scheme.seed_bytes()))
-        .expect("the fake stream supplies a full seed");
+    let second_scheme = SignatureScheme::SlhDsaSha2_128s;
+    let second_key =
+        SigningKey::from_seed(second_scheme, &stream.bytes(second_scheme.seed_bytes()))
+            .expect("the fake stream supplies a full seed");
     [(first, first_key), (second, second_key)]
 }

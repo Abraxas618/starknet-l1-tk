@@ -1,12 +1,18 @@
 //! Recursive authorization proofs end to end, under small configs so they prove in seconds on a
-//! laptop: one signature per leaf padded to 2^19 G-gate rows, or four on a larger trace than the
-//! folds', folds padded to 2^18, and 4 FRI queries, which is no security at all but the same
-//! circuits, tree and checks as the standard config. CI skips the tests that generate proofs.
+//! laptop: one signature per leaf of either scheme, the SLH-BLAKE2s-128s leaf padded to 2^19
+//! G-gate rows, or four on a larger trace than the folds', folds padded to 2^18, and 4 FRI
+//! queries, which is no security at all but the same circuits, tree and checks as the standard
+//! config. CI skips the tests that generate proofs.
 //!
 //! Three transactions make three leaves: the leaf fold folds the first two, and the third with
 //! itself, then the fold folds those two leaf folds. The proof verifies for exactly their
-//! `(tx_hash, key_hash)` entries, in order. A reordered, shortened, extended or changed list, a verifier of another config, and
-//! changed, truncated or extended proof bytes are each refused with their exact error.
+//! `(tx_hash, key_hash)` entries, in order. A reordered, shortened, extended or changed list, a
+//! verifier of another config, and changed, truncated or extended proof bytes are each refused
+//! with their exact error.
+//!
+//! A list of both schemes is proven in a subtree per scheme, folded into one root: the proof
+//! verifies for the list in any order of the two schemes' parts and in no other order within a
+//! part.
 //!
 //! A proof whose transactions are pushed one by one as they arrive is the same proof, and a
 //! transaction the circuit cannot prove is refused on its push without ending the proof.
@@ -107,6 +113,65 @@ fn test_a_proof_verifies_for_its_own_list_only() {
 
 #[test]
 #[ignore = "Generating proofs takes minutes on a CI runner."]
+fn test_a_list_of_both_schemes_is_proven_in_a_subtree_per_scheme() {
+    let config = ProofFormat::InsecureTest.config();
+    let prover = AuthorizationProver::new(&config).expect("the config fits");
+    let verifier = verifier_of(&config);
+    let blake2s = signed(2);
+    let sha2 = signed_with(SignatureScheme::SlhDsaSha2_128s, 3);
+    // Interleaved: the SHA2 part is [s0, s1, s2] and the BLAKE2s part [b0, b1].
+    let signatures = [&sha2[0], &blake2s[0], &sha2[1], &sha2[2], &blake2s[1]];
+    let entries: Vec<TaggedAuthorizationEntry> = signatures
+        .iter()
+        .map(|signature| signature.entry())
+        .collect();
+    let &[s0, b0, s1, s2, b1] = entries.as_slice() else {
+        panic!("five entries");
+    };
+    let proof = prover
+        .prove(&signatures.map(Clone::clone))
+        .expect("all five are authorized");
+    assert_eq!(verifier.verify(&proof, &entries), Ok(()));
+    // The parts in any order relative to each other, each in its order.
+    for (name, list) in [
+        ("SHA2 part first", vec![s0, s1, s2, b0, b1]),
+        ("BLAKE2s part first", vec![b0, b1, s0, s1, s2]),
+        ("interleaved otherwise", vec![b0, s0, s1, b1, s2]),
+    ] {
+        assert_eq!(verifier.verify(&proof, &list), Ok(()), "{name}");
+    }
+    // Not with a part's entries reordered, nor with one moved to the other scheme.
+    let moved = TaggedAuthorizationEntry {
+        scheme: SignatureScheme::SlhBlake2s128s,
+        ..s2
+    };
+    for (name, list) in [
+        ("two SHA2 entries swapped", vec![s1, b0, s0, s2, b1]),
+        ("the BLAKE2s entries swapped", vec![s0, b1, s1, s2, b0]),
+        ("a SHA2 entry under BLAKE2s", vec![s0, b0, s1, moved, b1]),
+        ("a SHA2 entry dropped", vec![s0, b0, s1, b1]),
+    ] {
+        assert_eq!(
+            verifier.verify(&proof, &list),
+            Err(VerifyError::Rejected),
+            "{name}"
+        );
+    }
+    // A list of one scheme alone is its subtree's root, as under a config of that leaf alone.
+    let sha2_alone = prover.prove(&sha2[..1]).expect("authorized");
+    assert_eq!(verifier.verify(&sha2_alone, &[s0]), Ok(()));
+    assert_eq!(
+        verifier.verify(&sha2_alone, &[s0, b0]),
+        Err(VerifyError::Rejected)
+    );
+    assert_eq!(
+        verifier.verify(&proof, &[s0, s1, s2]),
+        Err(VerifyError::Rejected)
+    );
+}
+
+#[test]
+#[ignore = "Generating proofs takes minutes on a CI runner."]
 fn test_one_transaction_is_a_leaf_folded_with_itself() {
     // Then that leaf fold is folded with itself, so the root is a proof of the fold.
     let config = small_config(1, 1 << 19);
@@ -153,19 +218,19 @@ fn test_a_proof_pushed_as_transactions_arrive_is_the_same_proof_and_another_conf
         Err(ProveError::InvalidSignature { signature_index: 0 })
     );
     proof.push(&signatures[0]).expect("authorized");
-    let slh_dsa_sha2 = TxSignature::of_transaction(
+    let slh_dsa_sha2_128f = TxSignature::of_transaction(
         FAKE_NETWORK,
-        &FakeTxGenerator::with_scheme(12, SignatureScheme::SlhDsaSha2_128s)
+        &FakeTxGenerator::with_scheme(12, SignatureScheme::SlhDsaSha2_128f)
             .action_transaction()
             .expect("signs")
             .transaction,
     )
     .expect("the owner signs alone");
     assert_eq!(
-        proof.push(&slh_dsa_sha2),
+        proof.push(&slh_dsa_sha2_128f),
         Err(ProveError::UnsupportedScheme {
             signature_index: 1,
-            scheme: SignatureScheme::SlhDsaSha2_128s,
+            scheme: SignatureScheme::SlhDsaSha2_128f,
         })
     );
     for signature in &signatures[1..] {
@@ -314,26 +379,34 @@ fn test_the_proofs_of_three_lists_combine_into_one_proof_of_those_lists_in_order
     );
 }
 
-/// A config of one SLH-BLAKE2s-128s leaf of `leaf_signatures`, every component of it padded to
-/// at most `leaf_max_rows`, with the folds and the FRI config (4 queries, 10 bits of grinding)
-/// of the insecure test format: `small_config(1, 1 << 19)` is that format's config.
+/// The insecure test format's config with its SLH-BLAKE2s-128s leaf of `leaf_signatures`,
+/// every component of it padded to at most `leaf_max_rows`: `small_config(1, 1 << 19)` is that
+/// format's config.
 fn small_config(leaf_signatures: usize, leaf_max_rows: usize) -> AuthorizationProofConfig {
     let insecure_test = ProofFormat::InsecureTest.config();
-    AuthorizationProofConfig {
-        leaves: vec![LeafConfig {
-            scheme: SignatureScheme::SlhBlake2s128s,
-            signatures: leaf_signatures,
-            target_sizes: ComponentSizes {
-                eq: leaf_max_rows >> 5,
-                qm31_ops: leaf_max_rows >> 1,
-                m31_to_u32: leaf_max_rows >> 4,
-                triple_xor: leaf_max_rows >> 2,
-                blake_g_gate: leaf_max_rows,
-                u32_add: 0,
-                sha256_schedule: 0,
-                sha256_rounds: 0,
+    let leaves = insecure_test
+        .leaves
+        .iter()
+        .map(|leaf| match leaf.scheme {
+            SignatureScheme::SlhBlake2s128s => LeafConfig {
+                scheme: leaf.scheme,
+                signatures: leaf_signatures,
+                target_sizes: ComponentSizes {
+                    eq: leaf_max_rows >> 5,
+                    qm31_ops: leaf_max_rows >> 1,
+                    m31_to_u32: leaf_max_rows >> 4,
+                    triple_xor: leaf_max_rows >> 2,
+                    blake_g_gate: leaf_max_rows,
+                    u32_add: 0,
+                    sha256_schedule: 0,
+                    sha256_rounds: 0,
+                },
             },
-        }],
+            _ => leaf.clone(),
+        })
+        .collect();
+    AuthorizationProofConfig {
+        leaves,
         ..insecure_test
     }
 }
@@ -346,7 +419,13 @@ fn test_the_small_config_of_one_signature_a_leaf_is_the_insecure_test_format() {
 /// The signatures of `count` transactions, each from a fresh account and signed by it with
 /// SLH-BLAKE2s-128s.
 fn signed(count: usize) -> Vec<TxSignature> {
-    let mut generator = FakeTxGenerator::with_scheme(11, SignatureScheme::SlhBlake2s128s);
+    signed_with(SignatureScheme::SlhBlake2s128s, count)
+}
+
+/// The signatures of `count` transactions, each from a fresh account and signed by it with
+/// `scheme`.
+fn signed_with(scheme: SignatureScheme, count: usize) -> Vec<TxSignature> {
+    let mut generator = FakeTxGenerator::with_scheme(11, scheme);
     (0..count)
         .map(|_| {
             TxSignature::of_transaction(

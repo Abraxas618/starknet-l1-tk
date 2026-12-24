@@ -1,18 +1,15 @@
-//! The three circuits of an authorization proof tree, built once per config: the leaf, which
-//! verifies `signatures` signatures of the config's one leaf; the leaf fold, which verifies two
-//! leaf proofs; and the fold, which verifies two proofs of either fold (see
-//! `starknet_pq_proof_verifier::authorization_tree`). The leaf is padded to the config's leaf
-//! target sizes and both folds to its fold target sizes, and each must then have the
+//! The circuits of an authorization proof tree, built once per config: for each scheme the
+//! config proves, the leaf, which verifies `signatures` of its signatures, and the leaf fold,
+//! which verifies two of its leaf proofs; and the fold, which verifies two proofs of any fold
+//! (see `starknet_pq_proof_verifier::authorization_tree`). A leaf is padded to its config's
+//! target sizes and every fold to the fold target sizes, and each must then have the
 //! preprocessed layout its target prescribes, which is the layout the fold above it expects of
-//! its children. The two folds share theirs, as in the proving repo's homogeneous recursion (its
-//! `CanonicalCircuit`); the leaf may have a larger one, since a fold's rows grow little with the
+//! its children. The folds share theirs, as in the proving repo's homogeneous recursion (its
+//! `CanonicalCircuit`); a leaf may have a larger one, since a fold's rows grow little with the
 //! size of the proofs it verifies.
 //!
-//! A prover commits to the three once ([`TreeProvers::commit`]): every proof of a circuit opens
-//! the same commitment to its preprocessed trace, so no proof makes it again.
-//!
-//! A config may have a leaf per scheme; the prover builds one leaf, of SLH-BLAKE2s-128s, the
-//! scheme of its leaf circuit, and refuses any other config ([`SetupError::LeavesNotSupported`]).
+//! A prover commits to every circuit once ([`TreeProvers::commit`]): every proof of a circuit
+//! opens the same commitment to its preprocessed trace, so no proof makes it again.
 
 use core::fmt;
 
@@ -34,11 +31,13 @@ use crate::stwo_backend::{
     Caches, CircuitProver, circuit_config_of, fold_shape, pad_and_build_prover,
 };
 
-/// One of the tree's three circuits.
+/// One of the tree's circuits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TreeCircuit {
-    Leaf,
-    LeafFold,
+    /// The leaf of a scheme.
+    Leaf(SignatureScheme),
+    /// The leaf fold of a scheme.
+    LeafFold(SignatureScheme),
     Fold,
 }
 
@@ -47,9 +46,8 @@ pub enum TreeCircuit {
 pub enum SetupError {
     /// The config's leaves break their invariant.
     InvalidLeaves(InvalidLeavesError),
-    /// The config's leaves are not one leaf of SLH-BLAKE2s-128s, the one leaf circuit the
-    /// prover builds until it builds a leaf per scheme.
-    LeavesNotSupported,
+    /// The config has a leaf of `scheme`, which the circuits have no verifier for.
+    UnsupportedScheme(SignatureScheme),
     /// `circuit` needs `rows` rows of `component` before padding, over its target's `target`.
     CircuitExceedsTarget {
         circuit: TreeCircuit,
@@ -66,10 +64,10 @@ impl fmt::Display for SetupError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidLeaves(error) => write!(formatter, "{error}"),
-            Self::LeavesNotSupported => write!(
+            Self::UnsupportedScheme(scheme) => write!(
                 formatter,
-                "the prover builds one leaf, of {}, and no other",
-                PROVEN_LEAF_SCHEME.name()
+                "the circuits have no verifier of {} signatures",
+                scheme.name()
             ),
             Self::CircuitExceedsTarget {
                 circuit,
@@ -90,67 +88,89 @@ impl fmt::Display for SetupError {
 
 impl std::error::Error for SetupError {}
 
-/// The provers of the three circuits of a tree, padded and preprocessed, and the twiddles and
-/// column pool they share: everything about proving a node that does not depend on what the
-/// node proves. Each commits to its preprocessed trace once, on [`Self::commit`] or its first
-/// use, and every proof opens that commitment.
-pub(crate) struct TreeProvers {
-    pub config: AuthorizationProofConfig,
-    /// The config's one leaf.
-    pub leaf_config: LeafConfig,
+/// The provers of one scheme's leaf and leaf fold.
+pub(crate) struct LeafProvers {
+    pub config: LeafConfig,
+    /// The scheme as the leaf circuit names it.
+    pub scheme: LeafScheme,
     /// The config of a leaf proof, as the leaf fold verifies it.
-    pub leaf_shared_config: SharedConfig,
-    /// The config of a proof of either fold, as the fold verifies it: that of every proof a
-    /// verifier is given.
-    pub fold_shared_config: SharedConfig,
+    pub shared_config: SharedConfig,
     pub leaf: CircuitProver,
     pub leaf_fold: CircuitProver,
+}
+
+/// The provers of the circuits of a tree, padded and preprocessed, and the twiddles and column
+/// pool they share: everything about proving a node that does not depend on what the node
+/// proves. Each commits to its preprocessed trace once, on [`Self::commit`] or its first use,
+/// and every proof opens that commitment.
+pub(crate) struct TreeProvers {
+    pub config: AuthorizationProofConfig,
+    /// The leaf and leaf fold of each scheme, in the order of the config's leaves.
+    pub leaves: Vec<LeafProvers>,
+    /// The layout and commitment config of a proof of any fold, as the fold verifies it: that
+    /// of every proof a verifier is given.
+    pub fold_shared_config: SharedConfig,
     pub fold: CircuitProver,
 }
 
 impl TreeProvers {
-    /// Builds and checks the provers of the three circuits of `config`'s tree.
+    /// Builds and checks the provers of the circuits of `config`'s tree.
     ///
     /// # Errors
     ///
     /// [`SetupError::InvalidLeaves`] if `config.leaves` breaks its invariant;
-    /// [`SetupError::LeavesNotSupported`] if they are not one leaf of SLH-BLAKE2s-128s;
-    /// [`SetupError::CircuitExceedsTarget`] for the first component of the leaf, then of the leaf
-    /// fold, then of the fold, that does not fit its target sizes; [`SetupError::LayoutMismatch`]
-    /// if a circuit padded to its target does not have the layout the target prescribes.
+    /// [`SetupError::UnsupportedScheme`] for the first leaf of a scheme the circuits do not
+    /// verify, both before any circuit is built; [`SetupError::CircuitExceedsTarget`] for the
+    /// first component over its target, the circuits checked in the order built: each scheme's
+    /// leaf then its leaf fold, in the leaves' order, then the fold;
+    /// [`SetupError::LayoutMismatch`] if a circuit padded to its target does not have the layout
+    /// the target prescribes.
     pub(crate) fn build(config: &AuthorizationProofConfig) -> Result<Self, SetupError> {
         config.check_leaves().map_err(SetupError::InvalidLeaves)?;
-        let [leaf_config] = config.leaves.as_slice() else {
-            return Err(SetupError::LeavesNotSupported);
-        };
-        if leaf_config.scheme != PROVEN_LEAF_SCHEME {
-            return Err(SetupError::LeavesNotSupported);
-        }
-        let leaf_shared_config = shared_config_of(&leaf_config.target_sizes, config.fri_params);
+        // Every scheme is checked before any circuit is built: building one takes gigabytes.
+        let schemes: Vec<LeafScheme> = config
+            .leaves
+            .iter()
+            .map(|leaf| {
+                LeafScheme::of(leaf.scheme).ok_or(SetupError::UnsupportedScheme(leaf.scheme))
+            })
+            .collect::<Result<_, _>>()?;
         let fold_shared_config = shared_config_of(&config.fold_target_sizes, config.fri_params);
         let caches = Caches::default();
-        let prover = |circuit, context, target_sizes, shared_config| {
-            checked_prover(
-                circuit,
-                context,
-                target_sizes,
+        let prover =
+            |circuit, context, target_sizes: &ComponentSizes, shared_config: &SharedConfig| {
+                checked_prover(
+                    circuit,
+                    context,
+                    target_sizes,
+                    shared_config,
+                    config.fri_params,
+                    &caches,
+                )
+            };
+        let mut leaves = Vec::with_capacity(config.leaves.len());
+        for (leaf_config, scheme) in config.leaves.iter().zip(schemes) {
+            let shared_config = shared_config_of(&leaf_config.target_sizes, config.fri_params);
+            let leaf = prover(
+                TreeCircuit::Leaf(leaf_config.scheme),
+                leaf_shape(scheme, leaf_config.signatures),
+                &leaf_config.target_sizes,
+                &shared_config,
+            )?;
+            let leaf_fold = prover(
+                TreeCircuit::LeafFold(leaf_config.scheme),
+                fold_shape(&shared_config),
+                &config.fold_target_sizes,
+                &fold_shared_config,
+            )?;
+            leaves.push(LeafProvers {
+                config: leaf_config.clone(),
+                scheme,
                 shared_config,
-                config.fri_params,
-                &caches,
-            )
-        };
-        let leaf = prover(
-            TreeCircuit::Leaf,
-            leaf_shape(LeafScheme::SlhBlake2s128s, leaf_config.signatures),
-            &leaf_config.target_sizes,
-            &leaf_shared_config,
-        )?;
-        let leaf_fold = prover(
-            TreeCircuit::LeafFold,
-            fold_shape(&leaf_shared_config),
-            &config.fold_target_sizes,
-            &fold_shared_config,
-        )?;
+                leaf,
+                leaf_fold,
+            });
+        }
         let fold = prover(
             TreeCircuit::Fold,
             fold_shape(&fold_shared_config),
@@ -159,22 +179,30 @@ impl TreeProvers {
         )?;
         Ok(Self {
             config: config.clone(),
-            leaf_config: leaf_config.clone(),
-            leaf_shared_config,
+            leaves,
             fold_shared_config,
-            leaf,
-            leaf_fold,
             fold,
         })
     }
 
-    /// Commits to the three circuits' preprocessed traces, the costly part of setup. The leaf's
-    /// first: the shared twiddle cache keeps the twiddles of the largest domain asked of it and
-    /// serves the smaller ones from them, so when the leaf's trace is the largest, as under both
-    /// pinned formats, its twiddles are computed once for all three.
+    /// Every prover: each scheme's leaf and leaf fold in the leaves' order, then the fold.
+    fn provers(&self) -> impl Iterator<Item = &CircuitProver> {
+        self.leaves
+            .iter()
+            .flat_map(|leaf| [&leaf.leaf, &leaf.leaf_fold])
+            .chain([&self.fold])
+    }
+
+    /// Commits to every circuit's preprocessed trace, the costly part of setup, the largest
+    /// trace first: the shared twiddle cache keeps the twiddles of the largest domain asked of
+    /// it and serves the smaller ones from them, so they are computed once for all.
     pub(crate) fn commit(&self) {
+        let mut provers: Vec<&CircuitProver> = self.provers().collect();
+        provers.sort_by_key(|prover| {
+            std::cmp::Reverse(prover.preprocessed_circuit().trace_log_size())
+        });
         // A prover makes its commitment on the first call for its root and keeps it.
-        for prover in [&self.leaf, &self.leaf_fold, &self.fold] {
+        for prover in provers {
             prover.preprocessed_root();
         }
     }
@@ -184,12 +212,16 @@ impl TreeProvers {
     pub(crate) fn keys(&self) -> TreeKeys {
         TreeKeys {
             hashes: TreeHashes {
-                leaves: vec![LeafHashes {
-                    scheme: self.leaf_config.scheme,
-                    signatures: self.leaf_config.signatures,
-                    leaf_circuit_hash: self.leaf.circuit_hash().0,
-                    leaf_fold_circuit_hash: self.leaf_fold.circuit_hash().0,
-                }],
+                leaves: self
+                    .leaves
+                    .iter()
+                    .map(|leaf| LeafHashes {
+                        scheme: leaf.config.scheme,
+                        signatures: leaf.config.signatures,
+                        leaf_circuit_hash: leaf.leaf.circuit_hash().0,
+                        leaf_fold_circuit_hash: leaf.leaf_fold.circuit_hash().0,
+                    })
+                    .collect(),
                 fold_circuit_hash: self.fold.circuit_hash().0,
             },
             circuit_config: self.fold_shared_config.circuit_config().clone(),
@@ -226,39 +258,34 @@ impl TreeKeys {
     }
 }
 
-/// The keys of the three circuits of `config`'s tree, from building them and committing to
-/// their preprocessed traces, which takes seconds: what a verifier of `config`'s proofs is made
-/// with, and what a node pins per format.
+/// The keys of the circuits of `config`'s tree, from building them and committing to their
+/// preprocessed traces, which takes seconds: what a verifier of `config`'s proofs is made with,
+/// and what a node pins per format.
 ///
 /// # Errors
 ///
 /// The [`SetupError`] of a config whose circuits do not fit their targets.
 pub fn circuit_keys(config: &AuthorizationProofConfig) -> Result<CircuitKeys, SetupError> {
-    let TreeProvers {
-        leaf_config,
-        leaf,
-        leaf_fold,
-        fold,
-        ..
-    } = TreeProvers::build(config)?;
-    // One commitment at a time, the leaf's first as in `TreeProvers::commit`: only the hashes
-    // are kept, so each prover is dropped before the next commits.
+    let TreeProvers { leaves, fold, .. } = TreeProvers::build(config)?;
+    // One commitment at a time, each scheme's leaf then leaf fold in the leaves' order, then
+    // the fold: only the hashes are kept, so each prover is dropped before the next commits.
+    // Unlike `TreeProvers::commit`, this computes the twiddles of a larger trace after a
+    // smaller one again: seconds, of a run that takes minutes.
     let circuit_hash = |prover: CircuitProver| prover.circuit_hash().0;
-    let leaf_circuit_hash = circuit_hash(leaf);
-    let leaf_fold_circuit_hash = circuit_hash(leaf_fold);
+    let leaves = leaves
+        .into_iter()
+        .map(|leaf| LeafKeys {
+            scheme: leaf.config.scheme,
+            leaf_circuit_hash: circuit_hash(leaf.leaf),
+            leaf_fold_circuit_hash: circuit_hash(leaf.leaf_fold),
+        })
+        .collect();
     Ok(CircuitKeys {
-        leaves: vec![LeafKeys {
-            scheme: leaf_config.scheme,
-            leaf_circuit_hash,
-            leaf_fold_circuit_hash,
-        }],
+        leaves,
         fold_circuit_hash: fold.circuit_hash().0,
         fold_root: fold.preprocessed_root().0,
     })
 }
-
-/// The scheme of the one leaf circuit the prover builds.
-const PROVEN_LEAF_SCHEME: SignatureScheme = SignatureScheme::SlhBlake2s128s;
 
 /// The config of a proof of a circuit padded to `target_sizes`, as a fold verifies it.
 fn shared_config_of(target_sizes: &ComponentSizes, fri_params: FriParams) -> SharedConfig {

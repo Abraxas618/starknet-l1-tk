@@ -42,30 +42,54 @@ impl AuthorizationProofConfig {
     ///   gives 153 × 0.5 + 27 bits of grinding = 103.5 bits. The commit phase grinds
     ///   `fold_pow_bits` = 24 bits before its first folding challenge and `fold_step` = 4 fewer
     ///   before each later one, down to none (design §8.1).
-    /// - Folds: a 2^23-row trace. Verifying two leaf proofs at this FRI config takes 6,000,800
-    ///   BLAKE2s G-gate rows, 4,061,835 of `qm31_ops`, 1,087,622 of `m31_to_u32`, 600,080 of
-    ///   `triple_xor` and 125,922 of `eq`, which the fold targets are sized for; verifying two
-    ///   fold proofs takes fewer (5,339,520 G-gate rows).
-    /// - Leaf: SLH-BLAKE2s-128s alone, 99 signatures on a 2^25-row trace, the most it holds. A
+    /// - Folds: a 2^23-row trace. Verifying two SHA2 leaf proofs at this FRI config takes
+    ///   7,893,440 BLAKE2s G-gate rows, 7,437,587 of `qm31_ops`, 1,475,402 of `m31_to_u32`,
+    ///   789,344 of `triple_xor` and 547,302 of `eq`, which the fold targets are sized for;
+    ///   verifying two BLAKE2s leaf proofs takes fewer (6,000,800 G-gate rows, 4,061,835 of
+    ///   `qm31_ops`), and two fold proofs fewer still.
+    /// - The SLH-DSA-SHA2-128s leaf: 65 signatures, the most a 2^22-row `sha256_rounds` trace
+    ///   holds. A signature takes 3,999 SHA-256 compressions of 16 `sha256_rounds`, 6
+    ///   `sha256_schedule` and 8 `u32_add` rows each, so 65 take 4,158,960 of the 2^22 (and
+    ///   2,079,480 `u32_add` rows of the 2^21, the first to fill at 66); its `qm31_ops`, 188,534
+    ///   a signature and 424 for the leaf (12,255,147 for 65), set the trace at 2^24.
+    /// - The SLH-BLAKE2s-128s leaf: 99 signatures on a 2^25-row trace, the most it holds. A
     ///   signature takes 338,400 G-gate rows (and 80 for the list), so 99 take 33,501,680 of the
-    ///   2^25; 100 would not fit. A leaf is padded to its targets whatever it holds, and its
-    ///   proof is folded at once by the leaf fold, so no proof a verifier sees has its size.
+    ///   2^25; 100 would not fit.
+    ///
+    /// A leaf is padded to its targets whatever it holds, and its proof is folded at once by its
+    /// leaf fold, so no proof a verifier sees has its size.
     pub fn standard() -> Self {
         Self {
-            leaves: vec![LeafConfig {
-                scheme: SignatureScheme::SlhBlake2s128s,
-                signatures: 99,
-                target_sizes: ComponentSizes {
-                    eq: 1 << 20,
-                    qm31_ops: 1 << 23,
-                    m31_to_u32: 1 << 19,
-                    triple_xor: 1 << 22,
-                    blake_g_gate: 1 << 25,
-                    u32_add: 0,
-                    sha256_schedule: 0,
-                    sha256_rounds: 0,
+            leaves: vec![
+                LeafConfig {
+                    scheme: SignatureScheme::SlhDsaSha2_128s,
+                    signatures: 65,
+                    target_sizes: ComponentSizes {
+                        eq: 1 << 17,
+                        qm31_ops: 1 << 24,
+                        m31_to_u32: 1 << 19,
+                        triple_xor: 1 << 11,
+                        blake_g_gate: 1 << 14,
+                        u32_add: 1 << 21,
+                        sha256_schedule: 1 << 21,
+                        sha256_rounds: 1 << 22,
+                    },
                 },
-            }],
+                LeafConfig {
+                    scheme: SignatureScheme::SlhBlake2s128s,
+                    signatures: 99,
+                    target_sizes: ComponentSizes {
+                        eq: 1 << 20,
+                        qm31_ops: 1 << 23,
+                        m31_to_u32: 1 << 19,
+                        triple_xor: 1 << 22,
+                        blake_g_gate: 1 << 25,
+                        u32_add: 0,
+                        sha256_schedule: 0,
+                        sha256_rounds: 0,
+                    },
+                },
+            ],
             fri_params: FriParams {
                 pow_bits: 27,
                 log_blowup_factor: 1,
@@ -75,8 +99,8 @@ impl AuthorizationProofConfig {
                 fold_pow_bits: 24,
             },
             fold_target_sizes: ComponentSizes {
-                eq: 1 << 17,
-                qm31_ops: 1 << 22,
+                eq: 1 << 20,
+                qm31_ops: 1 << 23,
                 m31_to_u32: 1 << 21,
                 triple_xor: 1 << 20,
                 blake_g_gate: 1 << 23,
