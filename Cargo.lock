@@ -3033,6 +3033,7 @@ dependencies = [
  "circuit-verifier",
  "circuits",
  "circuits-stark-verifier",
+ "proptest",
  "starknet-pq-authorization-proof",
  "starknet-pq-ledger-core",
  "starknet-pq-test-utils",

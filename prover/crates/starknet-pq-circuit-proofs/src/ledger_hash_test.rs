@@ -40,7 +40,11 @@ fn test_ledger_hash_gadget_matches_the_native_ledger_hash() {
 #[test]
 fn test_ledger_hash_matches_native_on_the_standard_leaf_list_length() {
     // The standard leaf hashes its list of entries, a transaction hash and a key hash each.
-    let num_bytes = AuthorizationProofConfig::STANDARD.leaf_signatures * AUTHORIZATION_ENTRY_BYTES;
+    let standard = AuthorizationProofConfig::standard();
+    let [leaf] = standard.leaves.as_slice() else {
+        panic!("the standard config has one leaf");
+    };
+    let num_bytes = leaf.signatures * AUTHORIZATION_ENTRY_BYTES;
     assert_ledger_hash_matches(AUTHORIZATION_LIST_TAG, num_bytes);
 }
 

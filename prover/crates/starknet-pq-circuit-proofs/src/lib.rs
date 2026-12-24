@@ -54,8 +54,8 @@ pub mod wires;
 
 pub use authorization_prover::{AuthorizationProver, CombinedSide, ProofInProgress, ProveError};
 pub use starknet_pq_proof_verifier::{
-    AuthorizationProofConfig, AuthorizationVerifier, CircuitKeys, MAX_AUTHORIZATION_PROOF_BYTES,
-    ProofFormat, VerifyError,
+    AuthorizationProofConfig, AuthorizationVerifier, CircuitKeys, LeafConfig,
+    MAX_AUTHORIZATION_PROOF_BYTES, ProofFormat, VerifyError,
 };
 pub use tree_circuits::{SetupError, TreeCircuit, circuit_keys};
 pub use tx_signature::TxSignature;

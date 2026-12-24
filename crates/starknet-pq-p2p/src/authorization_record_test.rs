@@ -1,20 +1,16 @@
 use proptest::prelude::*;
 use starknet_pq_ledger_core::{
-    DecodeError, Delay, Digest, Encode, KeyHash, MAX_LOGICAL_KEYS, PolicyRef, RoleLists, TxHash,
-    decode_exact,
+    BoundedVec, DecodeError, Delay, Digest, Encode, MAX_LOGICAL_KEYS, PolicyRef, PublicKey,
+    RoleLists, TxHash, decode_exact,
 };
 
 use crate::authorization_record::{
-    AuthorizationRecord, KeyBits, NotTheSigners, RecordSigners, SignerKeys, check_record,
-    covered_entries, record_of,
+    AuthorizationRecord, KeyBits, NotTheSigners, SignerKeys, check_record, covered_entries,
+    record_of,
 };
 use crate::transaction::test_support::{TEST_SCHEME, policy, transaction};
 use crate::transaction::{SignatureScheme, Transaction};
-use starknet_pq_authorization_proof::AuthorizationEntry;
-
-fn key_hash(byte: u8) -> KeyHash {
-    KeyHash(Digest([byte; 32]))
-}
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 
 fn covered(owner_bits: u16, custody_bits: u16) -> AuthorizationRecord {
     AuthorizationRecord::Covered {
@@ -98,39 +94,56 @@ fn encodings_that_are_not_a_record_s_own_are_refused() {
 }
 
 #[test]
-fn test_signers_give_the_proof_its_entries_owner_first() {
-    let signers = RecordSigners {
-        owner: vec![key_hash(20), key_hash(30)],
-        custodian: vec![key_hash(5)],
-    };
+fn test_the_keys_give_the_proof_its_entries_owner_first_each_under_its_scheme() {
+    let key = |scheme, byte| PublicKey::new(scheme, &[byte; 32]).unwrap();
+    let owner = [
+        key(SignatureScheme::SlhDsaSha2_128s, 30),
+        key(SignatureScheme::SlhBlake2s128s, 20),
+    ];
+    let custodian = key(SignatureScheme::SlhBlake2s128f, 5);
+    let keys = RoleLists::new(
+        BoundedVec::new(owner.to_vec()).unwrap(),
+        BoundedVec::new(vec![custodian.clone()]).unwrap(),
+    )
+    .unwrap();
     let tx_hash = TxHash(Digest([7; 32]));
-    let entries = [20, 30, 5].map(|byte| AuthorizationEntry {
-        tx_hash,
-        key_hash: key_hash(byte),
-    });
-    assert_eq!(signers.entries(tx_hash).collect::<Vec<_>>(), entries);
-    // A covered record's entries are those of the keys that signed, and a record that is not
-    // covered has none, whoever signed.
+    let entry_of = |key: &PublicKey| TaggedAuthorizationEntry {
+        entry: AuthorizationEntry {
+            tx_hash,
+            key_hash: key.key_hash(),
+        },
+        scheme: key.scheme(),
+    };
+    // A covered record's entries are those of the keys that signed, each under its key's
+    // scheme, and a record that is not covered has none, whoever signed.
     assert_eq!(
-        covered_entries(tx_hash, covered(0b110, 0b1), &signers),
-        entries.to_vec()
+        covered_entries(tx_hash, covered(0b110, 0b1), &keys),
+        vec![
+            entry_of(&owner[0]),
+            entry_of(&owner[1]),
+            entry_of(&custodian)
+        ]
     );
     assert_eq!(
-        covered_entries(tx_hash, AuthorizationRecord::NotCovered, &signers),
+        covered_entries(tx_hash, covered(0b110, 0b1), &keys)
+            .iter()
+            .map(|covered| covered.scheme)
+            .collect::<Vec<_>>(),
+        [
+            SignatureScheme::SlhDsaSha2_128s,
+            SignatureScheme::SlhBlake2s128s,
+            SignatureScheme::SlhBlake2s128f
+        ]
+    );
+    assert_eq!(
+        covered_entries(tx_hash, AuthorizationRecord::NotCovered, &keys),
         vec![]
     );
-    assert_eq!(RecordSigners::default().entries(tx_hash).count(), 0);
     // A recovery's are the guardian's alone.
-    let guardian_alone = RecordSigners {
-        owner: vec![],
-        custodian: vec![key_hash(5)],
-    };
+    let guardian_alone = RoleLists::from_single_signers(None, Some(custodian.clone()));
     assert_eq!(
         covered_entries(tx_hash, covered(0, 0b1), &guardian_alone),
-        vec![AuthorizationEntry {
-            tx_hash,
-            key_hash: key_hash(5)
-        }]
+        vec![entry_of(&custodian)]
     );
 }
 

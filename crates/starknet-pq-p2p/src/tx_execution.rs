@@ -13,7 +13,7 @@ use starknet_pq_ledger_core::{
     balance_after, inclusion_gas, num_new_recipients, prepare_action,
 };
 
-use crate::authorization_record::{RecordSigners, SignerKeys};
+use crate::authorization_record::SignerKeys;
 use crate::block_state::BlockState;
 pub use crate::broken_invariant::{BrokenInvariant, DelayedQueueError};
 use crate::storage::StateStorage;
@@ -21,14 +21,12 @@ use crate::storage::StateStorage;
 /// Verified signer lists in the exact order committed by the block.
 pub type Signers = RoleLists<PublicKey>;
 
-/// The keys that signed a transaction that executed, both ways of naming them.
+/// The keys that signed a transaction that executed.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ResolvedSigners {
     /// The keys as bits under the policies in force at the transaction's point in its block:
     /// the account's for the owner's, its guardian's for the custodian's.
     pub signer_keys: SignerKeys,
-    /// Hashes of the same keys in each role's canonical signing order.
-    pub key_hashes: RecordSigners,
 }
 
 /// What a network fixes for the execution of a transaction.
@@ -272,7 +270,6 @@ fn execute_action(
     let guardian_policy = policy_in_force(guardian.as_ref(), now, &watchers, &mut charged_watchers);
     let resolved = ResolvedSigners {
         signer_keys: SignerKeys::for_signers(signers, active, guardian_policy),
-        key_hashes: RecordSigners::of_signatures(signers),
     };
     let num_new_recipients = match &body.action {
         Action::Transfer { transfers, .. } => {

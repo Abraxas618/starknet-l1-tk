@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use starknet_pq_ledger_core::{
-    Authorization, ChainId, GasAmount, GasPrice, KeyHash, RoleLists, SigningKey,
+    Authorization, ChainId, GasAmount, GasPrice, KeyHash, PublicKey, RoleLists, SigningKey,
     TransactionVersion, TripletIndex,
     inclusion_gas::{self, InclusionGasContext},
 };
@@ -104,6 +104,12 @@ pub(crate) const PINNED_KEY_HASHES: &[(u8, &str)] = &[
     (77, "47581d94170dbbe6a2c664dfbf38c66f213a63c3b8dfb47340e2b3a0e3da2116"),
     (200, "7c69c5d1c25483132a247e336b4bbc0c90461ee773d78f356c08076e619c5c81"),
 ];
+
+/// The hashes of `keys`, in their order: what a test compares with the keys a transaction
+/// list's entry holds.
+pub(crate) fn key_hashes(keys: &[PublicKey]) -> Vec<KeyHash> {
+    keys.iter().map(PublicKey::key_hash).collect()
+}
 
 /// The hash of the key of test account `seed`, the key of [`signing_key`] of `seed`. Read
 /// from [`PINNED_KEY_HASHES`] without deriving the key; a seed the table does not hold has

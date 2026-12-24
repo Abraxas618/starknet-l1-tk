@@ -8,19 +8,25 @@
 //! the same fixed hashes and fake accounts, independent of the current transaction encoding.
 
 use starknet_pq_authorization_proof::ProofVerifier;
-use starknet_pq_authorization_proof::{AuthorizationEntry, ProofBytes, ProofOutput};
-use starknet_pq_ledger_core::{Digest, KeyHash};
+use starknet_pq_authorization_proof::{
+    AuthorizationEntry, ProofBytes, ProofOutput, TaggedAuthorizationEntry,
+};
+use starknet_pq_ledger_core::{Digest, KeyHash, SignatureScheme};
 use starknet_pq_proof_verifier::{AuthorizationVerifier, FormatVerifier, ProofFormat, VerifyError};
 use starknet_pq_test_utils::proof_vector_inputs;
 
 const VECTOR: &[u8] = include_bytes!("vectors/insecure_test_two_signatures.proof");
 
-fn vector_entries() -> Vec<AuthorizationEntry> {
+/// The vector's entries, both of SLH-BLAKE2s-128s keys.
+fn vector_entries() -> Vec<TaggedAuthorizationEntry> {
     proof_vector_inputs()
         .into_iter()
-        .map(|(tx_hash, key)| AuthorizationEntry {
-            tx_hash,
-            key_hash: key.public_key().key_hash(),
+        .map(|(tx_hash, key)| TaggedAuthorizationEntry {
+            entry: AuthorizationEntry {
+                tx_hash,
+                key_hash: key.public_key().key_hash(),
+            },
+            scheme: SignatureScheme::SlhBlake2s128s,
         })
         .collect()
 }
@@ -39,8 +45,11 @@ fn the_pinned_keys_verify_a_proof_of_the_prover_for_its_entries_only() {
     let swapped = [entries[1], entries[0]];
     let other_key = [
         entries[0],
-        AuthorizationEntry {
-            key_hash: KeyHash(Digest([0x5e; 32])),
+        TaggedAuthorizationEntry {
+            entry: AuthorizationEntry {
+                key_hash: KeyHash(Digest([0x5e; 32])),
+                ..entries[1].entry
+            },
             ..entries[1]
         },
     ];
@@ -55,6 +64,20 @@ fn the_pinned_keys_verify_a_proof_of_the_prover_for_its_entries_only() {
             "{name}"
         );
     }
+    // An entry under a scheme the format proves no leaf of has no proof at all.
+    let other_scheme = [
+        entries[0],
+        TaggedAuthorizationEntry {
+            scheme: SignatureScheme::SlhDsaSha2_128s,
+            ..entries[1]
+        },
+    ];
+    assert_eq!(
+        verifier.verify(VECTOR, &other_scheme),
+        Err(VerifyError::UnprovenScheme(
+            SignatureScheme::SlhDsaSha2_128s
+        ))
+    );
 }
 
 #[test]

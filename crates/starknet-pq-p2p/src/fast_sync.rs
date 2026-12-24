@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::authorization_record::{
-    AuthorizationRecord, NotTheSigners, RecordSigners, SignerKeys, check_record, covered_entries,
+    AuthorizationRecord, NotTheSigners, SignerKeys, check_record, covered_entries,
 };
 use crate::chain::ChainIndex;
 use crate::chain_proof::ChainProof;
@@ -29,7 +29,7 @@ use crate::proven_ranges_reply::{ListedRange, ListedRanges, ProvenRangesReply, R
 use crate::range_digests_reply::{DigestListing, MAX_RANGE_DIGESTS_PER_REPLY, RangeDigestsReply};
 use crate::rules::ConsensusRules;
 use crate::storage::{Storage, WriteOp};
-use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
+use crate::tx_list_entry::TxListEntry;
 use crate::units::{Height, PeerId};
 use starknet_pq_authorization_proof::ProofVerifier;
 use starknet_pq_authorization_proof::{CHECKPOINT_ENTRIES, ProofBytes, ProofOutput};
@@ -156,6 +156,9 @@ pub enum ExtendProvenChainError {
     /// The range at `index` has no entry: no proof covers it, and a prover closes no such
     /// range (design §8.4).
     EmptyRange { index: usize },
+    /// The range at `index` has an entry of a key whose scheme the node's proof format proves
+    /// no leaf of: no proof of the format covers it (design §8.4).
+    UnprovenScheme { index: usize },
     /// The listing has more entries than [`CHECKPOINT_ENTRIES`]: `num_entries` of them.
     TooManyEntries { num_entries: u64 },
     /// The range at `index`, listed without a proof, does not have the digest its sender gave
@@ -206,6 +209,10 @@ impl fmt::Display for ExtendProvenChainError {
                 }
             ),
             Self::EmptyRange { index } => write!(formatter, "range {index} has no entry"),
+            Self::UnprovenScheme { index } => write!(
+                formatter,
+                "range {index} has an entry of a scheme the proof format does not prove"
+            ),
             Self::TooManyEntries { num_entries } => write!(
                 formatter,
                 "{num_entries} entries, over the {CHECKPOINT_ENTRIES} of an interval"
@@ -230,6 +237,7 @@ impl ExtendProvenChainError {
             | Self::RecordCount { .. }
             | Self::NotTheListedKeys { .. }
             | Self::EmptyRange { .. }
+            | Self::UnprovenScheme { .. }
             | Self::TooManyEntries { .. }
             | Self::NotTheDigestSent { .. }
             | Self::ProofRejected => true,
@@ -262,13 +270,12 @@ pub(crate) fn count_of(num_items: usize) -> u64 {
     u64::try_from(num_items).expect("a count of items in memory fits a u64")
 }
 
-/// One block of a range a node derives: its transactions' hashes, the keys that signed each,
-/// and the record of each, all in block order.
+/// One block of a range a node derives: its transaction list, each transaction's hash with the
+/// keys that signed it, and the record of each, both in block order.
 #[derive(Clone, Copy)]
 pub(crate) struct RangeBlock<'a> {
     pub(crate) block_hash: BlockHash,
-    pub(crate) tx_hashes: &'a [TxHash],
-    pub(crate) signers: &'a [RecordSigners],
+    pub(crate) tx_list: &'a [TxListEntry],
     pub(crate) records: &'a [AuthorizationRecord],
 }
 
@@ -282,11 +289,10 @@ pub(crate) struct DerivedRange {
 impl DerivedRange {
     /// The range at `index` of a listing, which starts after the block `after` and ends at
     /// `last`: its row, with the digest of its entries, and the records of its blocks.
-    /// `blocks` are the range's blocks in chain order, each with the hashes of its
-    /// transactions, the keys that signed each and one record per transaction; the entries
-    /// are those of the covered ones ([`covered_entries`], design §8.3). The caller has the
-    /// keys of a transaction be the ones its block's transaction list names, and has checked
-    /// each covered record against their bits ([`check_record`]).
+    /// `blocks` are the range's blocks in chain order, each with its transaction list and one
+    /// record per transaction; the entries are those of the covered ones, each under the
+    /// scheme of its key ([`covered_entries`], design §8.3). The caller has checked each
+    /// covered record against the bits of the keys the list names ([`check_record`]).
     pub(crate) fn derive<'a>(
         verifier: &dyn ProofVerifier,
         index: usize,
@@ -297,16 +303,20 @@ impl DerivedRange {
         let mut entries = Vec::new();
         let mut block_records = Vec::new();
         for block in blocks {
-            for ((tx_hash, signers), record) in
-                block.tx_hashes.iter().zip(block.signers).zip(block.records)
-            {
-                entries.extend(covered_entries(*tx_hash, *record, signers));
+            for (entry, record) in block.tx_list.iter().zip(block.records) {
+                entries.extend(covered_entries(entry.tx_hash, *record, &entry.keys));
             }
             block_records.push((block.block_hash, block.records.to_vec()));
         }
+        // The verifier says whether a proof of its format covers the entries: none covers no
+        // entry, nor one of a scheme the format proves no leaf of.
         let digest = verifier
             .range_digest(&entries)
-            .ok_or(ExtendProvenChainError::EmptyRange { index })?;
+            .ok_or(if entries.is_empty() {
+                ExtendProvenChainError::EmptyRange { index }
+            } else {
+                ExtendProvenChainError::UnprovenScheme { index }
+            })?;
         Ok(Self {
             range: ProvenRange {
                 after,
@@ -1502,9 +1512,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 .storage
                 .block_txs(block_hash)
                 .expect("a stored block's transaction list is stored with it");
-            let tx_hashes = listed_tx_hashes(&tx_list);
             let (records, rest) = records_left
-                .split_at_checked(tx_hashes.len())
+                .split_at_checked(tx_list.len())
                 .ok_or(ExtendProvenChainError::RecordCount { index })?;
             records_left = rest;
             // A covered record names exactly the keys the block lists for the transaction, as
@@ -1515,13 +1524,13 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             );
             assert_eq!(
                 signer_keys.len(),
-                tx_hashes.len(),
+                tx_list.len(),
                 "a block's signer keys are one per transaction, as execution wrote them"
             );
-            for ((tx_hash, record), signer_keys) in tx_hashes.iter().zip(records).zip(signer_keys) {
+            for ((entry, record), signer_keys) in tx_list.iter().zip(records).zip(signer_keys) {
                 check_record(*record, signer_keys).map_err(|NotTheSigners { signer_keys }| {
                     ExtendProvenChainError::NotTheListedKeys {
-                        tx_hash: *tx_hash,
+                        tx_hash: entry.tx_hash,
                         signer_keys,
                     }
                 })?;
@@ -1534,8 +1543,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                     tx_hash: entry.tx_hash,
                 });
             }
-            let signers: Vec<RecordSigners> = tx_list.iter().map(TxListEntry::signers).collect();
-            blocks.push((block_hash, tx_hashes, signers, records));
+            // The entries are of the keys the block lists, whichever copy the node holds.
+            blocks.push((block_hash, tx_list, records));
         }
         if !records_left.is_empty() {
             return Err(ExtendProvenChainError::RecordCount { index });
@@ -1547,10 +1556,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             (listed_range.last, last_height),
             blocks
                 .iter()
-                .map(|(block_hash, tx_hashes, signers, records)| RangeBlock {
+                .map(|(block_hash, tx_list, records)| RangeBlock {
                     block_hash: *block_hash,
-                    tx_hashes,
-                    signers,
+                    tx_list,
                     records,
                 }),
         )

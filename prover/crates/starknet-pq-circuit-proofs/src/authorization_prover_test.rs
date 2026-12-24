@@ -78,7 +78,7 @@ fn test_two_keys_may_sign_one_transaction() {
     assert_eq!(check_signatures(&signatures), Ok(()));
     assert_eq!(signatures[0].tx_hash, signatures[1].tx_hash);
     assert_eq!(
-        signatures.map(|signature| signature.entry().key_hash),
+        signatures.map(|signature| signature.entry().entry.key_hash),
         [
             first.signing_key().public_key().key_hash(),
             second.signing_key().public_key().key_hash()

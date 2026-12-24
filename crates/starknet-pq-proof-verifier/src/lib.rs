@@ -2,9 +2,10 @@
 //!
 //! A proof is made in the prover workspace, on the proving repo's nightly toolchain. Checking
 //! one needs none of that: this crate builds on the stable toolchain, on the proving repo's
-//! verifier crates alone, and builds no circuit. What it must know of a format's three circuits
-//! is four hashes, pinned here per format; a test in the prover workspace builds the circuits
-//! and checks that they still give them.
+//! verifier crates alone, and builds no circuit. What it must know of a format's circuits, a leaf
+//! and a leaf fold per scheme and the fold, is their hashes and the fold's preprocessed root,
+//! pinned here per format; a test in the prover workspace builds the circuits and checks that
+//! they still give them.
 //!
 //! - `proof_config`: [`AuthorizationProofConfig`], the parameters of a proof tree.
 //! - `proof_format`: [`ProofFormat`], the formats by their tag, each with its config and its
@@ -22,9 +23,8 @@ mod proof_config;
 mod proof_format;
 
 pub use authorization_verifier::{
-    AuthorizationVerifier, CircuitKeys, MAX_AUTHORIZATION_PROOF_BYTES, NoLeafSignaturesError,
-    VerifyError,
+    AuthorizationVerifier, CircuitKeys, LeafKeys, MAX_AUTHORIZATION_PROOF_BYTES, VerifyError,
 };
 pub use format_verifier::FormatVerifier;
-pub use proof_config::AuthorizationProofConfig;
+pub use proof_config::{AuthorizationProofConfig, InvalidLeavesError, LeafConfig};
 pub use proof_format::{INSECURE_TEST_PROOF_FORMAT, ProofFormat};

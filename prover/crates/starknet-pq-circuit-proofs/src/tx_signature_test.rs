@@ -1,5 +1,5 @@
 use itertools::chain;
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_ledger_core::{Decode, DecodeError, Encode, SignatureScheme, decode_exact};
 use starknet_pq_test_utils::{FAKE_NETWORK, FakeTxGenerator};
 
@@ -15,7 +15,7 @@ fn signature(scheme: SignatureScheme) -> TxSignature {
 }
 
 #[test]
-fn test_the_entry_is_the_transaction_hash_with_the_hash_of_the_key_that_signed() {
+fn test_the_entry_is_the_transaction_hash_with_the_hash_and_scheme_of_the_key_that_signed() {
     let mut generator = FakeTxGenerator::with_scheme(21, SignatureScheme::SlhBlake2s128s);
     let (sender, signer) = (generator.account(), generator.account());
     let body = generator.tx_body(&sender);
@@ -26,11 +26,18 @@ fn test_the_entry_is_the_transaction_hash_with_the_hash_of_the_key_that_signed()
             .expect("the owner signs alone");
     assert_eq!(
         signature.entry(),
-        AuthorizationEntry {
-            tx_hash,
-            key_hash: signer.signing_key().public_key().key_hash(),
+        TaggedAuthorizationEntry {
+            entry: AuthorizationEntry {
+                tx_hash,
+                key_hash: signer.signing_key().public_key().key_hash(),
+            },
+            scheme: SignatureScheme::SlhBlake2s128s,
         }
     );
+    // Each scheme's entry is under its own scheme.
+    for scheme in SignatureScheme::ALL {
+        assert_eq!(self::signature(scheme).entry().scheme, scheme);
+    }
 }
 
 #[test]
@@ -44,9 +51,12 @@ fn test_a_transaction_with_one_signature_gives_it_and_one_both_sign_gives_none()
     assert_eq!(
         TxSignature::of_transaction(FAKE_NETWORK, &guardian_alone)
             .map(|signature| signature.entry()),
-        Some(AuthorizationEntry {
-            tx_hash,
-            key_hash: guardian.signing_key().public_key().key_hash(),
+        Some(TaggedAuthorizationEntry {
+            entry: AuthorizationEntry {
+                tx_hash,
+                key_hash: guardian.signing_key().public_key().key_hash(),
+            },
+            scheme: SignatureScheme::SlhBlake2s128s,
         })
     );
     // Both sign: two signatures, so there is no one signature to give.

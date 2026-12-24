@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use starknet_pq_authorization_proof::{AuthorizationEntry, MAX_AUTHORIZATION_PROOF_BYTES};
+use starknet_pq_authorization_proof::{MAX_AUTHORIZATION_PROOF_BYTES, TaggedAuthorizationEntry};
 use starknet_pq_circuit_proofs::{AuthorizationVerifier, TxSignature, VerifyError};
 use starknet_pq_ledger_core::{Digest, SignatureScheme};
 use starknet_pq_test_utils::{FAKE_NETWORK, FakeTxGenerator};
@@ -96,7 +96,7 @@ async fn test_a_worker_proves_one_range_at_a_time_cancels_and_proves_a_lost_rang
     // The verifier a node has: of the format's pinned keys, with no circuit built.
     let verifier = AuthorizationVerifier::of_format(FORMAT);
     let range = signatures(2);
-    let entries: Vec<AuthorizationEntry> = range.iter().map(TxSignature::entry).collect();
+    let entries: Vec<TaggedAuthorizationEntry> = range.iter().map(TxSignature::entry).collect();
     let prove = |job| ProverMessage::Prove {
         job,
         signatures: range.clone(),

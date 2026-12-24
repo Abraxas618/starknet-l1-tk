@@ -25,9 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::iter::repeat_n;
 
-use crate::authorization_record::{
-    AuthorizationRecord, NotTheSigners, RecordSigners, check_record,
-};
+use crate::authorization_record::{AuthorizationRecord, NotTheSigners, check_record};
 use crate::block::HeaderWithAuxPow;
 use crate::executor::{Executor, SignedBody};
 use crate::hash::{Address, BlockHash, TxHash};
@@ -55,7 +53,7 @@ use crate::storage::{
     WriteOp,
 };
 use crate::transaction::{Transaction, TxBody};
-use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
+use crate::tx_list_entry::TxListEntry;
 use crate::units::PeerId;
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_pow::aux_pow::AuxPow;
@@ -1193,7 +1191,6 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         };
         let mut executor = Executor::new(self.config.account_cache_size);
         let mut block_writes: Vec<Vec<WriteOp>> = Vec::with_capacity(sync.blocks.len());
-        let mut block_signers: Vec<Vec<RecordSigners>> = Vec::with_capacity(sync.blocks.len());
         let mut block_releases: Vec<Vec<ReleaseListEntry>> = Vec::with_capacity(sync.blocks.len());
         let mut signature_type_totals = SignatureTypeTotals::default();
         for block in &sync.blocks {
@@ -1264,24 +1261,11 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             block_writes.push(applied.writes);
             block_releases.push(applied.releases);
             signature_type_totals.add(&applied.signature_type_totals);
-            // The keys execution read for each transaction: the ones its entry names.
-            block_signers.push(
-                applied
-                    .signers
-                    .into_iter()
-                    .map(|signers| signers.key_hashes)
-                    .collect(),
-            );
         }
         drop(state);
 
         // Step 5: the entries and the digests.
         let mut derived_ranges = Vec::with_capacity(sync.ranges.len());
-        let block_tx_hashes: Vec<Vec<TxHash>> = sync
-            .blocks
-            .iter()
-            .map(|block| listed_tx_hashes(&block.tx_list))
-            .collect();
         let mut range_start = sync.after;
         let mut num_blocks_before = 0;
         for (index, range) in sync.ranges.iter().enumerate() {
@@ -1296,16 +1280,11 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 index,
                 range_start,
                 (last.block_hash, last.stored.height),
-                sync.blocks[range_blocks.clone()]
-                    .iter()
-                    .zip(&block_tx_hashes[range_blocks.clone()])
-                    .zip(&block_signers[range_blocks])
-                    .map(|((block, tx_hashes), signers)| RangeBlock {
-                        block_hash: block.block_hash,
-                        tx_hashes,
-                        signers,
-                        records: &block.records,
-                    }),
+                sync.blocks[range_blocks].iter().map(|block| RangeBlock {
+                    block_hash: block.block_hash,
+                    tx_list: &block.tx_list,
+                    records: &block.records,
+                }),
             )
             .map_err(fault)?;
             derived_ranges.push(derived);

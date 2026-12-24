@@ -83,9 +83,12 @@ fn test_the_default_policy_fits_the_caps() {
 fn test_the_default_range_holds_several_standard_leaves() {
     // A range's proof pads its last leaf and costs a fold onto the chain proof, and those folds
     // run one after another: ranges of several leaves keep both small (design §8.11).
-    let leaf_signatures = ProofFormat::Standard.config().leaf_signatures;
+    let config = ProofFormat::Standard.config();
+    let [leaf] = config.leaves.as_slice() else {
+        panic!("the standard config has one leaf");
+    };
     assert_eq!(RangePolicy::DEFAULT.max_signatures, 480);
-    assert_eq!(RangePolicy::DEFAULT.max_signatures / leaf_signatures, 4);
+    assert_eq!(RangePolicy::DEFAULT.max_signatures / leaf.signatures, 4);
 }
 
 #[test]

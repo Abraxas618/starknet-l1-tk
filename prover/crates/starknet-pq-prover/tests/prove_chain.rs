@@ -29,7 +29,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, FundedAccounts, SeedSource, reward_address,
 };
@@ -142,7 +142,7 @@ struct BlockWithTxs {
     /// The entries of its covered transactions' signatures, those of [`PROVEN_SCHEME`] alone,
     /// in block order: the sender's one key, then, for a transfer its guardian co-signs, the
     /// guardian's.
-    entries: Vec<AuthorizationEntry>,
+    entries: Vec<TaggedAuthorizationEntry>,
     /// Its transactions with a signature of another scheme, which no proof covers.
     num_uncovered_txs: usize,
     /// The signatures those carry.
@@ -201,9 +201,12 @@ async fn blocks_with_txs(handle: &NodeHandle) -> Vec<BlockWithTxs> {
                     transaction
                         .authorization
                         .entries()
-                        .map(move |(_, signature)| AuthorizationEntry {
-                            tx_hash,
-                            key_hash: signature.public_key().key_hash(),
+                        .map(move |(_, signature)| TaggedAuthorizationEntry {
+                            entry: AuthorizationEntry {
+                                tx_hash,
+                                key_hash: signature.public_key().key_hash(),
+                            },
+                            scheme: signature.scheme(),
                         })
                 })
                 .collect();

@@ -1,7 +1,7 @@
 //! The verifier a node is given for its network's proof format (design §8.8).
 
 use starknet_pq_authorization_proof::ProofVerifier;
-use starknet_pq_authorization_proof::{AuthorizationEntry, ProofBytes, ProofOutput};
+use starknet_pq_authorization_proof::{ProofBytes, ProofOutput, TaggedAuthorizationEntry};
 use starknet_pq_ledger_core::Digest;
 
 use crate::authorization_verifier::AuthorizationVerifier;
@@ -30,7 +30,7 @@ impl ProofVerifier for FormatVerifier {
         self.format.tag()
     }
 
-    fn range_digest(&self, entries: &[AuthorizationEntry]) -> Option<ProofOutput> {
+    fn range_digest(&self, entries: &[TaggedAuthorizationEntry]) -> Option<ProofOutput> {
         self.verifier
             .list_output(entries)
             .map(|output| ProofOutput(output.0))

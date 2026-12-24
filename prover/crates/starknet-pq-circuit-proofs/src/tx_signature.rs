@@ -1,6 +1,6 @@
 //! One signature for a proof to cover: the transaction it signs, and the key with its signature.
 
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_ledger_core::{
     Authorization, ChainId, Decode, DecodeError, Encode, Reader, Transaction, TxHash,
 };
@@ -27,11 +27,16 @@ impl TxSignature {
         })
     }
 
-    /// What a proof states of this signature: the transaction hash with the hash of the key.
-    pub fn entry(&self) -> AuthorizationEntry {
-        AuthorizationEntry {
-            tx_hash: self.tx_hash,
-            key_hash: self.authorization.public_key().key_hash(),
+    /// What a proof states of this signature: the transaction hash with the hash of the key,
+    /// under the key's scheme, which picks the leaf that proves it.
+    pub fn entry(&self) -> TaggedAuthorizationEntry {
+        let public_key = self.authorization.public_key();
+        TaggedAuthorizationEntry {
+            entry: AuthorizationEntry {
+                tx_hash: self.tx_hash,
+                key_hash: public_key.key_hash(),
+            },
+            scheme: public_key.scheme(),
         }
     }
 }

@@ -1,4 +1,4 @@
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_circuit_proofs::TxSignature;
 use starknet_pq_ledger_core::{BoundedVec, PublicKey, RoleLists};
 use starknet_pq_p2p::authorization_record::{AuthorizationRecord, KeyBits, SignerKeys};
@@ -16,11 +16,15 @@ fn public_key(account: &FakeAccount) -> &PublicKey {
     account.signing_key().public_key()
 }
 
-/// The entry of `signer`'s signature on `transaction`, from the account's own key.
-fn entry(transaction: &Transaction, signer: &FakeAccount) -> AuthorizationEntry {
-    AuthorizationEntry {
-        tx_hash: transaction.tx_hash(FAKE_NETWORK),
-        key_hash: signer.signing_key().public_key().key_hash(),
+/// The entry of `signer`'s signature on `transaction`, from the account's own key and under
+/// its scheme.
+fn entry(transaction: &Transaction, signer: &FakeAccount) -> TaggedAuthorizationEntry {
+    TaggedAuthorizationEntry {
+        entry: AuthorizationEntry {
+            tx_hash: transaction.tx_hash(FAKE_NETWORK),
+            key_hash: signer.signing_key().public_key().key_hash(),
+        },
+        scheme: signer.scheme(),
     }
 }
 

@@ -2855,7 +2855,7 @@ fold output   BLAKE2s(circuit_hash_left ‖ output_left ‖ circuit_hash_right �
 - **A leaf** verifies `SIGNATURES_PER_LEAF` signatures; **a leaf fold** verifies two leaf proofs; **a fold**
   verifies two proofs of either fold. The two folds have one layout, so any two of their proofs fold, and the
   result has the size of one. A leaf may have a larger layout than the folds, since a fold's rows grow little
-  with the size of the proofs it verifies. A list is cut, in order, into leaves; the last leaf is filled by
+  with the size of the proofs it verifies. Each scheme's part of a list (8.4) is cut, in order, into leaves of that scheme; the last leaf is filled by
   repeating the last entry. The leaf fold folds the leaves two by two, left to right, a last leaf with itself;
   the fold then folds those two by two, left to right, layer by layer, and a last node without a partner moves
   up a layer. A single leaf fold folds with itself, so the root is always a proof of the fold.
@@ -2870,13 +2870,14 @@ fold output   BLAKE2s(circuit_hash_left ‖ output_left ‖ circuit_hash_right �
   supplies the padding and big-endian words. The authorization proof formats
   below do not yet use this primitive.
 - **Format.** A one-byte tag fixes the circuit and its parameters, and a node accepts only its network's. Tag 0
-  is the standard format (`AuthorizationProofConfig::STANDARD`: 99 signatures per leaf, the most its 2^25-row
+  is the standard format (`AuthorizationProofConfig::standard`: 99 signatures per leaf, the most its 2^25-row
   trace holds, under folds on a 2^23-row trace, FRI at blowup 2 with 153 queries and 27 bits of grinding:
   103.5 bits in the query phase in the Johnson radius regime, 0.5 bit a query; in the commit phase, 24 bits of
   grinding before the first folding challenge and, as each fold of step 4 shrinks the domain 16 times, 4 bits
   fewer before each later one, down to none: six grinds on the 2^23-row trace of the root proof, 24, 20, 16,
-  12, 8 and 4 bits, each round at least as sound as the first). It proves SLH-BLAKE2s-128s signatures, the
-  scheme of the circuit. Tag 255 (`crates/starknet-pq-proof-verifier`) is an insecure test format (one signature per
+  12, 8 and 4 bits, each round at least as sound as the first). A format proves the signatures of a set of
+  schemes, each with a leaf and a leaf fold of its own (`AuthorizationProofConfig::leaves`, in the order of
+  the schemes' tags), under one fold; both formats prove SLH-BLAKE2s-128s alone today. Tag 255 (`crates/starknet-pq-proof-verifier`) is an insecure test format (one signature per
   leaf, folds of a smaller layout than the leaf's, 4 queries) that proves in seconds on a laptop, for tests
   and local runs only.
 - **Signature circuit.** The library checks both BLAKE2s parameter sets and SLH-DSA-SHA2-128s.
@@ -2939,7 +2940,11 @@ For each covered transaction, as it executes under the keys its block's transact
 3. Check the record against these logical positions (`check_record`). A
    covered record with different or unrepresentable bits fails (8.4).
 4. Emit one entry per listed key, sender first, then guardian. Each entry
-   pairs the transaction hash with the hash of that public key.
+   pairs the transaction hash with the hash of that public key, and carries
+   the key's scheme (`TaggedAuthorizationEntry`), which picks the leaf that proves it
+   (8.4). The scheme is the listed key's, read from the key's tag in the
+   transaction list, never a word of a peer beside it; it is not part of the
+   entry's bytes.
 - The entries are what the proof must cover: the keys the list names. A record that names other keys is
   refused before its proof is checked (8.4), and a proof that is not of those entries does not verify (8.5).
 - **A policy change** is authorized by the policy in force at its request. Transactions take their keys from
@@ -3009,7 +3014,17 @@ already holds: what a prover gives its own node, range by range (8.9). It takes 
   Different bits are a fault in the listing (`ExtendProvenChainError::NotTheListedKeys`).
   An uncovered record requires signatures for the listed keys. A proven mark
   for those keys requires a covered record.
-- A range with no entry, and a listing of more than `CHECKPOINT_ENTRIES` entries, are refused.
+- A range with no entry, and a listing of more than `CHECKPOINT_ENTRIES` entries, are refused. So is a
+  range with an entry of a scheme the node's format proves no leaf of: it has no digest
+  (`ProofVerifier::range_digest` gives none), and no proof of the format covers it
+  (`ExtendProvenChainError::UnprovenScheme`, the listing's fault).
+- **A range's digest** is the output of the root of its proof tree (8.1) over its entries in chain order and
+  block order: they are stably partitioned by scheme, in the order of the schemes' tags, each part in its
+  order; each non-empty part is proven in a subtree of its own, of its scheme's leaves and leaf folds and the
+  fold; and the subtrees' roots, in that order, are folded from the left by the fold. With two parts the root
+  is the fold of the two subtree roots, which is how two proofs combine; with one part it is that subtree's
+  root (`authorization_tree::root_output`). A leaf fixes its scheme's tag in the key hash it computes, so an
+  entry given under another scheme falls in another subtree, whose root no proof has.
 - It folds each range's digest onto the output its proven chain ends with: that of its latest chain proof,
   or, when that proof does not end there (8.5, 8.6), its last checkpoint's with the digests of the ranges
   after it, or those of every range from genesis if it holds no checkpoint.
@@ -3445,18 +3460,20 @@ per interval, without end.
 ### 8.8 A verifier in every node
 
 The prover builds on a nightly toolchain and nodes on stable, so the verifier must not need the prover's code.
-It needs six values per proof format: the fold circuit's preprocessed root, the three circuit hashes, the column
-sizes and the proof-system configuration. They are pinned as constants in the node, keyed by the format tag, and
+It needs, per proof format, the fold circuit's preprocessed root, the hashes of its circuits (a leaf and a leaf
+fold per scheme it proves, and the fold), the column sizes and the proof-system configuration. They are pinned as constants in the node, keyed by the format tag, and
 a test on the prover's side checks that the circuits still give them. The verifier then depends only on the
 proving library's verifier crates, which build on stable.
 
 In the code (`starknet-pq-proof-verifier`):
 
-- **The config of a format** (`ProofFormat::config`) holds the column sizes, as the rows the leaf and the
-  two folds are padded to, and the FRI parameters. The layout of a proof and its commitment config follow from them, by the
+- **The config of a format** (`ProofFormat::config`) holds its leaves, one per scheme it proves in the order
+  of the schemes' tags, each with its signatures per leaf and the rows it is padded to, the rows every fold is
+  padded to, and the FRI parameters. A verifier refuses a config with no leaf, a leaf of no signature, or
+  leaves out of tag order (`InvalidLeavesError`). The layout of a proof and its commitment config follow from them, by the
   proving library's own function, so they are not pinned a second time.
-- **The keys of a format** (`ProofFormat::circuit_keys`) are four hashes: the leaf circuit's, the leaf fold
-  circuit's, the fold circuit's and the fold circuit's preprocessed root. Only building the circuits gives them.
+- **The keys of a format** (`ProofFormat::circuit_keys`) are the hashes of each leaf circuit and its leaf
+  fold circuit, in the config's order of leaves, the fold circuit's hash and its preprocessed root. Only building the circuits gives them.
   `test_the_pinned_insecure_test_keys_are_those_of_its_circuits` and
   `test_the_pinned_standard_keys_are_those_of_its_circuits`, in the prover workspace, build each format's
   circuits and compare. The standard one takes about 19 GB, more than a CI runner has, so it is ignored, and
@@ -3465,9 +3482,11 @@ In the code (`starknet-pq-proof-verifier`):
   the old one.
 - **One revision.** The stable workspace and the prover workspace name the proving repo at the same revision,
   each in its `Cargo.toml`.
+- **A list with an entry of a scheme the format proves no leaf of** has no output and no proof
+  (`VerifyError::UnprovenScheme`).
 - **A proof of the prover, checked on stable.** A proof of two signatures under the insecure test format is
-  committed with the crate. Its tests verify it with the pinned keys, and refuse it for other entries, with
-  changed bytes and under the standard format; a test of the prover workspace checks that the prover still
+  committed with the crate. Its tests verify it with the pinned keys, and refuse it for other entries, for an
+  entry under another scheme, with changed bytes and under the standard format; a test of the prover workspace checks that the prover still
   makes those bytes.
 
 ### 8.9 The prover
@@ -3578,7 +3597,9 @@ RANGE_MAX_BLOCKS        blocks at which a range closes                          
 PROVER_REORG_DEPTH      blocks back for which the prover keeps every chain proof     100
                         (and the last one at or before them), of the proof it last
                         read from its node and those it made since (8.11)
-SIGNATURES_PER_LEAF     signatures one leaf verifies; fixed by the format tag        99
+SIGNATURES_PER_LEAF     signatures one leaf of a scheme verifies; fixed per scheme   99
+                        by the format tag (SLH-BLAKE2s-128s, the one scheme of the
+                        standard format)
 PROOF_REQUEST_TIMEOUT   how long a request for ranges over blocks the node holds     5 s
                         waits for its listing
 INTERVAL_REPLY_TIMEOUT  how long each reply of an interval's sync may take, the      30 s

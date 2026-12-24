@@ -20,7 +20,7 @@ use crate::node::fast_sync::fast_sync_test::{
     config_with_a_two_key_account, digest, extend_by_one_range, fold, four_digests, full,
     guarded_account_digests, guarded_node, listed_ranges, listing,
     node_on_blocks_with_a_guarded_account, node_on_blocks_with_transactions, stored_range,
-    two_key_node,
+    test_entry, two_key_node,
 };
 use crate::node::interval_sync::{
     INTERVAL_REPLY_TIMEOUT_SECS, IntervalState, MAX_INTERVAL_SYNCS_PER_HEAD,
@@ -50,9 +50,7 @@ use crate::transfer_status::{DelayedState, DelayedStatus, TransferStatusEntry};
 use crate::tx_list_entry::TxListEntry;
 use crate::units::{ChainId, Height, PeerId};
 use starknet_pq_authorization_proof::ProofVerifier;
-use starknet_pq_authorization_proof::{
-    AuthorizationEntry, CHECKPOINT_ENTRIES, ProofBytes, ProofOutput,
-};
+use starknet_pq_authorization_proof::{CHECKPOINT_ENTRIES, ProofBytes, ProofOutput};
 
 /// The lister as the syncing node numbers it, and the syncing node as the lister does.
 const LISTER: PeerId = PeerId(1);
@@ -1558,10 +1556,7 @@ fn test_a_proven_entry_uses_the_listed_keys_when_the_pool_holds_other_signatures
     let hashes = vec![genesis, block.hash()];
     assert_eq!(lister.head().hash, hashes[1]);
     let output = HashingVerifier
-        .range_digest(&[AuthorizationEntry {
-            tx_hash,
-            key_hash: key_hash(5),
-        }])
+        .range_digest(&[test_entry(tx_hash, key_hash(5))])
         .expect("an entry");
     let listed = listing(&hashes, &[(1, &[SIGNED])], output);
     assert_eq!(lister.extend_proven_chain(genesis, &listed), Ok(()));
@@ -1614,10 +1609,7 @@ fn test_a_pending_block_keeps_its_signature_beside_the_entry_an_interval_proved(
     let hashes = vec![genesis, block.hash()];
     assert_eq!(lister.head().hash, hashes[1]);
     let output = HashingVerifier
-        .range_digest(&[AuthorizationEntry {
-            tx_hash,
-            key_hash: key_hash(5),
-        }])
+        .range_digest(&[test_entry(tx_hash, key_hash(5))])
         .expect("an entry");
     let listed = listing(&hashes, &[(1, &[SIGNED])], output);
     assert_eq!(lister.extend_proven_chain(genesis, &listed), Ok(()));

@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use starknet_pq_authorization_proof::ProofVerifier;
-use starknet_pq_authorization_proof::{AuthorizationEntry, ProofBytes, ProofOutput};
+use starknet_pq_authorization_proof::{ProofBytes, ProofOutput, TaggedAuthorizationEntry};
 use starknet_pq_ledger_core::{
     GasAmount, GasPrice, RoleLists, SigningKey, TransactionVersion, TripletIndex,
     inclusion_gas::{self, InclusionGasContext},
@@ -713,7 +713,7 @@ impl ProofVerifier for RefusingVerifier {
         9
     }
 
-    fn range_digest(&self, _entries: &[AuthorizationEntry]) -> Option<ProofOutput> {
+    fn range_digest(&self, _entries: &[TaggedAuthorizationEntry]) -> Option<ProofOutput> {
         None
     }
 
@@ -809,7 +809,7 @@ impl ProofVerifier for GatedVerifier {
         9
     }
 
-    fn range_digest(&self, _entries: &[AuthorizationEntry]) -> Option<ProofOutput> {
+    fn range_digest(&self, _entries: &[TaggedAuthorizationEntry]) -> Option<ProofOutput> {
         Some(ProofOutput([7; 32]))
     }
 

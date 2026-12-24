@@ -12,7 +12,10 @@ use circuits_stark_verifier::order_hash_map::OrderedHashMap;
 use stwo::core::fri::FriParams;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
-use starknet_pq_proof_verifier::{AuthorizationProofConfig, ProofFormat};
+use starknet_pq_ledger_core::SignatureScheme;
+use starknet_pq_proof_verifier::{
+    AuthorizationProofConfig, InvalidLeavesError, LeafConfig, ProofFormat,
+};
 
 use crate::stwo_backend::{CircuitProver, circuit_config_of, fold_shape};
 use crate::tree_circuits::{SetupError, TreeCircuit, TreeProvers, check_fits, circuit_keys};
@@ -20,7 +23,7 @@ use crate::tree_circuits::{SetupError, TreeCircuit, TreeProvers, check_fits, cir
 #[test]
 fn test_the_standard_leaf_is_on_a_2_25_row_trace_and_the_folds_on_2_23() {
     // As the commitment configs say, which are computed from the targets, so no circuit is built.
-    let config = AuthorizationProofConfig::STANDARD;
+    let config = AuthorizationProofConfig::standard();
     let lifting_log_size = |target_sizes| {
         circuit_config_of(target_sizes, config.fri_params)
             .pcs_config()
@@ -29,7 +32,7 @@ fn test_the_standard_leaf_is_on_a_2_25_row_trace_and_the_folds_on_2_23() {
     // Lifted to the trace size times the blowup of 2.
     assert_eq!(
         [
-            lifting_log_size(&config.leaf_target_sizes),
+            lifting_log_size(&only_leaf(&config).target_sizes),
             lifting_log_size(&config.fold_target_sizes)
         ],
         [26, 24]
@@ -39,7 +42,8 @@ fn test_the_standard_leaf_is_on_a_2_25_row_trace_and_the_folds_on_2_23() {
 #[test]
 #[ignore = "builds the standard circuits, about 10 GB, over a CI runner's 7 GB: run it with --run-ignored all"]
 fn test_the_standard_circuits_have_their_targets_layouts() {
-    let provers = TreeProvers::build(&AuthorizationProofConfig::STANDARD).expect("the config fits");
+    let provers =
+        TreeProvers::build(&AuthorizationProofConfig::standard()).expect("the config fits");
     let leaf_layout = provers
         .leaf_shared_config
         .circuit_config()
@@ -90,17 +94,20 @@ fn test_a_leaf_on_a_larger_trace_than_its_folds_is_lifted_to_its_own_size() {
     // Four signatures need 1,353,680 G-gate rows, so a 2^21-row leaf under the folds' 2^20: its
     // commitment config lifts its trees to its own trace size, not the folds'.
     let config = AuthorizationProofConfig {
-        leaf_signatures: 4,
-        leaf_target_sizes: ComponentSizes {
-            eq: 1 << 16,
-            qm31_ops: 1 << 20,
-            m31_to_u32: 1 << 17,
-            triple_xor: 1 << 19,
-            blake_g_gate: 1 << 21,
-            u32_add: 0,
-            sha256_schedule: 0,
-            sha256_rounds: 0,
-        },
+        leaves: vec![LeafConfig {
+            scheme: SignatureScheme::SlhBlake2s128s,
+            signatures: 4,
+            target_sizes: ComponentSizes {
+                eq: 1 << 16,
+                qm31_ops: 1 << 20,
+                m31_to_u32: 1 << 17,
+                triple_xor: 1 << 19,
+                blake_g_gate: 1 << 21,
+                u32_add: 0,
+                sha256_schedule: 0,
+                sha256_rounds: 0,
+            },
+        }],
         ..ProofFormat::InsecureTest.config()
     };
     let provers = TreeProvers::build(&config).expect("the config fits");
@@ -129,7 +136,13 @@ fn test_the_commitments_a_prover_keeps_give_the_pinned_keys() {
         [&provers.leaf, &provers.leaf_fold, &provers.fold].map(|prover| prover.preprocessed_root());
     assert!(roots[0] != roots[1] && roots[1] != roots[2] && roots[0] != roots[2]);
     let keys = provers.keys();
-    assert_eq!(keys.hashes.leaf_signatures, 1);
+    let [leaf] = keys.hashes.leaves.as_slice() else {
+        panic!("one leaf");
+    };
+    assert_eq!(
+        (leaf.scheme, leaf.signatures),
+        (SignatureScheme::SlhBlake2s128s, 1)
+    );
     assert_eq!(keys.fold_root, provers.fold.preprocessed_root());
     assert_eq!(keys.circuit_keys(), format.circuit_keys());
 }
@@ -141,14 +154,14 @@ fn test_the_standard_folds_take_these_rows_to_verify_two_proofs() {
     // FRI config takes 6,000,800 G-gate rows, so the trace is 2^23, 4,061,835 `qm31_ops` rows,
     // of the 2^22, and 1,087,622 `m31_to_u32` rows, so 2^21 of them. Two fold proofs take
     // fewer of each.
-    let config = AuthorizationProofConfig::STANDARD;
+    let config = AuthorizationProofConfig::standard();
     let rows_to_verify = |child_target_sizes| {
         let circuit_config = circuit_config_of(child_target_sizes, config.fri_params);
         raw_component_sizes(&fold_shape(&shared_config(circuit_config)))
     };
     assert_eq!(
         [
-            rows_to_verify(&config.leaf_target_sizes),
+            rows_to_verify(&only_leaf(&config).target_sizes),
             rows_to_verify(&config.fold_target_sizes),
         ],
         [
@@ -188,7 +201,7 @@ fn test_the_insecure_test_folds_take_these_rows_to_verify_two_proofs() {
     };
     assert_eq!(
         [
-            rows_to_verify(&config.leaf_target_sizes),
+            rows_to_verify(&only_leaf(&config).target_sizes),
             rows_to_verify(&config.fold_target_sizes),
         ],
         [
@@ -217,15 +230,50 @@ fn test_the_insecure_test_folds_take_these_rows_to_verify_two_proofs() {
 }
 
 #[test]
-fn test_a_leaf_of_no_signatures_is_refused() {
-    let config = AuthorizationProofConfig {
-        leaf_signatures: 0,
-        ..AuthorizationProofConfig::STANDARD
+fn test_leaves_that_break_their_invariant_or_the_prover_does_not_build_are_refused() {
+    // Each is refused before any circuit is built.
+    let blake_leaf = only_leaf(&AuthorizationProofConfig::standard()).clone();
+    let sha2_leaf = LeafConfig {
+        scheme: SignatureScheme::SlhDsaSha2_128s,
+        ..blake_leaf.clone()
     };
-    assert_eq!(
-        TreeProvers::build(&config).err(),
-        Some(SetupError::NoLeafSignatures)
-    );
+    let with_leaves = |leaves| AuthorizationProofConfig {
+        leaves,
+        ..AuthorizationProofConfig::standard()
+    };
+    let cases = [
+        (
+            with_leaves(vec![LeafConfig {
+                signatures: 0,
+                ..blake_leaf.clone()
+            }]),
+            SetupError::InvalidLeaves(InvalidLeavesError::NoSignatures {
+                scheme: SignatureScheme::SlhBlake2s128s,
+            }),
+        ),
+        (
+            with_leaves(vec![]),
+            SetupError::InvalidLeaves(InvalidLeavesError::NoLeaf),
+        ),
+        (
+            with_leaves(vec![blake_leaf.clone(), sha2_leaf.clone()]),
+            SetupError::InvalidLeaves(InvalidLeavesError::NotInTagOrder),
+        ),
+        // Valid configs, of leaves the prover does not build yet.
+        (
+            with_leaves(vec![sha2_leaf.clone(), blake_leaf]),
+            SetupError::LeavesNotSupported,
+        ),
+        (with_leaves(vec![sha2_leaf]), SetupError::LeavesNotSupported),
+    ];
+    for (config, expected) in cases {
+        assert_eq!(
+            TreeProvers::build(&config).err(),
+            Some(expected),
+            "{:?}",
+            config.leaves
+        );
+    }
 }
 
 #[test]
@@ -233,9 +281,13 @@ fn test_a_leaf_over_the_target_is_refused() {
     // The standard leaf holds 99, the most that fit: 100 signatures need 33,840,080 G-gate rows,
     // over 2^25, though every other component fits. Components are checked in the order padding
     // visits them, before any is padded.
+    let standard = AuthorizationProofConfig::standard();
     let config = AuthorizationProofConfig {
-        leaf_signatures: 100,
-        ..AuthorizationProofConfig::STANDARD
+        leaves: vec![LeafConfig {
+            signatures: 100,
+            ..only_leaf(&standard).clone()
+        }],
+        ..standard.clone()
     };
     assert_eq!(
         TreeProvers::build(&config).err(),
@@ -400,13 +452,30 @@ fn assert_pinned_keys_are_built(format: ProofFormat) {
     let built = circuit_keys(&format.config()).expect("the format's config fits");
     assert!(
         format.circuit_keys() == built,
-        "the circuits give other keys than the pinned ones: {format:?}: leaf_circuit_hash {}, \
-         leaf_fold_circuit_hash {}, fold_circuit_hash {}, fold_root {}",
-        hex(&built.leaf_circuit_hash),
-        hex(&built.leaf_fold_circuit_hash),
+        "the circuits give other keys than the pinned ones: {format:?}: leaves {}, \
+         fold_circuit_hash {}, fold_root {}",
+        built
+            .leaves
+            .iter()
+            .map(|leaf| format!(
+                "{:?}: leaf_circuit_hash {}, leaf_fold_circuit_hash {}",
+                leaf.scheme,
+                hex(&leaf.leaf_circuit_hash),
+                hex(&leaf.leaf_fold_circuit_hash)
+            ))
+            .collect::<Vec<_>>()
+            .join("; "),
         hex(&built.fold_circuit_hash),
         hex(&built.fold_root),
     );
+}
+
+/// The one leaf of `config`.
+fn only_leaf(config: &AuthorizationProofConfig) -> &LeafConfig {
+    let [leaf] = config.leaves.as_slice() else {
+        panic!("the config has one leaf");
+    };
+    leaf
 }
 
 fn hex(bytes: &[u8]) -> String {

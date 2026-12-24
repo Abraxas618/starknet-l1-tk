@@ -9,7 +9,6 @@ use starknet_pq_ledger_core::{
     RoleLists, TxHash, hash_encoded,
 };
 
-use crate::authorization_record::RecordSigners;
 use crate::transaction::Transaction;
 
 /// The transaction hash followed by sender keys and then guardian keys.
@@ -68,11 +67,6 @@ impl TxListEntry {
             key
         };
         bound(0)..=bound(0xff)
-    }
-
-    /// Key hashes for proof records.
-    pub fn signers(&self) -> RecordSigners {
-        RecordSigners::of_signatures(&self.keys)
     }
 }
 

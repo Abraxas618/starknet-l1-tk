@@ -13,7 +13,7 @@
 use std::time::Instant;
 
 use num_traits::ToPrimitive;
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_circuit_proofs::{
     AuthorizationProofConfig, AuthorizationProver, AuthorizationVerifier, ProofFormat, TxSignature,
 };
@@ -41,7 +41,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn prove(num_signatures: usize, proof_path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let config = AuthorizationProofConfig::STANDARD;
+    let config = AuthorizationProofConfig::standard();
+    let leaf_signatures = config
+        .leaves
+        .iter()
+        .find(|leaf| leaf.scheme == SCHEME)
+        .ok_or("the standard format proves no signature of the scheme")?
+        .signatures;
     let mut generator = FakeTxGenerator::with_scheme(SEED, SCHEME);
     let signatures = (0..num_signatures)
         .map(|_| {
@@ -58,7 +64,7 @@ fn prove(num_signatures: usize, proof_path: &str) -> Result<(), Box<dyn std::err
     let proof = prover.prove(&signatures)?;
     let prove_time = start.elapsed();
     std::fs::write(proof_path, &proof)?;
-    let num_leaves = num_signatures.div_ceil(config.leaf_signatures);
+    let num_leaves = num_signatures.div_ceil(leaf_signatures);
     let num_leaf_folds = num_leaves.div_ceil(2);
     let num_folds = num_leaf_folds.saturating_sub(1).max(1);
     let signature_bytes = SCHEME.signature_bytes() * num_signatures;
@@ -78,12 +84,15 @@ fn prove(num_signatures: usize, proof_path: &str) -> Result<(), Box<dyn std::err
 fn verify(num_signatures: usize, proof_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut generator = FakeTxGenerator::with_scheme(SEED, SCHEME);
     // The same stream as `prove`: signing draws nothing from it.
-    let entries: Vec<AuthorizationEntry> = (0..num_signatures)
+    let entries: Vec<TaggedAuthorizationEntry> = (0..num_signatures)
         .map(|_| {
             let account = generator.account();
-            AuthorizationEntry {
-                tx_hash: generator.tx_body(&account).tx_hash(FAKE_NETWORK),
-                key_hash: account.signing_key().public_key().key_hash(),
+            TaggedAuthorizationEntry {
+                entry: AuthorizationEntry {
+                    tx_hash: generator.tx_body(&account).tx_hash(FAKE_NETWORK),
+                    key_hash: account.signing_key().public_key().key_hash(),
+                },
+                scheme: SCHEME,
             }
         })
         .collect();

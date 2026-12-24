@@ -3,11 +3,11 @@
 
 use circuit_common::finalize::ComponentSizes;
 use starknet_pq_authorization_proof::STANDARD_PROOF_FORMAT;
-use starknet_pq_ledger_core::DIGEST_BYTES;
+use starknet_pq_ledger_core::{DIGEST_BYTES, SignatureScheme};
 use stwo::core::fri::FriParams;
 
-use crate::authorization_verifier::CircuitKeys;
-use crate::proof_config::AuthorizationProofConfig;
+use crate::authorization_verifier::{CircuitKeys, LeafKeys};
+use crate::proof_config::{AuthorizationProofConfig, LeafConfig};
 
 /// The tag of [`ProofFormat::InsecureTest`].
 pub const INSECURE_TEST_PROOF_FORMAT: u8 = 255;
@@ -15,7 +15,7 @@ pub const INSECURE_TEST_PROOF_FORMAT: u8 = 255;
 /// A proof format: the parameters of the proofs a network uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProofFormat {
-    /// [`AuthorizationProofConfig::STANDARD`]: 103.5 bits in the query phase of FRI and 24 bits
+    /// [`AuthorizationProofConfig::standard`]: 103.5 bits in the query phase of FRI and 24 bits
     /// of grinding in its commit phase, a 1,185,700-byte proof, about 93 GiB to prove.
     Standard,
     /// One signature per leaf padded to 2^19 G-gate rows, folds padded to 2^18, and 4 FRI queries
@@ -41,9 +41,22 @@ impl ProofFormat {
     /// The parameters proofs of this format are made and checked with.
     pub fn config(self) -> AuthorizationProofConfig {
         match self {
-            Self::Standard => AuthorizationProofConfig::STANDARD,
+            Self::Standard => AuthorizationProofConfig::standard(),
             Self::InsecureTest => AuthorizationProofConfig {
-                leaf_signatures: 1,
+                leaves: vec![LeafConfig {
+                    scheme: SignatureScheme::SlhBlake2s128s,
+                    signatures: 1,
+                    target_sizes: ComponentSizes {
+                        eq: 1 << 14,
+                        qm31_ops: 1 << 18,
+                        m31_to_u32: 1 << 15,
+                        triple_xor: 1 << 17,
+                        blake_g_gate: 1 << 19,
+                        u32_add: 0,
+                        sha256_schedule: 0,
+                        sha256_rounds: 0,
+                    },
+                }],
                 fri_params: FriParams {
                     pow_bits: 10,
                     log_blowup_factor: 1,
@@ -51,16 +64,6 @@ impl ProofFormat {
                     n_queries: 4,
                     fold_step: 4,
                     fold_pow_bits: 0,
-                },
-                leaf_target_sizes: ComponentSizes {
-                    eq: 1 << 14,
-                    qm31_ops: 1 << 18,
-                    m31_to_u32: 1 << 15,
-                    triple_xor: 1 << 17,
-                    blake_g_gate: 1 << 19,
-                    u32_add: 0,
-                    sha256_schedule: 0,
-                    sha256_rounds: 0,
                 },
                 // At 4 queries, verifying two proofs takes 140,160 G-gate rows, 113,580 of
                 // `qm31_ops`, 24,976 of `m31_to_u32`, 14,016 of `triple_xor` and 4,648 of `eq`.
@@ -78,16 +81,20 @@ impl ProofFormat {
         }
     }
 
-    /// The circuit keys pinned by this proof format.
-    pub const fn circuit_keys(self) -> CircuitKeys {
+    /// The circuit keys pinned by this proof format, the leaves' keys in the order of its
+    /// config's leaves.
+    pub fn circuit_keys(self) -> CircuitKeys {
         match self {
             Self::Standard => CircuitKeys {
-                leaf_circuit_hash: digest_of_hex(
-                    b"e1127a5776133d6b3a049c3d9fd442af09e7eaad9403460b9dc78b357f907bd9",
-                ),
-                leaf_fold_circuit_hash: digest_of_hex(
-                    b"01634ff008cdc9e269fba402df36a877795830308c8c3de10877afc2fc407a30",
-                ),
+                leaves: vec![LeafKeys {
+                    scheme: SignatureScheme::SlhBlake2s128s,
+                    leaf_circuit_hash: digest_of_hex(
+                        b"e1127a5776133d6b3a049c3d9fd442af09e7eaad9403460b9dc78b357f907bd9",
+                    ),
+                    leaf_fold_circuit_hash: digest_of_hex(
+                        b"01634ff008cdc9e269fba402df36a877795830308c8c3de10877afc2fc407a30",
+                    ),
+                }],
                 fold_circuit_hash: digest_of_hex(
                     b"29b70ac0085901b8803a0e5bdc21a49d70cc57a8beb803775a5d550b06202c25",
                 ),
@@ -96,12 +103,15 @@ impl ProofFormat {
                 ),
             },
             Self::InsecureTest => CircuitKeys {
-                leaf_circuit_hash: digest_of_hex(
-                    b"0e4d9d8e6872019b7018f3235a4a8ffbca4fd5d263bad94fb29636b2be257b59",
-                ),
-                leaf_fold_circuit_hash: digest_of_hex(
-                    b"4c90390d404b1871863be083ec912d23cb38ab4d854da7f76aa98e5d0882c592",
-                ),
+                leaves: vec![LeafKeys {
+                    scheme: SignatureScheme::SlhBlake2s128s,
+                    leaf_circuit_hash: digest_of_hex(
+                        b"0e4d9d8e6872019b7018f3235a4a8ffbca4fd5d263bad94fb29636b2be257b59",
+                    ),
+                    leaf_fold_circuit_hash: digest_of_hex(
+                        b"4c90390d404b1871863be083ec912d23cb38ab4d854da7f76aa98e5d0882c592",
+                    ),
+                }],
                 fold_circuit_hash: digest_of_hex(
                     b"feb11f74c39846cd23e3bb6edb8c91b5a60401668994395a19b7b0bd4622f6ea",
                 ),
@@ -118,7 +128,8 @@ impl ProofFormat {
 ///
 /// # Panics
 ///
-/// At compile time, if `hex` is not 64 digits of `0-9a-f`.
+/// If `hex` is not 64 digits of `0-9a-f`: at compile time where a constant calls it, and when
+/// [`ProofFormat::circuit_keys`] runs where that does.
 const fn digest_of_hex(hex: &[u8; 2 * DIGEST_BYTES]) -> [u8; DIGEST_BYTES] {
     const fn digit(character: u8) -> u8 {
         match character {

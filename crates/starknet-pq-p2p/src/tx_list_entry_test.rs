@@ -5,10 +5,9 @@ use starknet_pq_ledger_core::{
     DecodeError, Encode, MAX_LOGICAL_KEYS, RoleLists, TxHash, decode_exact,
 };
 
-use crate::authorization_record::RecordSigners;
 use crate::merkle::tx_list_root;
 use crate::transaction::Transaction;
-use crate::transaction::test_support::{TEST_NETWORK, key_hash, transaction};
+use crate::transaction::test_support::{TEST_NETWORK, key_hash, key_hashes, transaction};
 use crate::tx_list_entry::test_support::{arb_entry_keys, keys};
 use crate::tx_list_entry::{TxListEntry, listed_tx_hashes};
 
@@ -147,13 +146,17 @@ fn test_empty_and_full_lists_set_the_entry_size_bounds() {
 
 #[test]
 fn test_the_entry_of_a_transaction_names_the_keys_of_its_signatures() {
+    // The hashes of the keys an entry names, the owner's then the guardian's.
+    let entry_key_hashes = |entry: TxListEntry| {
+        (
+            key_hashes(entry.keys.sender()),
+            key_hashes(entry.keys.guardian()),
+        )
+    };
     let signed = transaction(1, 0, 1, 2, 10);
     assert_eq!(
-        TxListEntry::of_transaction(&signed, TEST_NETWORK).signers(),
-        RecordSigners {
-            owner: vec![key_hash(1)],
-            custodian: vec![]
-        }
+        entry_key_hashes(TxListEntry::of_transaction(&signed, TEST_NETWORK)),
+        (vec![key_hash(1)], vec![])
     );
 
     let Transaction {
@@ -170,11 +173,8 @@ fn test_the_entry_of_a_transaction_names_the_keys_of_its_signatures() {
         ),
     };
     assert_eq!(
-        TxListEntry::of_transaction(&co_signed, TEST_NETWORK).signers(),
-        RecordSigners {
-            owner: vec![key_hash(1)],
-            custodian: vec![key_hash(3)]
-        }
+        entry_key_hashes(TxListEntry::of_transaction(&co_signed, TEST_NETWORK)),
+        (vec![key_hash(1)], vec![key_hash(3)])
     );
     // The guardian's alone: the entry names its key alone. Its body is the owner's, which
     // this does not check.
@@ -183,11 +183,8 @@ fn test_the_entry_of_a_transaction_names_the_keys_of_its_signatures() {
         authorization: RoleLists::from_single_signers(None, Some(guardians)),
     };
     assert_eq!(
-        TxListEntry::of_transaction(&guardian_alone, TEST_NETWORK).signers(),
-        RecordSigners {
-            owner: vec![],
-            custodian: vec![key_hash(3)]
-        }
+        entry_key_hashes(TxListEntry::of_transaction(&guardian_alone, TEST_NETWORK)),
+        (vec![], vec![key_hash(3)])
     );
 }
 

@@ -9,16 +9,16 @@
 
 use crate::transaction::test_support::TEST_NETWORK;
 use starknet_pq_ledger_core::{
-    AccountPolicy, BoundedVec, Delay, LogicalKey, RoleLists, Triplet, hash_pair,
+    AccountPolicy, BoundedVec, Delay, KeyHash, LogicalKey, RoleLists, Triplet, hash_pair,
 };
 
-use crate::authorization_record::{AuthorizationRecord, KeyBits, RecordSigners, SignerKeys};
+use crate::authorization_record::{AuthorizationRecord, KeyBits, SignerKeys};
 use crate::block::RelayedBlock;
 use crate::chain_proof::ChainProof;
 use crate::checkpoint_cap::CheckpointCap;
 use crate::config::NodeConfig;
 use crate::executor::{Executor, SignedBody};
-use crate::hash::{BlockHash, Digest, DomainTag};
+use crate::hash::{BlockHash, Digest, DomainTag, TxHash};
 use crate::interval_size::IntervalSize;
 use crate::message::Message;
 use crate::node::fast_sync::{DerivedRange, listed_size};
@@ -40,15 +40,16 @@ use crate::proven_ranges_reply::{
 use crate::range_digests_reply::{DigestListing, RangeDigestsReply};
 use crate::rules::test_support::rules;
 use crate::storage::{Storage, WriteOp};
-use crate::transaction::Transaction;
 use crate::transaction::test_support::{
-    address, body, key_hash, policy, signed_by, signing_key, transaction,
+    TEST_SCHEME, address, body, key_hash, key_hashes, policy, signed_by, signing_key, transaction,
 };
+use crate::transaction::{SignatureScheme, Transaction};
 use crate::tx_list_entry::TxListEntry;
 use crate::units::{Height, PeerId};
 use starknet_pq_authorization_proof::ProofVerifier;
 use starknet_pq_authorization_proof::{
-    AuthorizationEntry, CHECKPOINT_ENTRIES, ProofBytes, ProofOutput, authorization_list_hash,
+    AuthorizationEntry, CHECKPOINT_ENTRIES, ProofBytes, ProofOutput, TaggedAuthorizationEntry,
+    authorization_list_hash,
 };
 use starknet_pq_pow::work::Work;
 
@@ -499,7 +500,7 @@ fn a_proven_ranges_reply_nobody_asked_for_is_ignored() {
 
 /// A verifier that hashes where the real one proves: a range's digest is the hash of its
 /// entries, a fold the hash of its two inputs, and the only proof with an output is the
-/// output's own bytes.
+/// output's own bytes. Like a format, it proves some schemes alone: the test accounts'.
 pub(crate) struct HashingVerifier;
 
 impl ProofVerifier for HashingVerifier {
@@ -507,8 +508,8 @@ impl ProofVerifier for HashingVerifier {
         FORMAT
     }
 
-    fn range_digest(&self, entries: &[AuthorizationEntry]) -> Option<ProofOutput> {
-        (!entries.is_empty()).then(|| ProofOutput(authorization_list_hash(entries).0))
+    fn range_digest(&self, entries: &[TaggedAuthorizationEntry]) -> Option<ProofOutput> {
+        hashed_digest(entries, TEST_SCHEME)
     }
 
     fn fold_output(&self, chain_output: &ProofOutput, range_digest: &ProofOutput) -> ProofOutput {
@@ -520,20 +521,44 @@ impl ProofVerifier for HashingVerifier {
     }
 }
 
+/// The hashing verifier's digest of `entries` under a format that proves `proven_scheme`
+/// alone: the hash of the entries, and none for no entry or one of another scheme.
+fn hashed_digest(
+    entries: &[TaggedAuthorizationEntry],
+    proven_scheme: SignatureScheme,
+) -> Option<ProofOutput> {
+    let is_proven = !entries.is_empty()
+        && entries
+            .iter()
+            .all(|covered| covered.scheme == proven_scheme);
+    is_proven.then(|| {
+        let plain: Vec<AuthorizationEntry> = entries.iter().map(|covered| covered.entry).collect();
+        ProofOutput(authorization_list_hash(&plain).0)
+    })
+}
+
 const FOLD_TAG: DomainTag = DomainTag::new("TEST/FOLD");
 
 /// The entry of `transaction`: its hash with the hash of its sender's one key.
-fn entry(transaction: &Transaction) -> AuthorizationEntry {
-    AuthorizationEntry {
-        tx_hash: transaction.tx_hash(TEST_NETWORK),
-        key_hash: transaction.authorization.sender()[0]
+fn entry(transaction: &Transaction) -> TaggedAuthorizationEntry {
+    test_entry(
+        transaction.tx_hash(TEST_NETWORK),
+        transaction.authorization.sender()[0]
             .public_key()
             .key_hash(),
+    )
+}
+
+/// The entry of `tx_hash` with `key_hash`, of a key of the test accounts' scheme.
+pub(crate) fn test_entry(tx_hash: TxHash, key_hash: KeyHash) -> TaggedAuthorizationEntry {
+    TaggedAuthorizationEntry {
+        entry: AuthorizationEntry { tx_hash, key_hash },
+        scheme: TEST_SCHEME,
     }
 }
 
 pub(crate) fn digest(transactions: &[&Transaction]) -> ProofOutput {
-    let entries: Vec<AuthorizationEntry> = transactions.iter().map(|tx| entry(tx)).collect();
+    let entries: Vec<TaggedAuthorizationEntry> = transactions.iter().map(|tx| entry(tx)).collect();
     HashingVerifier.range_digest(&entries).expect("entries")
 }
 
@@ -723,10 +748,8 @@ pub(crate) const CO_SIGNED: AuthorizationRecord = AuthorizationRecord::Covered {
 /// each: of the guardian's first transaction, and of the co-signed one, the account's key
 /// then the guardian's, with the guardian's second.
 pub(crate) fn guarded_account_digests(txs: &[Transaction]) -> [ProofOutput; 2] {
-    let entry_of = |tx: &Transaction, seed: u8| AuthorizationEntry {
-        tx_hash: tx.tx_hash(TEST_NETWORK),
-        key_hash: key_hash(seed),
-    };
+    let entry_of =
+        |tx: &Transaction, seed: u8| test_entry(tx.tx_hash(TEST_NETWORK), key_hash(seed));
     let second = [
         entry_of(&txs[1], 8),
         entry_of(&txs[1], 9),
@@ -826,20 +849,10 @@ pub(crate) fn assert_guarded_entries(node: &TestNode, block_hash: BlockHash) {
     let [transfer, guardian] = entries.as_slice() else {
         panic!("the block lists two transactions");
     };
-    assert_eq!(
-        transfer.signers(),
-        RecordSigners {
-            owner: vec![key_hash(8)],
-            custodian: vec![key_hash(9)],
-        }
-    );
-    assert_eq!(
-        guardian.signers(),
-        RecordSigners {
-            owner: vec![key_hash(9)],
-            custodian: vec![],
-        }
-    );
+    assert_eq!(key_hashes(transfer.keys.sender()), [key_hash(8)]);
+    assert_eq!(key_hashes(transfer.keys.guardian()), [key_hash(9)]);
+    assert_eq!(key_hashes(guardian.keys.sender()), [key_hash(9)]);
+    assert_eq!(key_hashes(guardian.keys.guardian()), []);
 }
 
 pub(crate) fn stored_range(
@@ -1085,6 +1098,52 @@ fn a_listing_that_does_not_hold_is_refused_and_nothing_is_written() {
         node.extend_proven_chain(hashes[0], &good),
         Err(ExtendProvenChainError::NoVerifier)
     );
+}
+
+#[test]
+fn a_listing_of_a_range_with_an_entry_of_a_scheme_the_format_does_not_prove_is_refused() {
+    /// The hashing verifier of a format that proves SLH-DSA-SHA2-128s alone, not the test
+    /// accounts' scheme.
+    struct ProvesSha2Alone;
+
+    impl ProofVerifier for ProvesSha2Alone {
+        fn format(&self) -> u8 {
+            HashingVerifier.format()
+        }
+
+        fn range_digest(&self, entries: &[TaggedAuthorizationEntry]) -> Option<ProofOutput> {
+            hashed_digest(entries, SignatureScheme::SlhDsaSha2_128s)
+        }
+
+        fn fold_output(
+            &self,
+            chain_output: &ProofOutput,
+            range_digest: &ProofOutput,
+        ) -> ProofOutput {
+            HashingVerifier.fold_output(chain_output, range_digest)
+        }
+
+        fn verifies(&self, proof: &ProofBytes, output: &ProofOutput) -> bool {
+            HashingVerifier.verifies(proof, output)
+        }
+    }
+
+    let (mut node, hashes, txs) = node_on_blocks_with_transactions();
+    assert_ne!(TEST_SCHEME, SignatureScheme::SlhDsaSha2_128s);
+    let first_digest = digest(&[&txs[0]]);
+    let first_range = listing(&hashes, &[(1, &[SIGNED])], first_digest);
+    node.set_proof_verifier(Box::new(ProvesSha2Alone));
+    assert_eq!(
+        node.extend_proven_chain(hashes[0], &first_range),
+        Err(ExtendProvenChainError::UnprovenScheme { index: 0 })
+    );
+    assert_eq!(node.proven_head().end, hashes[0]);
+    assert_eq!(node.storage.chain_proof(), None);
+    assert_eq!(node.storage.block_records(hashes[1]), None);
+    // The same listing extends a node whose format proves the scheme.
+    node.set_proof_verifier(Box::new(HashingVerifier));
+    assert_eq!(node.extend_proven_chain(hashes[0], &first_range), Ok(()));
+    assert_eq!(node.proven_head().end, hashes[1]);
 }
 
 #[test]
@@ -2264,10 +2323,7 @@ fn test_replacing_signatures_keeps_the_copy_listed_under_other_keys() {
     };
     let digest_of_key = |seed: u8| {
         HashingVerifier
-            .range_digest(&[AuthorizationEntry {
-                tx_hash,
-                key_hash: key_hash(seed),
-            }])
+            .range_digest(&[test_entry(tx_hash, key_hash(seed))])
             .expect("an entry")
     };
 
@@ -2330,6 +2386,7 @@ fn the_errors_that_are_the_listing_s_fault_are_those_no_state_of_the_node_explai
             signer_keys: FIRST_KEY_SIGNED,
         },
         ExtendProvenChainError::EmptyRange { index: 0 },
+        ExtendProvenChainError::UnprovenScheme { index: 0 },
         ExtendProvenChainError::TooManyEntries {
             num_entries: CHECKPOINT_ENTRIES + 1,
         },

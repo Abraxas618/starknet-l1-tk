@@ -1,4 +1,5 @@
-//! The tree's shape, and the root output's exact preimages.
+//! The tree's shape, the root output's exact preimages, and how the root of a list of several
+//! schemes is made of the roots of its parts.
 
 #![expect(
     clippy::disallowed_types,
@@ -6,14 +7,21 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 
 use blake2::{Blake2s256, Digest as _};
-use starknet_pq_ledger_core::{Digest, KeyHash, TxHash};
+use proptest::collection::vec;
+use proptest::prelude::*;
+use proptest::sample::{Index, select};
+use starknet_pq_authorization_proof::{
+    AuthorizationEntry, TaggedAuthorizationEntry, authorization_list_hash,
+};
+use starknet_pq_ledger_core::{Digest, KeyHash, SignatureScheme, TxHash};
 
 use crate::authorization_tree::{
-    NodeOutput, TreeBuilder, TreeHashes, fold_output, leaves, reduce, root_output,
+    LeafHashes, NodeOutput, TreeBuilder, TreeHashes, combined_output, fold_output, leaves, reduce,
+    root_output,
 };
-use starknet_pq_authorization_proof::{AuthorizationEntry, authorization_list_hash};
 
 #[test]
 fn test_leaves_cut_in_order_and_fill_the_last_with_the_last_item() {
@@ -257,16 +265,15 @@ fn test_fold_output_is_blake2s_of_each_childs_circuit_hash_then_output() {
 
 #[test]
 fn test_root_output_folds_leaf_list_hashes_under_the_circuit_hashes() {
-    let hashes = TreeHashes {
-        leaf_signatures: 2,
-        leaf_circuit_hash: [0x1e; 32],
-        leaf_fold_circuit_hash: [0x1f; 32],
-        fold_circuit_hash: [0xf0; 32],
-    };
+    let hashes = blake_alone(2);
     let [entry_1, entry_2, entry_3] = [1, 2, 3].map(entry);
-    let leaf = |entries: &[AuthorizationEntry]| NodeOutput {
-        circuit_hash: [0x1e; 32],
-        output: authorization_list_hash(entries).0,
+    let leaf = |entries: &[TaggedAuthorizationEntry]| {
+        let entries: Vec<AuthorizationEntry> =
+            entries.iter().map(|covered| covered.entry).collect();
+        NodeOutput {
+            circuit_hash: [0x1e; 32],
+            output: authorization_list_hash(&entries).0,
+        }
     };
     let leaf_fold = |left: &NodeOutput, right: &NodeOutput| NodeOutput {
         circuit_hash: [0x1f; 32],
@@ -281,7 +288,7 @@ fn test_root_output_folds_leaf_list_hashes_under_the_circuit_hashes() {
     let pair = leaf_fold(&leaf(&[entry_1, entry_2]), &leaf(&[entry_3, entry_3]));
     assert_eq!(
         root_output(&[entry_1, entry_2, entry_3], &hashes),
-        Digest(fold(&pair, &pair).output)
+        Some(Digest(fold(&pair, &pair).output))
     );
     // A list that fills the last leaf with the same repeat has the same root.
     assert_eq!(
@@ -292,34 +299,328 @@ fn test_root_output_folds_leaf_list_hashes_under_the_circuit_hashes() {
     let only_pair = leaf_fold(&leaf(&[entry_1, entry_1]), &leaf(&[entry_1, entry_1]));
     assert_eq!(
         root_output(&[entry_1], &hashes),
-        Digest(fold(&only_pair, &only_pair).output)
+        Some(Digest(fold(&only_pair, &only_pair).output))
     );
     // Three leaves of one entry: the third is folded with itself by the leaf fold, and the root
     // folds the two leaf folds.
-    let one_per_leaf = TreeHashes {
-        leaf_signatures: 1,
-        ..hashes
-    };
     assert_eq!(
-        root_output(&[entry_1, entry_2, entry_3], &one_per_leaf),
-        Digest(
+        root_output(&[entry_1, entry_2, entry_3], &blake_alone(1)),
+        Some(Digest(
             fold(
                 &leaf_fold(&leaf(&[entry_1]), &leaf(&[entry_2])),
                 &leaf_fold(&leaf(&[entry_3]), &leaf(&[entry_3]))
             )
             .output
-        )
+        ))
     );
     // Each circuit's hash is its own: the same tree under another leaf fold hash is another
     // root.
-    let other_leaf_fold = TreeHashes {
-        leaf_fold_circuit_hash: [0xf0; 32],
-        ..hashes
-    };
+    let mut other_leaf_fold = hashes.clone();
+    other_leaf_fold.leaves[0].leaf_fold_circuit_hash = [0xf0; 32];
     assert!(
         root_output(&[entry_1, entry_2, entry_3], &other_leaf_fold)
             != root_output(&[entry_1, entry_2, entry_3], &hashes)
     );
+    // No entry, no root.
+    assert_eq!(root_output(&[], &hashes), None);
+}
+
+#[test]
+fn test_a_mixed_list_folds_the_sha2_subtree_left_of_the_blake2s_one() {
+    let hashes = sha2_and_blake();
+    let [sha2_leaf, blake_leaf] = hashes.leaves.as_slice() else {
+        panic!("two leaves");
+    };
+    let [blake_1, blake_2, blake_3] = [1, 2, 3].map(entry);
+    let [sha2_1, sha2_2] = [4, 5].map(sha2_entry);
+    let mixed_entries = [blake_1, sha2_1, blake_2, blake_3, sha2_2];
+    let blake_root = single_scheme_root(
+        &[blake_1.entry, blake_2.entry, blake_3.entry],
+        blake_leaf,
+        [0xf0; 32],
+    );
+    let sha2_root = single_scheme_root(&[sha2_1.entry, sha2_2.entry], sha2_leaf, [0xf0; 32]);
+    let as_fold = |output: &Digest| NodeOutput {
+        circuit_hash: [0xf0; 32],
+        output: output.0,
+    };
+    assert_eq!(
+        root_output(&mixed_entries, &hashes),
+        Some(Digest(fold_output(
+            &as_fold(&sha2_root),
+            &as_fold(&blake_root)
+        )))
+    );
+    // A list of one part has that part's root.
+    assert_eq!(
+        root_output(&[blake_1, blake_2, blake_3], &hashes),
+        Some(blake_root)
+    );
+    assert_eq!(root_output(&[sha2_1, sha2_2], &hashes), Some(sha2_root));
+}
+
+#[test]
+fn test_the_parts_of_three_schemes_fold_from_the_left() {
+    // The subtree roots fold from the left in the leaves' order, whatever the entries' order:
+    // the first two parts' roots fold first, and that with the third's.
+    let hashes = TreeHashes {
+        leaves: vec![
+            LeafHashes {
+                scheme: SignatureScheme::SlhDsaSha2_128s,
+                signatures: 1,
+                leaf_circuit_hash: [0x2e; 32],
+                leaf_fold_circuit_hash: [0x2f; 32],
+            },
+            LeafHashes {
+                scheme: SignatureScheme::SlhBlake2s128s,
+                signatures: 1,
+                leaf_circuit_hash: [0x1e; 32],
+                leaf_fold_circuit_hash: [0x1f; 32],
+            },
+            LeafHashes {
+                scheme: SignatureScheme::SlhDsaSha2_128f,
+                signatures: 1,
+                leaf_circuit_hash: [0x3e; 32],
+                leaf_fold_circuit_hash: [0x3f; 32],
+            },
+        ],
+        fold_circuit_hash: [0xf0; 32],
+    };
+    let [first_leaf, second_leaf, third_leaf] = hashes.leaves.as_slice() else {
+        panic!("three leaves");
+    };
+    let sha2_entry_1 = sha2_entry(4);
+    let blake_entry_1 = entry(1);
+    let sha2_fast_entry = TaggedAuthorizationEntry {
+        scheme: SignatureScheme::SlhDsaSha2_128f,
+        ..entry(6)
+    };
+    let part_root = |part_entry: &TaggedAuthorizationEntry, leaf: &LeafHashes| {
+        single_scheme_root(&[part_entry.entry], leaf, hashes.fold_circuit_hash)
+    };
+    let first_root = part_root(&sha2_entry_1, first_leaf);
+    let second_root = part_root(&blake_entry_1, second_leaf);
+    let third_root = part_root(&sha2_fast_entry, third_leaf);
+    let left_associated_root = combined_output(
+        &combined_output(&first_root, &second_root, &hashes),
+        &third_root,
+        &hashes,
+    );
+    assert_eq!(
+        root_output(&[sha2_fast_entry, blake_entry_1, sha2_entry_1], &hashes),
+        Some(left_associated_root)
+    );
+}
+
+proptest! {
+    #[test]
+    fn test_a_list_of_the_one_proven_scheme_has_today_s_root(
+        num_entries in 1..40_usize,
+        signatures in 1..6_usize,
+    ) {
+        let entries: Vec<TaggedAuthorizationEntry> = (0..num_entries).map(index_entry).collect();
+        let hashes = blake_alone(signatures);
+        let [leaf] = hashes.leaves.as_slice() else {
+            panic!("one leaf");
+        };
+        let plain_entries: Vec<AuthorizationEntry> =
+            entries.iter().map(|covered| covered.entry).collect();
+        prop_assert_eq!(
+            root_output(&entries, &hashes),
+            Some(single_scheme_root(&plain_entries, leaf, hashes.fold_circuit_hash))
+        );
+    }
+
+    #[test]
+    fn test_a_mixed_list_s_root_combines_the_roots_of_its_parts(
+        is_sha2 in vec(any::<bool>(), 1..40),
+    ) {
+        // Lists of one entry included, which the order test below leaves out.
+        let hashes = sha2_and_blake();
+        let entries = entries_of(&is_sha2);
+        prop_assert_eq!(root_output(&entries, &hashes), Some(parts_root(&entries, &hashes)));
+    }
+
+    #[test]
+    fn test_an_entry_of_a_scheme_with_no_leaf_leaves_the_list_without_a_root(
+        is_sha2 in vec(any::<bool>(), 0..20),
+        position in any::<Index>(),
+        unproven_scheme in select(vec![
+            SignatureScheme::SlhBlake2s128f,
+            SignatureScheme::SlhDsaSha2_128f,
+        ]),
+    ) {
+        let mut entries = entries_of(&is_sha2);
+        let unproven_entry = TaggedAuthorizationEntry {
+            scheme: unproven_scheme,
+            ..index_entry(100)
+        };
+        entries.insert(position.index(entries.len() + 1), unproven_entry);
+        prop_assert_eq!(root_output(&entries, &sha2_and_blake()), None);
+        // An SLH-DSA-SHA2-128s entry has none where SLH-BLAKE2s-128s alone is proven.
+        let sha2_among_blake: Vec<TaggedAuthorizationEntry> = (0..is_sha2.len())
+            .map(index_entry)
+            .chain([sha2_entry(101)])
+            .collect();
+        prop_assert_eq!(root_output(&sha2_among_blake, &blake_alone(2)), None);
+    }
+
+    #[test]
+    fn test_the_order_across_schemes_does_not_matter_and_within_one_does(
+        is_sha2 in vec(any::<bool>(), 2..40),
+        interleaving in any::<u64>(),
+        first in any::<Index>(),
+        second in any::<Index>(),
+    ) {
+        let hashes = sha2_and_blake();
+        let entries = entries_of(&is_sha2);
+        let root = root_output(&entries, &hashes);
+        prop_assert_eq!(root, Some(parts_root(&entries, &hashes)));
+        // The two parts interleaved anew, each in its order: the same root.
+        let (mut sha2, mut blake): (
+            VecDeque<TaggedAuthorizationEntry>,
+            VecDeque<TaggedAuthorizationEntry>,
+        ) = entries
+            .iter()
+            .partition(|covered| covered.scheme == SignatureScheme::SlhDsaSha2_128s);
+        let mut interleaved_entries = Vec::with_capacity(entries.len());
+        for position in 0..entries.len() {
+            let take_sha2_first = (interleaving >> (position % 64)) & 1 == 1;
+            let next = if take_sha2_first {
+                sha2.pop_front().or_else(|| blake.pop_front())
+            } else {
+                blake.pop_front().or_else(|| sha2.pop_front())
+            };
+            interleaved_entries.push(next.expect("as many entries as the list"));
+        }
+        prop_assert_eq!(root_output(&interleaved_entries, &hashes), root);
+        // Two distinct entries of one scheme swapped: the root of the list with that part in
+        // its new order, and another root than before. `second` is drawn among the entries of
+        // `first`'s scheme, so every case swaps.
+        let first = first.index(entries.len());
+        let same_scheme_positions: Vec<usize> = (0..entries.len())
+            .filter(|&position| {
+                position != first && entries[position].scheme == entries[first].scheme
+            })
+            .collect();
+        prop_assume!(!same_scheme_positions.is_empty());
+        let second = same_scheme_positions[second.index(same_scheme_positions.len())];
+        let mut swapped_entries = entries.clone();
+        swapped_entries.swap(first, second);
+        let swapped_root = root_output(&swapped_entries, &hashes);
+        prop_assert_eq!(swapped_root, Some(parts_root(&swapped_entries, &hashes)));
+        prop_assert_ne!(swapped_root, root);
+    }
+}
+
+/// The root over `entries`, at least one of a scheme `hashes` has a leaf of, computed part by
+/// part: each scheme's part under [`single_scheme_root`], in the leaves' order, folded from the
+/// left. The oracle the tree over a mixed list is held to.
+fn parts_root(entries: &[TaggedAuthorizationEntry], hashes: &TreeHashes) -> Digest {
+    hashes
+        .leaves
+        .iter()
+        .filter_map(|leaf| {
+            let part_entries: Vec<AuthorizationEntry> = entries
+                .iter()
+                .filter(|covered| covered.scheme == leaf.scheme)
+                .map(|covered| covered.entry)
+                .collect();
+            (!part_entries.is_empty())
+                .then(|| single_scheme_root(&part_entries, leaf, hashes.fold_circuit_hash))
+        })
+        .reduce(|left, right| combined_output(&left, &right, hashes))
+        .expect("an entry of a proven scheme")
+}
+
+/// The root over a list of one scheme as it was computed before a format had a leaf per
+/// scheme: the oracle the tree of one scheme is held to.
+fn single_scheme_root(
+    entries: &[AuthorizationEntry],
+    leaf: &LeafHashes,
+    fold_circuit_hash: [u8; 32],
+) -> Digest {
+    let leaf_outputs = leaves(entries, leaf.signatures).map(|leaf_entries| {
+        let leaf_entries: Vec<AuthorizationEntry> = leaf_entries.into_iter().copied().collect();
+        Ok(NodeOutput {
+            circuit_hash: leaf.leaf_circuit_hash,
+            output: authorization_list_hash(&leaf_entries).0,
+        })
+    });
+    let root = reduce(
+        leaf_outputs,
+        |left, right| {
+            Ok::<_, ()>(NodeOutput {
+                circuit_hash: leaf.leaf_fold_circuit_hash,
+                output: fold_output(left, right),
+            })
+        },
+        |left, right| {
+            Ok(NodeOutput {
+                circuit_hash: fold_circuit_hash,
+                output: fold_output(left, right),
+            })
+        },
+    )
+    .expect("no fold fails");
+    Digest(root.output)
+}
+
+/// Hashes of a tree that proves SLH-BLAKE2s-128s alone, `signatures` a leaf.
+fn blake_alone(signatures: usize) -> TreeHashes {
+    TreeHashes {
+        leaves: vec![LeafHashes {
+            scheme: SignatureScheme::SlhBlake2s128s,
+            signatures,
+            leaf_circuit_hash: [0x1e; 32],
+            leaf_fold_circuit_hash: [0x1f; 32],
+        }],
+        fold_circuit_hash: [0xf0; 32],
+    }
+}
+
+/// Hashes of a tree that proves SLH-DSA-SHA2-128s, 2 a leaf, and SLH-BLAKE2s-128s, 3 a leaf,
+/// in tag order, each with a leaf and a leaf fold of its own.
+fn sha2_and_blake() -> TreeHashes {
+    TreeHashes {
+        leaves: vec![
+            LeafHashes {
+                scheme: SignatureScheme::SlhDsaSha2_128s,
+                signatures: 2,
+                leaf_circuit_hash: [0x2e; 32],
+                leaf_fold_circuit_hash: [0x2f; 32],
+            },
+            LeafHashes {
+                scheme: SignatureScheme::SlhBlake2s128s,
+                signatures: 3,
+                leaf_circuit_hash: [0x1e; 32],
+                leaf_fold_circuit_hash: [0x1f; 32],
+            },
+        ],
+        fold_circuit_hash: [0xf0; 32],
+    }
+}
+
+/// Entries of distinct hashes, the one at each index of SLH-DSA-SHA2-128s where `is_sha2` says
+/// so and of SLH-BLAKE2s-128s otherwise.
+fn entries_of(is_sha2: &[bool]) -> Vec<TaggedAuthorizationEntry> {
+    is_sha2
+        .iter()
+        .enumerate()
+        .map(|(index, is_sha2)| TaggedAuthorizationEntry {
+            scheme: if *is_sha2 {
+                SignatureScheme::SlhDsaSha2_128s
+            } else {
+                SignatureScheme::SlhBlake2s128s
+            },
+            ..index_entry(index)
+        })
+        .collect()
+}
+
+/// An SLH-BLAKE2s-128s entry whose hashes are of `index`, distinct for each index under 128.
+fn index_entry(index: usize) -> TaggedAuthorizationEntry {
+    entry(u8::try_from(index).expect("an index under 128"))
 }
 
 /// The tree `reduce` builds over leaves `0..num_leaves`, written with each leaf fold as
@@ -379,9 +680,21 @@ fn node(circuit_hash_byte: u8, output_byte: u8) -> NodeOutput {
     }
 }
 
-fn entry(byte: u8) -> AuthorizationEntry {
-    AuthorizationEntry {
-        tx_hash: TxHash(Digest([byte; 32])),
-        key_hash: KeyHash(Digest([byte + 0x80; 32])),
+/// An SLH-BLAKE2s-128s entry of `byte`, under 128.
+fn entry(byte: u8) -> TaggedAuthorizationEntry {
+    TaggedAuthorizationEntry {
+        entry: AuthorizationEntry {
+            tx_hash: TxHash(Digest([byte; 32])),
+            key_hash: KeyHash(Digest([byte + 0x80; 32])),
+        },
+        scheme: SignatureScheme::SlhBlake2s128s,
+    }
+}
+
+/// An SLH-DSA-SHA2-128s entry of `byte`, under 128.
+fn sha2_entry(byte: u8) -> TaggedAuthorizationEntry {
+    TaggedAuthorizationEntry {
+        scheme: SignatureScheme::SlhDsaSha2_128s,
+        ..entry(byte)
     }
 }

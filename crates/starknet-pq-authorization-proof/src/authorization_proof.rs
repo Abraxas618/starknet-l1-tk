@@ -12,7 +12,7 @@ use core::fmt;
 use starknet_pq_ledger_core::domain_tags::AUTHORIZATION_LIST_TAG;
 use starknet_pq_ledger_core::{
     BoundedBytes, DIGEST_BYTES, Decode, DecodeError, Digest, Encode, KeyHash, LedgerHash,
-    LedgerHasher, Reader, TxHash,
+    LedgerHasher, Reader, SignatureScheme, TxHash,
 };
 
 /// Longest proof, in bytes. The standard format's proof is 1,185,676 bytes (design §8.1).
@@ -123,7 +123,7 @@ impl Decode for ProofOutput {
     }
 }
 
-/// The format tag of the standard proof (design §8.1): `AuthorizationProofConfig::STANDARD` of
+/// The format tag of the standard proof (design §8.1): `AuthorizationProofConfig::standard` of
 /// the prover workspace.
 pub const STANDARD_PROOF_FORMAT: u8 = 0;
 
@@ -146,6 +146,17 @@ impl AuthorizationEntry {
         bytes[DIGEST_BYTES..].copy_from_slice(self.key_hash.as_bytes());
         bytes
     }
+}
+
+/// An entry a proof covers, with the scheme of its key, which picks the leaf circuit that
+/// verifies it (design §8.1). The scheme is not part of the entry's bytes: a leaf fixes the
+/// tag of its scheme in the key hash it computes, so an entry under the wrong scheme falls in
+/// another leaf and another tree, whose root no proof of the entry has. A node derives the
+/// scheme from the key it holds, never from a peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TaggedAuthorizationEntry {
+    pub entry: AuthorizationEntry,
+    pub scheme: SignatureScheme,
 }
 
 /// H([`AUTHORIZATION_LIST_TAG`], `tx_hash_1 || key_hash_1 || … || tx_hash_n || key_hash_n`), over

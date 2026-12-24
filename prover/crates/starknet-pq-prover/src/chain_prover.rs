@@ -11,7 +11,7 @@ use core::fmt;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::TaggedAuthorizationEntry;
 use starknet_pq_circuit_proofs::TxSignature;
 use starknet_pq_net::service::{NodeHandle, ServiceStopped};
 use starknet_pq_p2p::authorization_record::AuthorizationRecord;
@@ -715,8 +715,8 @@ struct ClosedRange {
     /// The signatures the workers prove, kept to give the range to them again if its
     /// proving fails.
     signatures: Vec<TxSignature>,
-    /// What its proof states, one entry per signature.
-    entries: Vec<AuthorizationEntry>,
+    /// What its proof states, one entry per signature, each under its key's scheme.
+    entries: Vec<TaggedAuthorizationEntry>,
     records: Vec<AuthorizationRecord>,
     proof: RangeProof,
     /// After a failure: when the range is next looked at.

@@ -9,7 +9,7 @@
 //! The bits of a record are read under the policies in force at the transaction's point in its
 //! block: the account's for the owner's keys, its guardian's for the guardian's. Only
 //! execution has the state there. It maps the listed keys to logical positions
-//! and returns the key hashes ([`crate::tx_execution::ResolvedSigners`]). A node keeps the bits of every
+//! ([`crate::tx_execution::ResolvedSigners`]). A node keeps the bits of every
 //! transaction of each block of its current chain ([`SignerKeys`], table
 //! `block_signer_keys`): what the record of a transaction it verified is made of, and what a
 //! record it is given is checked against.
@@ -17,13 +17,12 @@
 use core::fmt;
 
 use starknet_pq_ledger_core::{
-    Decode, DecodeError, Encode, KeyHash, MAX_LOGICAL_KEYS, PolicyRef, PublicKey, Reader,
-    RoleLists, TxHash,
+    Decode, DecodeError, Encode, MAX_LOGICAL_KEYS, PolicyRef, PublicKey, Reader, RoleLists, TxHash,
 };
 
 use crate::transaction::{SignatureScheme, Transaction};
 use crate::tx_execution::Signers;
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 
 /// Keys of one policy, bit `i` for the logical key at index `i`. Encoded as a `u16`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -232,39 +231,6 @@ const NOT_COVERED_TAG: u8 = 0;
 const OWNER_ONLY_TAG: u8 = 1;
 const CO_SIGNED_TAG: u8 = 2;
 
-/// The keys a covered record says signed a transaction, as their hashes: what execution
-/// checks against the policies, and what the proof must cover ([`Self::entries`]).
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct RecordSigners {
-    /// The account's keys that signed, in signed list order.
-    pub owner: Vec<KeyHash>,
-    /// The guardian's keys that signed, in signed list order.
-    pub custodian: Vec<KeyHash>,
-}
-
-impl RecordSigners {
-    /// Hash every key in signed list order.
-    pub fn of_signatures<T: AsRef<PublicKey>>(keys: &RoleLists<T>) -> Self {
-        let hashes = |list: &[T]| list.iter().map(|entry| entry.as_ref().key_hash()).collect();
-        Self {
-            owner: hashes(keys.sender()),
-            custodian: hashes(keys.guardian()),
-        }
-    }
-
-    /// The entries the proof must cover for the transaction `tx_hash`: one per key, the
-    /// account's first, each in signed list order (design §8.3 step 4).
-    pub fn entries(&self, tx_hash: TxHash) -> impl Iterator<Item = AuthorizationEntry> + '_ {
-        self.owner
-            .iter()
-            .chain(&self.custodian)
-            .map(move |key_hash| AuthorizationEntry {
-                tx_hash,
-                key_hash: *key_hash,
-            })
-    }
-}
-
 /// A covered record whose bits are not those of the keys that signed its transaction, which
 /// are `signer_keys`: the keys the block's transaction list names, as bits under the policies
 /// in force at the transaction's point, as executing the block found them.
@@ -339,18 +305,30 @@ pub fn check_record(
 }
 
 /// The entries a proof must cover for the transaction `tx_hash`, whose record is `record` and
-/// which `signers` signed (design §8.3): none for a record that is not covered, and for a
-/// covered one the transaction's hash with the hash of each of `signers`. The caller has
-/// `signers` be the keys the block's transaction list names, whose bits under the policies in
-/// force the record was checked against ([`check_record`]).
+/// whose signers are `keys` (design §8.3): none for a record that is not covered, and for a
+/// covered one the transaction's hash with the hash of each key, the account's first, each in
+/// signed list order, under the key's scheme. The caller has `keys` be the keys the block's
+/// transaction list names, whose bits under the policies in force the record was checked
+/// against ([`check_record`]). The scheme comes from the key the node holds, never from a peer.
 pub fn covered_entries(
     tx_hash: TxHash,
     record: AuthorizationRecord,
-    signers: &RecordSigners,
-) -> Vec<AuthorizationEntry> {
+    keys: &RoleLists<PublicKey>,
+) -> Vec<TaggedAuthorizationEntry> {
     match record {
         AuthorizationRecord::NotCovered => Vec::new(),
-        AuthorizationRecord::Covered { .. } => signers.entries(tx_hash).collect(),
+        AuthorizationRecord::Covered { .. } => keys
+            .sender()
+            .iter()
+            .chain(keys.guardian())
+            .map(|key| TaggedAuthorizationEntry {
+                entry: AuthorizationEntry {
+                    tx_hash,
+                    key_hash: key.key_hash(),
+                },
+                scheme: key.scheme(),
+            })
+            .collect(),
     }
 }
 

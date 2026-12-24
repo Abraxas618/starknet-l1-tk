@@ -1,19 +1,27 @@
 //! The shape of an authorization proof tree, which the prover and the verifier must agree on, and
 //! the output at its root, which the verifier recomputes from the list alone.
 //!
-//! The list is cut, in order, into leaves of `leaf_signatures` entries; the last leaf is filled by
-//! repeating the list's last entry, so every leaf is the same circuit. The tree has three
-//! circuits: the leaf, the leaf fold, which verifies two leaf proofs, and the fold, which verifies
-//! two proofs of either fold. The leaf may have a larger layout than the two folds, which share
-//! one (`AuthorizationProofConfig`).
+//! A format proves the signatures of a set of schemes, each with a leaf circuit and a leaf fold
+//! of its own; one fold serves them all. Each entry of a list carries the scheme of its key, and
+//! the list is stably partitioned by scheme, in the order of the schemes' tags, each part in its
+//! original order. Each non-empty part is proven in a subtree of its own, as below, with its
+//! scheme's leaf size, leaf and leaf fold. The roots of the subtrees, in that order, are then
+//! folded from the left by the fold: with two parts the root is the fold of the two subtree
+//! roots, exactly a combined proof ([`combined_output`]); with one part it is that subtree's
+//! root. A list with an entry of a scheme the format has no leaf of has no root.
+//!
+//! In a subtree, the part is cut, in order, into leaves of its scheme's `signatures` entries;
+//! the last leaf is filled by repeating the part's last entry, so every leaf is the same
+//! circuit. A leaf may have a larger layout than the leaf folds and the fold, which share one
+//! (`AuthorizationProofConfig`).
 //!
 //! Adjacent leaves are first folded two by two by the leaf fold, left to right; a last leaf
 //! without a partner is folded with itself. Over those leaf folds the fold builds the proving
 //! repo's recursive tree (`stwo_run_and_prove_recursive_tree`): each layer folds adjacent nodes
 //! two by two, left to right, and a last node without a partner moves up to the next layer
-//! unchanged. A single leaf fold is folded with itself. So the root is always a proof of the
-//! fold, whatever the list's length, and a tree of `l` leaves has ⌈l / 2⌉ leaf folds and
-//! max(1, ⌈l / 2⌉ - 1) folds.
+//! unchanged. A single leaf fold is folded with itself. So a subtree's root, and with it the
+//! tree's, is always a proof of the fold, whatever the list's length, and a subtree of `l` leaves
+//! has ⌈l / 2⌉ leaf folds and max(1, ⌈l / 2⌉ - 1) folds.
 //!
 //! [`reduce`] builds that tree as the leaves arrive, not layer by layer: a leaf waits for its
 //! partner, and a leaf fold is folded with the complete subtrees of its size to its left as soon
@@ -27,9 +35,15 @@
 //! A verifier that recomputes the root's output with the known circuit hashes therefore accepts
 //! only a tree whose every node was proven by the expected circuit over the expected children.
 //!
-//! The root fixes the entries it covers up to repeats that fill a leaf or a fold: a proof of
-//! `[a, b, c]` with two entries per leaf, whose last leaf is `[c, c]`, is also a proof of
-//! `[a, b, c, c]`. Every entry of either list is true, which is all the proof claims.
+//! A leaf fixes the tag of its scheme in the key hash it computes, so it covers keys of its
+//! scheme alone: an entry given under another scheme falls in another subtree, whose root no
+//! proof of the entry has.
+//!
+//! The root fixes the entries it covers up to repeats that fill a leaf or a fold, and up to the
+//! order of entries of different schemes: a proof of `[a, b, c]` with two entries per leaf,
+//! whose last leaf is `[c, c]`, is also a proof of `[a, b, c, c]`, and with `a` alone of
+//! another scheme a proof of `[b, a, c]`. Every entry of either list is true, which is all the
+//! proof claims.
 
 #![expect(
     clippy::disallowed_types,
@@ -39,8 +53,10 @@
 use std::convert::Infallible;
 
 use blake2::{Blake2s256, Digest as _};
-use starknet_pq_authorization_proof::{AuthorizationEntry, authorization_list_hash};
-use starknet_pq_ledger_core::{DIGEST_BYTES, Digest};
+use starknet_pq_authorization_proof::{
+    AuthorizationEntry, TaggedAuthorizationEntry, authorization_list_hash,
+};
+use starknet_pq_ledger_core::{DIGEST_BYTES, Digest, SignatureScheme};
 
 /// `items` cut, in order, into leaves of `leaf_size`, the last one filled by repeating the last
 /// item. Lazy, so a caller builds one leaf at a time; none if `items` is empty.
@@ -174,14 +190,30 @@ impl<Node> TreeBuilder<Node> {
     }
 }
 
-/// What the root's output depends on besides the list: the leaf size and the circuit hash of
-/// each of the tree's three circuits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the root's output depends on besides the list: each proven scheme's leaf size and the
+/// hashes of its leaf and leaf fold, and the hash of the fold.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeHashes {
-    pub leaf_signatures: usize,
+    /// The leaf of each scheme the tree proves, in the order of the schemes' tags.
+    pub leaves: Vec<LeafHashes>,
+    pub fold_circuit_hash: [u8; DIGEST_BYTES],
+}
+
+impl TreeHashes {
+    /// The leaf of `scheme`; `None` if the tree proves no signature of it.
+    pub fn leaf_of(&self, scheme: SignatureScheme) -> Option<&LeafHashes> {
+        self.leaves.iter().find(|leaf| leaf.scheme == scheme)
+    }
+}
+
+/// The leaf of one scheme: how many signatures it verifies, at least 1, and the hashes of its
+/// leaf and leaf fold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeafHashes {
+    pub scheme: SignatureScheme,
+    pub signatures: usize,
     pub leaf_circuit_hash: [u8; DIGEST_BYTES],
     pub leaf_fold_circuit_hash: [u8; DIGEST_BYTES],
-    pub fold_circuit_hash: [u8; DIGEST_BYTES],
 }
 
 /// A node as the verifier sees it: the hash of the circuit that proves it, and its output.
@@ -202,17 +234,50 @@ pub fn fold_output(left: &NodeOutput, right: &NodeOutput) -> [u8; DIGEST_BYTES] 
     hasher.finalize().into()
 }
 
-/// The output of the root of the tree over `entries`.
+/// The output of the root of the tree over `entries`: the fold, from the left, of the roots
+/// of the subtrees of its parts by scheme, in the order of `hashes.leaves` (see the module).
+/// `None` if `entries` is empty, or an entry is of a scheme `hashes` has no leaf of: no proof
+/// covers either.
 ///
 /// # Panics
 ///
-/// If `entries` is empty, or `hashes.leaf_signatures` is zero: a caller refuses both first, as
+/// If a leaf of `hashes` verifies no signature: a caller refuses such a config first, as
 /// [`crate::AuthorizationVerifier`] does.
-pub fn root_output(entries: &[AuthorizationEntry], hashes: &TreeHashes) -> Digest {
-    let leaf_outputs = leaves(entries, hashes.leaf_signatures).map(|leaf| {
-        let leaf_entries: Vec<AuthorizationEntry> = leaf.into_iter().copied().collect();
+pub fn root_output(entries: &[TaggedAuthorizationEntry], hashes: &TreeHashes) -> Option<Digest> {
+    if entries
+        .iter()
+        .any(|covered| hashes.leaf_of(covered.scheme).is_none())
+    {
+        return None;
+    }
+    hashes
+        .leaves
+        .iter()
+        .filter_map(|leaf| {
+            let part: Vec<AuthorizationEntry> = entries
+                .iter()
+                .filter(|covered| covered.scheme == leaf.scheme)
+                .map(|covered| covered.entry)
+                .collect();
+            (!part.is_empty()).then(|| subtree_output(&part, leaf, hashes.fold_circuit_hash))
+        })
+        .reduce(|left, right| combined_output(&left, &right, hashes))
+}
+
+/// The output of the root of the subtree over `part`, entries of `leaf`'s scheme alone.
+///
+/// # Panics
+///
+/// If `part` is empty, or `leaf.signatures` is zero.
+fn subtree_output(
+    part: &[AuthorizationEntry],
+    leaf: &LeafHashes,
+    fold_circuit_hash: [u8; DIGEST_BYTES],
+) -> Digest {
+    let leaf_outputs = leaves(part, leaf.signatures).map(|leaf_entries| {
+        let leaf_entries: Vec<AuthorizationEntry> = leaf_entries.into_iter().copied().collect();
         Ok(NodeOutput {
-            circuit_hash: hashes.leaf_circuit_hash,
+            circuit_hash: leaf.leaf_circuit_hash,
             output: authorization_list_hash(&leaf_entries).0,
         })
     });
@@ -220,13 +285,13 @@ pub fn root_output(entries: &[AuthorizationEntry], hashes: &TreeHashes) -> Diges
         leaf_outputs,
         |left, right| {
             Ok::<_, Infallible>(NodeOutput {
-                circuit_hash: hashes.leaf_fold_circuit_hash,
+                circuit_hash: leaf.leaf_fold_circuit_hash,
                 output: fold_output(left, right),
             })
         },
         |left, right| {
             Ok(NodeOutput {
-                circuit_hash: hashes.fold_circuit_hash,
+                circuit_hash: fold_circuit_hash,
                 output: fold_output(left, right),
             })
         },

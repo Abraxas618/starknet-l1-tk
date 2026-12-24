@@ -1,5 +1,5 @@
-//! Proving a list of signatures: a leaf proof per `leaf_signatures` of them, folded two by two
-//! by the leaf fold, then two by two by the fold, into one root proof (see
+//! Proving a list of signatures: a leaf proof per `signatures` of them, those of the config's one
+//! leaf, folded two by two by the leaf fold, then two by two by the fold, into one root proof (see
 //! `starknet_pq_proof_verifier::authorization_tree`), all at once or as the signatures arrive.
 
 use core::fmt;
@@ -86,7 +86,7 @@ impl CombinedSide {
 
 /// Makes authorization proofs under one config. Holds the provers of the three circuits, with
 /// their preprocessed traces and the commitments to them, which every proof borrows. Under
-/// [`AuthorizationProofConfig::STANDARD`] a prover peaks near 93 GiB while it proves.
+/// [`AuthorizationProofConfig::standard`] a prover peaks near 93 GiB while it proves.
 pub struct AuthorizationProver {
     provers: TreeProvers,
     keys: TreeKeys,
@@ -105,9 +105,10 @@ impl AuthorizationProver {
         let provers = TreeProvers::build(config)?;
         provers.commit();
         let keys = provers.keys();
-        // The circuits were built, so the config has at least one signature a leaf.
+        // The circuits were built, so the config's leaves keep their invariant, and the keys
+        // are of its leaves.
         let verifier = AuthorizationVerifier::new(config, &keys.circuit_keys())
-            .map_err(|_| SetupError::NoLeafSignatures)?;
+            .map_err(SetupError::InvalidLeaves)?;
         Ok(Self {
             provers,
             keys,
@@ -122,7 +123,7 @@ impl AuthorizationProver {
     ///
     /// Each signature is first verified natively, so a false statement is reported with the
     /// signature it concerns rather than as a failed proof. Then the leaves are proven one by
-    /// one, each folded in as soon as its partner exists: for `l = ⌈n / leaf_signatures⌉`
+    /// one, each folded in as soon as its partner exists: for `l = ⌈n / signatures⌉`
     /// leaves, `l` leaf proofs at the leaf's trace size, then `⌈l / 2⌉` leaf folds and
     /// `max(1, ⌈l / 2⌉ - 1)` folds at the folds' trace size. Beyond `signatures`, the prover
     /// holds one leaf's witnesses, the circuit being proven, and at most ⌊log2(⌈l / 2⌉)⌋ + 2
@@ -149,7 +150,7 @@ impl AuthorizationProver {
     pub fn start(&self) -> ProofInProgress<'_> {
         ProofInProgress {
             prover: self,
-            leaf_witnesses: Vec::with_capacity(self.provers.config.leaf_signatures),
+            leaf_witnesses: Vec::with_capacity(self.provers.leaf_config.signatures),
             tree: TreeBuilder::new(),
             num_signatures: 0,
             failed: false,
@@ -198,7 +199,10 @@ impl AuthorizationProver {
             .verify_output(proof_bytes, output)
             .map_err(|error| match error {
                 VerifyError::Rejected => ProveError::RejectedProof { side },
-                VerifyError::Malformed | VerifyError::Empty => ProveError::MalformedProof { side },
+                VerifyError::Malformed => ProveError::MalformedProof { side },
+                VerifyError::Empty | VerifyError::UnprovenScheme(_) => {
+                    unreachable!("verify_output checks a proof against an output, not a list")
+                }
             })?;
         let proof = deserialize_proof(proof_bytes, &self.keys.circuit_config)
             .map_err(|_| ProveError::MalformedProof { side })?;
@@ -218,7 +222,7 @@ impl AuthorizationProver {
         }
         prove_padded(
             context,
-            &self.provers.config.leaf_target_sizes,
+            &self.provers.leaf_config.target_sizes,
             &self.provers.leaf,
         )
         .map_err(|_| ProveError::ProvingFailed)
@@ -265,7 +269,7 @@ enum TreeFold {
 /// proofs, not the signatures.
 pub struct ProofInProgress<'prover> {
     prover: &'prover AuthorizationProver,
-    /// The witnesses of the leaf not proven yet, fewer than `leaf_signatures`.
+    /// The witnesses of the leaf not proven yet, fewer than the leaf's `signatures`.
     leaf_witnesses: Vec<AuthorizationWitness>,
     tree: TreeBuilder<ProvenNode>,
     num_signatures: usize,
@@ -313,7 +317,7 @@ impl ProofInProgress<'_> {
             return Err(ProveError::Empty);
         }
         if let Some(last) = self.leaf_witnesses.last().cloned() {
-            let leaf_signatures = self.prover.provers.config.leaf_signatures;
+            let leaf_signatures = self.prover.provers.leaf_config.signatures;
             self.leaf_witnesses.resize(leaf_signatures, last);
             self.prove_full_leaf()?;
         }
@@ -330,7 +334,7 @@ impl ProofInProgress<'_> {
         self.leaf_witnesses
             .push(AuthorizationWitness::of(signature));
         self.num_signatures += 1;
-        if self.leaf_witnesses.len() == self.prover.provers.config.leaf_signatures {
+        if self.leaf_witnesses.len() == self.prover.provers.leaf_config.signatures {
             self.prove_full_leaf()?;
         }
         Ok(())

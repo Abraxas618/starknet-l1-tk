@@ -4,7 +4,7 @@
 //! verifier: `starknet-pq-proof-verifier` implements this for each proof format, and a test
 //! supplies its own.
 
-use crate::authorization_proof::{AuthorizationEntry, ProofBytes, ProofOutput};
+use crate::authorization_proof::{ProofBytes, ProofOutput, TaggedAuthorizationEntry};
 
 /// A verifier of the proofs of one format. A node derives the entries a proof must cover, asks
 /// the verifier what the proof's output is then, and whether the bytes it was sent are a proof
@@ -14,9 +14,14 @@ pub trait ProofVerifier {
     /// of this format alone.
     fn format(&self) -> u8;
 
-    /// The digest of a range whose entries are `entries`, in chain order and block order: the
-    /// output of the range's proof. `None` for no entries, which no proof covers.
-    fn range_digest(&self, entries: &[AuthorizationEntry]) -> Option<ProofOutput>;
+    /// The digest of a range whose entries are `entries`, in chain order and block order, each
+    /// with the scheme of its key: the output of the range's proof. A format proves the
+    /// signatures of a set of schemes, a leaf circuit each, and the tree over a list groups the
+    /// entries by scheme, stably, in the format's leaf order, each group in a subtree of its
+    /// own (design §8.4): the order of the entries across schemes does not change the digest,
+    /// and their order within a scheme does. `None` when no proof of the format covers
+    /// `entries`: there are none, or one is of a scheme the format proves no leaf of.
+    fn range_digest(&self, entries: &[TaggedAuthorizationEntry]) -> Option<ProofOutput>;
 
     /// The output of the chain proof that ends at a range, from `chain_output`, the output of
     /// the chain proof that ends at the range before, and `range_digest`, the range's digest.

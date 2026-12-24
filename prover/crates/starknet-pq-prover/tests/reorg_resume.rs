@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
 };
@@ -134,7 +134,9 @@ where
 
 /// The blocks of the node's chain that hold transactions, in chain order, each with its
 /// height and the entries of its transactions.
-async fn blocks_with_txs(handle: &NodeHandle) -> Vec<(BlockHash, Height, Vec<AuthorizationEntry>)> {
+async fn blocks_with_txs(
+    handle: &NodeHandle,
+) -> Vec<(BlockHash, Height, Vec<TaggedAuthorizationEntry>)> {
     let head = handle.head().await.unwrap();
     let mut blocks = Vec::new();
     for height in 1..=head.height.0 {
@@ -154,9 +156,12 @@ async fn blocks_with_txs(handle: &NodeHandle) -> Vec<(BlockHash, Height, Vec<Aut
                     transaction
                         .authorization
                         .entries()
-                        .map(move |(_, signature)| AuthorizationEntry {
-                            tx_hash,
-                            key_hash: signature.public_key().key_hash(),
+                        .map(move |(_, signature)| TaggedAuthorizationEntry {
+                            entry: AuthorizationEntry {
+                                tx_hash,
+                                key_hash: signature.public_key().key_hash(),
+                            },
+                            scheme: signature.scheme(),
                         })
                 })
                 .collect();

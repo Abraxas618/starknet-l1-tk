@@ -16,9 +16,9 @@
 //! (a list's last entry repeated gives the same tree, as within one list).
 
 use circuit_common::finalize::ComponentSizes;
-use starknet_pq_authorization_proof::AuthorizationEntry;
+use starknet_pq_authorization_proof::{AuthorizationEntry, TaggedAuthorizationEntry};
 use starknet_pq_circuit_proofs::{
-    AuthorizationProofConfig, AuthorizationProver, AuthorizationVerifier, CombinedSide,
+    AuthorizationProofConfig, AuthorizationProver, AuthorizationVerifier, CombinedSide, LeafConfig,
     ProofFormat, ProveError, TxSignature, VerifyError, circuit_keys,
 };
 use starknet_pq_ledger_core::{Authorization, Digest, KeyHash, Signature, SignatureScheme, TxHash};
@@ -42,15 +42,21 @@ fn test_a_proof_verifies_for_its_own_list_only() {
         .expect("all three are authorized");
     assert_eq!(verifier.verify(&proof, &[first, second, third]), Ok(()));
 
-    let other_key_hash = AuthorizationEntry {
-        key_hash: KeyHash(Digest([0x5e; 32])),
+    let other_key_hash = TaggedAuthorizationEntry {
+        entry: AuthorizationEntry {
+            key_hash: KeyHash(Digest([0x5e; 32])),
+            ..second.entry
+        },
         ..second
     };
-    let other_tx_hash = AuthorizationEntry {
-        tx_hash: TxHash(Digest([0x5f; 32])),
+    let other_tx_hash = TaggedAuthorizationEntry {
+        entry: AuthorizationEntry {
+            tx_hash: TxHash(Digest([0x5f; 32])),
+            ..second.entry
+        },
         ..second
     };
-    let refused: [(&str, Vec<AuthorizationEntry>); 7] = [
+    let refused: [(&str, Vec<TaggedAuthorizationEntry>); 7] = [
         ("first two swapped", vec![second, first, third]),
         ("last two swapped", vec![first, third, second]),
         ("another key hash", vec![first, other_key_hash, third]),
@@ -128,7 +134,7 @@ fn test_a_proof_pushed_as_transactions_arrive_is_the_same_proof_and_another_conf
     let prover = AuthorizationProver::new(&config).expect("the config fits");
     let verifier = verifier_of(&config);
     let signatures = signed(5);
-    let list: Vec<AuthorizationEntry> = signatures.iter().map(TxSignature::entry).collect();
+    let list: Vec<TaggedAuthorizationEntry> = signatures.iter().map(TxSignature::entry).collect();
 
     assert_eq!(prover.start().finish(), Err(ProveError::Empty));
 
@@ -192,7 +198,8 @@ fn test_the_proofs_of_three_lists_combine_into_one_proof_of_those_lists_in_order
     let prover = AuthorizationProver::new(&config).expect("the config fits");
     let verifier = verifier_of(&config);
     let signatures = signed(4);
-    let entries: Vec<AuthorizationEntry> = signatures.iter().map(TxSignature::entry).collect();
+    let entries: Vec<TaggedAuthorizationEntry> =
+        signatures.iter().map(TxSignature::entry).collect();
     // Three lists, as three ranges of blocks would give: one, two and one transactions.
     let lists = [&entries[..1], &entries[1..3], &entries[3..]];
     let proofs = [
@@ -307,23 +314,26 @@ fn test_the_proofs_of_three_lists_combine_into_one_proof_of_those_lists_in_order
     );
 }
 
-/// A config with `leaf_signatures` per leaf and every component of the leaf padded to at most
-/// `leaf_max_rows`, with the folds and the FRI config (4 queries, 10 bits of grinding) of the
-/// insecure test format: `small_config(1, 1 << 19)` is that format's config.
+/// A config of one SLH-BLAKE2s-128s leaf of `leaf_signatures`, every component of it padded to
+/// at most `leaf_max_rows`, with the folds and the FRI config (4 queries, 10 bits of grinding)
+/// of the insecure test format: `small_config(1, 1 << 19)` is that format's config.
 fn small_config(leaf_signatures: usize, leaf_max_rows: usize) -> AuthorizationProofConfig {
     let insecure_test = ProofFormat::InsecureTest.config();
     AuthorizationProofConfig {
-        leaf_signatures,
-        leaf_target_sizes: ComponentSizes {
-            eq: leaf_max_rows >> 5,
-            qm31_ops: leaf_max_rows >> 1,
-            m31_to_u32: leaf_max_rows >> 4,
-            triple_xor: leaf_max_rows >> 2,
-            blake_g_gate: leaf_max_rows,
-            u32_add: 0,
-            sha256_schedule: 0,
-            sha256_rounds: 0,
-        },
+        leaves: vec![LeafConfig {
+            scheme: SignatureScheme::SlhBlake2s128s,
+            signatures: leaf_signatures,
+            target_sizes: ComponentSizes {
+                eq: leaf_max_rows >> 5,
+                qm31_ops: leaf_max_rows >> 1,
+                m31_to_u32: leaf_max_rows >> 4,
+                triple_xor: leaf_max_rows >> 2,
+                blake_g_gate: leaf_max_rows,
+                u32_add: 0,
+                sha256_schedule: 0,
+                sha256_rounds: 0,
+            },
+        }],
         ..insecure_test
     }
 }
@@ -382,7 +392,8 @@ fn test_the_committed_proof_vector_is_the_proof_of_its_signatures() {
         proof == committed,
         "the prover no longer makes the committed proof"
     );
-    let entries: Vec<AuthorizationEntry> = signatures.iter().map(TxSignature::entry).collect();
+    let entries: Vec<TaggedAuthorizationEntry> =
+        signatures.iter().map(TxSignature::entry).collect();
     assert_eq!(
         AuthorizationVerifier::of_format(format).verify(&committed, &entries),
         Ok(())
@@ -393,5 +404,5 @@ fn test_the_committed_proof_vector_is_the_proof_of_its_signatures() {
 /// builds itself.
 fn verifier_of(config: &AuthorizationProofConfig) -> AuthorizationVerifier {
     AuthorizationVerifier::new(config, &circuit_keys(config).expect("the config fits"))
-        .expect("the config's leaf verifies a signature")
+        .expect("the config's leaves keep their invariant")
 }
