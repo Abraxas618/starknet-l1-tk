@@ -243,7 +243,8 @@ producer)
     replace_signatures
     # The API for wallets and explorers. The mining calls are served on 127.0.0.1:9550 by
     # default, behind the cookie in the data directory, for the miner in the pod.
-    args+=(--api-listen "0.0.0.0:${API_PORT:-9545}")
+    # Let the load balancer retire a kept connection first, after its 600 seconds.
+    args+=(--api-listen "0.0.0.0:${API_PORT:-9545}" --api-idle-timeout-secs 620)
     # The producers before it, by name, unless PEERS names its peers.
     dial_peers 0 "$((number - 1))"
     ;;

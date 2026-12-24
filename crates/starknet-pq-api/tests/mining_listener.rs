@@ -6,6 +6,7 @@
     reason = "a helper of a flow test fails the test by panicking"
 )]
 
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,6 +51,28 @@ impl MiningCalls for TestCalls {
             }
         })
     }
+}
+
+#[tokio::test]
+async fn an_invalid_mining_limit_names_the_mining_setting() {
+    let result = serve_mining(
+        TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        MiningAuth::Off,
+        Arc::new(TestCalls::default()),
+        MiningLimits {
+            max_connections: 0,
+            ..MiningLimits::default()
+        },
+        Arc::new(MiningCounters::default()),
+    );
+    let Err(error) = result else {
+        panic!("the mining port requires at least one connection");
+    };
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        error.to_string().split_whitespace().next(),
+        Some("max_connections")
+    );
 }
 
 /// A port, and the counters it counts its refusals in.

@@ -1,6 +1,7 @@
-//! A request to the JSON-RPC API whose body stops arriving, over a socket: it is answered 408
-//! once its time is over, its connection is closed, and the calls it kept out are served again.
+//! Exercise the JSON-RPC API over TCP. An unfinished upload and an idle keep-alive
+//! connection each release their slot at the corresponding deadline.
 
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use starknet_pq_devnet::devnet_producer::{DevnetConfig, api_network_info, launch
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Builder;
 
 /// How long each step may take before the test fails.
 const WAIT: Duration = Duration::from_secs(20);
@@ -117,6 +119,46 @@ async fn wait_until_served(api_addr: SocketAddr) {
     }
 }
 
+#[tokio::test]
+async fn a_zero_idle_timeout_is_refused_before_serving() {
+    let node = launch(&config()).await.unwrap();
+    let result = serve(
+        TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        node.handle().clone(),
+        api_network_info(&DEVNET_PARAMS, &[]),
+        ApiLimits {
+            idle_timeout: Duration::ZERO,
+            ..ApiLimits::default()
+        },
+    );
+    let Err(error) = result else {
+        panic!("a zero idle timeout must not start a server");
+    };
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.to_string(), "idle_timeout must be positive");
+    node.shutdown().await;
+}
+
+#[test]
+fn the_api_outlives_the_runtime_that_bound_its_listener() {
+    let binding_runtime = Builder::new_current_thread().enable_io().build().unwrap();
+    let listener = binding_runtime
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let serving_runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    serving_runtime.block_on(async {
+        let node = launch(&config()).await.unwrap();
+        let api = node.serve_api(&DEVNET_PARAMS, listener).unwrap();
+        binding_runtime.shutdown_background();
+        let status = tokio::time::timeout(WAIT, status_of_call(api.local_addr()))
+            .await
+            .expect("the serving runtime accepts a call after the binding runtime stops");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        api.stop().await;
+        node.shutdown().await;
+    });
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unfinished_upload_is_answered_408_at_the_limit_and_other_calls_are_served_again() {
     let node = launch(&config()).await.unwrap();
@@ -164,4 +206,71 @@ async fn an_unfinished_upload_is_answered_408_at_the_limit_and_other_calls_are_s
     assert_eq!(body, "");
 
     wait_until_served(api_addr).await;
+}
+
+/// A node with no peers answers the health check with 503 and keeps the connection.
+async fn health_check(stream: &mut TcpStream) {
+    const EXPECTED: &[u8] = br#"{"status":"no_pool_peer","head_height":"0","peers":0}"#;
+    stream
+        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .expect("the health check is sent");
+    assert_eq!(
+        next_line(stream, "health status").await,
+        "HTTP/1.1 503 Service Unavailable"
+    );
+    while !next_line(stream, "health header").await.is_empty() {}
+    let mut body = [0; EXPECTED.len()];
+    stream
+        .read_exact(&mut body)
+        .await
+        .expect("the full health response is read");
+    assert_eq!(body, EXPECTED);
+}
+
+#[tokio::test]
+async fn an_idle_health_connection_counts_until_closed_then_frees_its_slot() {
+    let node = launch(&config()).await.unwrap();
+    let limits = ApiLimits {
+        max_open_connections: 1,
+        idle_timeout: Duration::from_secs(2),
+        ..ApiLimits::default()
+    };
+    let api = serve(
+        TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        node.handle().clone(),
+        api_network_info(&DEVNET_PARAMS, &[]),
+        limits,
+    )
+    .unwrap();
+    let address = api.local_addr();
+    tokio::time::timeout(WAIT, async {
+        let mut health_connection = TcpStream::connect(address).await.unwrap();
+        health_check(&mut health_connection).await;
+        let mut excess_connection = TcpStream::connect(address).await.unwrap();
+        let mut byte = [0];
+        // A socket admitted by mistake would also close once its own idle timer expires.
+        let bytes_read =
+            tokio::time::timeout(limits.idle_timeout / 2, excess_connection.read(&mut byte))
+                .await
+                .expect("the listener refuses the excess connection before it can time out")
+                .unwrap();
+        assert_eq!(bytes_read, 0);
+
+        // The original connection can still be reused. Its next idle wait starts afresh.
+        let started = Instant::now();
+        health_check(&mut health_connection).await;
+        assert_eq!(health_connection.read(&mut byte).await.unwrap(), 0);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= limits.idle_timeout,
+            "health connection closed after {elapsed:?}, expected at least {:?}",
+            limits.idle_timeout
+        );
+        assert_eq!(status_of_call(address).await, "HTTP/1.1 200 OK");
+        api.stop().await;
+    })
+    .await
+    .expect("an excess connection closes, the idle one expires and a new call succeeds");
+    node.shutdown().await;
 }

@@ -8,6 +8,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use starknet_pq_api::api_server::ApiLimits;
 use starknet_pq_ledger_core::{ChainId, InvalidChainIdError};
 use starknet_pq_ledger_core::{FeeParams, GasPrice, MAX_BLOCK_TIMESTAMP, PriceBoundsError};
 use starknet_pq_p2p::checkpoint_cap::{CheckpointCap, MAX_CHECKPOINT_CAP, MIN_CHECKPOINT_CAP};
@@ -19,12 +20,13 @@ use starknet_pq_storage::storage_engine::StorageEngine;
 use crate::chain_params::{
     DEVNET_PARAMS, INBOUND_TX_WAIT_SECS, MAX_BLOCK_INTERVAL_SECS, MIN_DIFFICULTY,
 };
-use crate::devnet_producer::DevnetConfig;
+use crate::devnet_producer::{ApiListen, DevnetConfig};
 use crate::mining_rpc_config::{MiningFlags, MiningFlagsError, MiningPassword};
 use crate::testnet_preset::{NetworkChoice, TESTNET_PARAMS};
 
 pub const DEFAULT_STATUS_SECS: u64 = 5;
 pub const MAX_STATUS_SECS: u64 = 3_600;
+const MAX_API_IDLE_TIMEOUT_SECS: u64 = 3_600;
 
 /// The most checkpoints a node with a proof verifier keeps unless `--keep-checkpoints` says
 /// otherwise (design §8.7).
@@ -116,6 +118,10 @@ macro_rules! node_flags {
                         GET /health for a load balancer; without it there is no API. Not
                         authenticated, and any web page may call it: give it a public
                         address only behind a load balancer that ends TLS and limits clients
+  --api-idle-timeout-secs N
+                        with --api-listen, how long the API waits for a next request (1 to
+                        3600, default 30). Set above the load balancer's backend keepalive
+                        timeout
 "
     };
 }
@@ -168,7 +174,8 @@ usage: spq-devnet run [--listen ADDR] [--peer ADDR]... [--data-dir DIR]
                       [--devnet] [--block-interval-secs N] [--difficulty N] [--fixed-difficulty]
                       [--min-price N] [--max-price N] [--scheme NAME[,NAME]] [--chain-id ID]
                       [--genesis-timestamp N]
-                      [--metrics-listen ADDR] [--api-listen ADDR] [--status-secs N]
+                      [--metrics-listen ADDR] [--api-listen ADDR] [--api-idle-timeout-secs N]
+                      [--status-secs N]
                       [--mining-listen ADDR] [--mining-user USER --mining-password PW]
                       [--mining-auth ENTRY]... [--mining-cookie-file PATH] [--mining-no-auth]
                       [--mining-target-name NAME]
@@ -273,6 +280,9 @@ pub enum CliError {
     /// `--keep-checkpoints` with `--no-proofs`: the node would verify no proof, and so keep
     /// no checkpoint.
     KeepCheckpointsWithoutProofs,
+    /// `--api-idle-timeout-secs` without `--api-listen`: the node would serve no API whose
+    /// connections could be idle.
+    ApiIdleTimeoutWithoutApi,
     /// An argument is not valid UTF-8; `lossy` shows it with replacement characters.
     NotUnicode { lossy: String },
     /// The value of `--mining-password` is not valid UTF-8. It is not shown.
@@ -347,6 +357,10 @@ impl fmt::Display for CliError {
             Self::KeepCheckpointsWithoutProofs => write!(
                 formatter,
                 "`--keep-checkpoints` needs a proof verifier, and `--no-proofs` gives none"
+            ),
+            Self::ApiIdleTimeoutWithoutApi => write!(
+                formatter,
+                "`--api-idle-timeout-secs` needs the API, which `--api-listen` turns on"
             ),
             Self::NotUnicode { lossy } => write!(formatter, "argument `{lossy}` is not UTF-8"),
             Self::MiningPasswordNotUnicode => {
@@ -463,6 +477,8 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
     let mut max_price = devnet_params.fee_params.max_price();
     let mut mining_flags = MiningFlags::default();
     let mut storage_engine = None;
+    let mut api_address = None;
+    let mut api_idle_timeout = None;
     let mut is_checkpoint_cap_given = false;
     let producer = node_flags == NodeFlags::WithProducer;
     if !producer {
@@ -516,6 +532,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             "--max-price" => RunFlag::MaxPrice,
             "--scheme" => RunFlag::Scheme,
             "--api-listen" => RunFlag::ApiListen,
+            "--api-idle-timeout-secs" => RunFlag::ApiIdleTimeoutSecs,
             "--chain-id" => RunFlag::ChainId,
             "--genesis-timestamp" => RunFlag::GenesisTimestamp,
             "--block-interval-secs" => RunFlag::BlockIntervalSecs,
@@ -570,7 +587,11 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
                 devnet_params.difficulty = parse_in_range(flag, value, MIN_DIFFICULTY, u64::MAX)?;
             }
             RunFlag::Scheme => devnet_params.schemes = parse_schemes(value)?,
-            RunFlag::ApiListen => config.api_listen = Some(parse_addr(flag, value)?),
+            RunFlag::ApiListen => api_address = Some(parse_addr(flag, value)?),
+            RunFlag::ApiIdleTimeoutSecs => {
+                let idle_secs = parse_in_range(flag, value, 1, MAX_API_IDLE_TIMEOUT_SECS)?;
+                api_idle_timeout = Some(Duration::from_secs(idle_secs));
+            }
             RunFlag::BlockIntervalSecs => {
                 devnet_params.block_interval_secs =
                     parse_in_range(flag, value, 1, MAX_BLOCK_INTERVAL_SECS)?;
@@ -611,6 +632,14 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             }
         }
     }
+    // After every flag: `--api-listen` may follow on the command line.
+    if api_address.is_none() && api_idle_timeout.is_some() {
+        return Err(CliError::ApiIdleTimeoutWithoutApi);
+    }
+    config.api_listen = api_address.map(|address| ApiListen {
+        address,
+        idle_timeout: api_idle_timeout.unwrap_or(ApiLimits::default().idle_timeout),
+    });
     // After every flag: `--devnet` may follow the rules it allows. Without it the config keeps
     // the testnet's rules, which it starts with.
     if is_devnet {
@@ -708,6 +737,7 @@ enum RunFlag {
     MaxPrice,
     Scheme,
     ApiListen,
+    ApiIdleTimeoutSecs,
     ChainId,
     GenesisTimestamp,
     BlockIntervalSecs,

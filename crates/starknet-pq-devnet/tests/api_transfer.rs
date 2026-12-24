@@ -20,7 +20,7 @@ use starknet_pq_api::hex_param::from_hex;
 use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, FUNDED_BALANCE, FundedAccounts, reward_address,
 };
-use starknet_pq_devnet::devnet_producer::{DevnetConfig, NODE_COMMIT, launch, run};
+use starknet_pq_devnet::devnet_producer::{ApiListen, DevnetConfig, NODE_COMMIT, launch, run};
 use starknet_pq_devnet::local_miner::LocalMiner;
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_ledger_core::domain_tags::{SIGNERS_TAG, TX_LIST_LEAF_TAG};
@@ -1603,7 +1603,10 @@ impl Printed {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_process_serves_the_api_where_its_configuration_says_and_stops_it_with_the_node() {
     let config = DevnetConfig {
-        api_listen: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+        api_listen: Some(ApiListen {
+            address: SocketAddr::from(([127, 0, 0, 1], 0)),
+            idle_timeout: Duration::from_secs(30),
+        }),
         run_for: Some(Duration::from_secs(3)),
         ..config(vec![], false)
     };
@@ -1624,7 +1627,10 @@ async fn a_process_serves_the_api_where_its_configuration_says_and_stops_it_with
 async fn a_taken_api_address_fails_the_start() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let config = DevnetConfig {
-        api_listen: Some(taken.local_addr().unwrap()),
+        api_listen: Some(ApiListen {
+            address: taken.local_addr().unwrap(),
+            idle_timeout: Duration::from_secs(30),
+        }),
         ..config(vec![], false)
     };
     let mut out = Vec::new();

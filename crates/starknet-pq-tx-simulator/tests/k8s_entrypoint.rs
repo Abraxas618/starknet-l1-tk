@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use starknet_pq_devnet::chain_params::{DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address};
 use starknet_pq_devnet::cli::{CliError, Command, parse_args};
-use starknet_pq_devnet::devnet_producer::DevnetConfig;
+use starknet_pq_devnet::devnet_producer::{ApiListen, DevnetConfig};
 use starknet_pq_devnet::mining_rpc_config::DEFAULT_MINING_LISTEN;
 use starknet_pq_devnet::rpc_miner_config::{
     DEFAULT_MINING_RPC, RpcMinerCommand, RpcMinerConfig, RpcMinerCredential, parse_rpc_miner_args,
@@ -138,7 +138,13 @@ fn a_producer_pod_mines_and_dials_the_producers_before_it() {
     assert_eq!(first.params.schemes, SchemeSet::all());
     assert!(first.relay_txs);
     assert_eq!(first.metrics_listen, Some("0.0.0.0:9464".parse().unwrap()));
-    assert_eq!(first.api_listen, Some("0.0.0.0:9545".parse().unwrap()));
+    assert_eq!(
+        first.api_listen,
+        Some(ApiListen {
+            address: "0.0.0.0:9545".parse().unwrap(),
+            idle_timeout: Duration::from_secs(620)
+        })
+    );
 
     // None of the network's settings is on its command line.
     assert_eq!(
@@ -155,6 +161,8 @@ fn a_producer_pod_mines_and_dials_the_producers_before_it() {
             "0.0.0.0:9464",
             "--api-listen",
             "0.0.0.0:9545",
+            "--api-idle-timeout-secs",
+            "620",
             "--peer",
             "producer-0.producers:9000",
         ]
@@ -271,7 +279,13 @@ fn a_producer_pod_serves_the_api_and_no_other_pod_does() {
         ("POD_NAME", "producer-2"),
         ("API_PORT", "8080"),
     ]);
-    assert_eq!(moved.api_listen, Some("0.0.0.0:8080".parse().unwrap()));
+    assert_eq!(
+        moved.api_listen,
+        Some(ApiListen {
+            address: "0.0.0.0:8080".parse().unwrap(),
+            idle_timeout: Duration::from_secs(620)
+        })
+    );
     // It relays the transactions it is sent, as every producer.
     assert!(moved.relay_txs);
     for role in [&[("ROLE", "tx-simulator")][..], &[("ROLE", "sync")]] {
@@ -619,7 +633,13 @@ fn test_the_network_configuration_sets_twenty_seconds_per_block_without_the_simu
     producer_env.extend(entries.iter().copied());
     let producer = parsed(&producer_env);
     assert_eq!(producer.params, tx_simulator.params);
-    assert_eq!(producer.api_listen, Some("0.0.0.0:9545".parse().unwrap()));
+    assert_eq!(
+        producer.api_listen,
+        Some(ApiListen {
+            address: "0.0.0.0:9545".parse().unwrap(),
+            idle_timeout: Duration::from_secs(620)
+        })
+    );
     // Every node verifies proofs of the standard format, and drops the signatures they cover,
     // producer 0 too.
     let mut producer_0_env = vec![("ROLE", "producer"), ("POD_NAME", "producer-0")];

@@ -455,6 +455,20 @@ batch, so a load balancer can limit submissions per client apart from the reads.
 that cannot pay, is answered without its signatures checked; a replacement the margin refuses is not,
 since that answer names the sender's pool transaction. One that passes them has its signatures
 checked off the loop, a few at a time, before the loop admits it. Reads take one turn of the loop.
+
+The API and mining port each have their own listener and connection budget (`connection_server`).
+The API serves at most 512 open connections by default, including idle ones and health checks.
+This allows one HTTP/1.1 connection per concurrent request and as many idle connections.
+Both share the same pool of slots.
+It closes excess connections without an HTTP response. Both listeners wait 100 ms after an accept error
+before trying again. At shutdown the API gives all active calls 30 seconds together to finish.
+
+On HTTP/1.1 and HTTP/2 the API gives the first request head at most 30 seconds. A connection with no
+active request closes after 30 seconds by default (`--api-idle-timeout-secs`). A write restarts that
+wait, so a large response can keep going. The last request to finish or be cancelled starts a new wait.
+The Kubernetes entrypoint sets the idle time to 620 seconds so the load balancer closes idle connections
+first, after 600 seconds.
+
 The API works on 256 JSON-RPC requests at once by default, counted together for all clients, and answers one beyond them
 429. A request counts from its head to its answer, so its body has 15 seconds to arrive whole (`body_deadline`):
 one that takes longer is answered 408 before any method is called, and over HTTP/1.1 its connection is closed (over HTTP/2, its stream alone).
@@ -2646,9 +2660,8 @@ Core's: 404 for a method that is not found, 400 for an invalid request and 500 o
 that says it is JSON-RPC 2.0; a request that is no call gets 400 or 500 whatever it says. The port answers its calls with it (`mining_call_service`): a request body longer
 than the limit (256 KiB by default) is answered 413. The port closes excess connections
 (above 256 by default) without an HTTP response and counts each refusal once. At shutdown, all
-active calls share one request timeout to finish. The port accepts its connections itself and serves each as HTTP/1.1 (`mining_server`), not through
-jsonrpsee as the API does, which limits the time a request's head takes to arrive for the first request of a
-connection alone (30 seconds). A caller has 30 seconds to send a request's head, counted from when the
+active calls share one request timeout to finish. The mining port serves HTTP/1.1 (`mining_server`).
+A caller has 30 seconds to send a request's head, counted from when the
 connection opens or the answer before it is written, and then 30 seconds for its body; a connection whose head
 or body takes longer is closed without an answer, so one that is open and sends nothing is closed after 30
 seconds. The value is the default of Bitcoin Core's `-rpcservertimeout`, which there is the longest a connection

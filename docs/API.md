@@ -35,6 +35,12 @@ A request's body has 15 seconds to arrive, counted from the end of its head. A l
 HTTP 408 and, over HTTP/1.1, closes the connection. The node works on 256 calls or batches at
 once, counted together for all clients, and returns HTTP 429 beyond them.
 
+The node also limits the wallet API to 512 open connections, including idle connections and
+health checks. It closes excess connections without an HTTP response. The first request headers
+must arrive within 30 seconds. By default the node closes a connection after 30 seconds with
+no request in progress and no data written. Each successful write restarts the idle timer so
+a large response can take longer. See [deployment settings](DEVNET.md#the-json-rpc-api).
+
 | Value | JSON encoding |
 |---|---|
 | Hash or address | `0x` followed by 64 lowercase hex digits |

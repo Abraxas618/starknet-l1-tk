@@ -50,6 +50,16 @@ use crate::testnet_preset::{
     NetworkChoice, NotTestnetParams, TESTNET_GENESIS_HASH, TESTNET_PARAMS, check_genesis_hash,
 };
 
+/// The wallet API listener and its idle timeout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApiListen {
+    pub address: SocketAddr,
+    /// Must be positive. The idle timer starts on accept, before the first request,
+    /// and restarts after the last active request and on each successful write.
+    /// The first request headers also have a separate 30-second deadline.
+    pub idle_timeout: Duration,
+}
+
 /// Everything one devnet node takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DevnetConfig {
@@ -77,7 +87,7 @@ pub struct DevnetConfig {
     pub metrics_listen: Option<SocketAddr>,
     /// Where [`run`] serves the JSON-RPC API for wallets ([`starknet_pq_api`]); `None` for no
     /// API.
-    pub api_listen: Option<SocketAddr>,
+    pub api_listen: Option<ApiListen>,
     /// The port [`run`] serves the mining calls on (design §6.8), and what its callers
     /// present; `None` for no such port.
     pub mining_rpc: Option<MiningRpcConfig>,
@@ -166,11 +176,20 @@ impl DevnetProducer {
     ///
     /// The listener could not be handed to the server.
     pub fn serve_api(&self, params: &ChainParams, listener: TcpListener) -> io::Result<ApiServer> {
+        self.serve_api_with_limits(params, listener, ApiLimits::default())
+    }
+
+    fn serve_api_with_limits(
+        &self,
+        params: &ChainParams,
+        listener: TcpListener,
+        limits: ApiLimits,
+    ) -> io::Result<ApiServer> {
         starknet_pq_api::api_server::serve(
             listener,
             self.handle().clone(),
             api_network_info(params, &self.genesis_accounts),
-            ApiLimits::default(),
+            limits,
         )
     }
 
@@ -482,7 +501,13 @@ pub async fn run_with(
     };
     // Bound before the launch too: a taken API port fails as early.
     let api_listener = match config.api_listen {
-        Some(api_listen) => Some(TcpListener::bind(api_listen).await?),
+        Some(api_listen) => Some((
+            TcpListener::bind(api_listen.address).await?,
+            ApiLimits {
+                idle_timeout: api_listen.idle_timeout,
+                ..ApiLimits::default()
+            },
+        )),
         None => None,
     };
     // And the mining calls' port.
@@ -506,16 +531,18 @@ pub async fn run_with(
         None => status.to_string(),
     };
     let api_server = match api_listener {
-        Some(api_listener) => match producer.serve_api(&config.params, api_listener) {
-            Ok(api_server) => Some(api_server),
-            Err(error) => {
-                if let Some(extra_task) = extra_task {
-                    extra_task.abort();
+        Some((listener, limits)) => {
+            match producer.serve_api_with_limits(&config.params, listener, limits) {
+                Ok(api_server) => Some(api_server),
+                Err(error) => {
+                    if let Some(extra_task) = extra_task {
+                        extra_task.abort();
+                    }
+                    producer.shutdown().await;
+                    return Err(error.into());
                 }
-                producer.shutdown().await;
-                return Err(error.into());
             }
-        },
+        }
         None => None,
     };
     let mining_counters = Arc::new(MiningCounters::default());

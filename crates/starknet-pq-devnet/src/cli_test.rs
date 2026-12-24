@@ -361,7 +361,10 @@ fn every_flag_applies() {
             data_dir: Some("/var/lib/spq/producer-3".into()),
             storage_engine: StorageEngine::RocksDb,
             metrics_listen: Some(addr("0.0.0.0:9100")),
-            api_listen: Some(addr("127.0.0.1:9545")),
+            api_listen: Some(ApiListen {
+                address: addr("127.0.0.1:9545"),
+                idle_timeout: Duration::from_secs(30)
+            }),
             // With a data directory, the mining calls on localhost, behind its cookie file.
             mining_rpc: Some(MiningRpcConfig {
                 listen: DEFAULT_MINING_LISTEN,
@@ -902,7 +905,13 @@ fn there_is_no_api_unless_an_address_is_given_and_every_process_takes_one() {
         let Ok(Command::Run(config)) = parse(&[command, "--api-listen", "127.0.0.1:9545"]) else {
             panic!("{command} takes --api-listen");
         };
-        assert_eq!(config.api_listen, Some(addr("127.0.0.1:9545")));
+        assert_eq!(
+            config.api_listen,
+            Some(ApiListen {
+                address: addr("127.0.0.1:9545"),
+                idle_timeout: Duration::from_secs(30)
+            })
+        );
     }
     // A name is for peers only: the process binds this address itself.
     assert_eq!(
@@ -917,6 +926,51 @@ fn there_is_no_api_unless_an_address_is_given_and_every_process_takes_one() {
         Err(CliError::MissingValue {
             flag: "--api-listen".to_string(),
         })
+    );
+}
+
+#[test]
+fn api_idle_time_has_a_positive_bounded_duration_in_either_flag_order() {
+    let flag = "--api-idle-timeout-secs";
+    let listen = "--api-listen";
+    let address = "127.0.0.1:9545";
+    for (args, seconds) in [
+        (["run", flag, "1", listen, address], 1),
+        (["run", listen, address, flag, "3600"], 3600),
+    ] {
+        let Ok(Command::Run(config)) = parse(&args) else {
+            panic!("{args:?} parses");
+        };
+        assert_eq!(
+            config.api_listen,
+            Some(ApiListen {
+                address: addr(address),
+                idle_timeout: Duration::from_secs(seconds),
+            })
+        );
+    }
+    for value in ["0", "3601"] {
+        assert_eq!(
+            parse(&["run", flag, value]),
+            Err(CliError::OutOfRange {
+                flag: flag.to_string(),
+                value: value.to_string(),
+                min: 1,
+                max: 3600,
+            })
+        );
+    }
+}
+
+#[test]
+fn an_api_idle_timeout_without_the_api_is_refused() {
+    assert_eq!(
+        parse(&["run", "--api-idle-timeout-secs", "620"]),
+        Err(CliError::ApiIdleTimeoutWithoutApi)
+    );
+    assert_eq!(
+        CliError::ApiIdleTimeoutWithoutApi.to_string(),
+        "`--api-idle-timeout-secs` needs the API, which `--api-listen` turns on"
     );
 }
 

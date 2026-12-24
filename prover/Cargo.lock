@@ -3172,6 +3172,7 @@ dependencies = [
  "starknet-pq-pow",
  "subtle",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "zeroize",

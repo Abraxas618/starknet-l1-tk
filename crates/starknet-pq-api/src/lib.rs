@@ -54,6 +54,7 @@ pub mod api_server;
 pub mod aux_calls;
 pub mod body_deadline;
 pub mod coinbase_value;
+mod connection_server;
 pub mod decimal_u64;
 pub mod help_call;
 pub mod hex_param;

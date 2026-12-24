@@ -199,7 +199,11 @@ Check [readiness](API.md#health) at `GET /health`.
 
 The API accepts unauthenticated requests and allows browser requests from any origin.
 For public access, terminate TLS at a load balancer and rate-limit reads and submissions
-separately.
+separately. Set `--api-idle-timeout-secs` (1 to 3600, default 30) above the load balancer's
+backend keepalive timeout so the balancer closes an idle connection first. The Kubernetes
+entrypoint sets 620 seconds for Google's 600-second timeout. The limit of 512 open connections
+includes idle ones in either case. The first request headers still have at most 30 seconds
+to arrive.
 
 ## Simulator workload
 
