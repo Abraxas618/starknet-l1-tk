@@ -288,7 +288,8 @@ impl std::error::Error for BlockReadError {}
 pub struct SyncState {
     pub head_height: Height,
     /// Whether no header sync or block download from a peer is under way
-    /// ([`Node::is_synced`]): what a producer waits for before it produces.
+    /// ([`Node::is_synced`]). A producer that has caught up once produces also when not,
+    /// except while it syncs an interval from proofs.
     pub synced: bool,
     /// Whether the head is the best block the node stores
     /// ([`Node::head_is_best_stored_block`]). Startup runs fork choice before serving requests.
@@ -605,7 +606,7 @@ impl NodeHandle {
 
     /// Requests the current template, refreshing it if due: a mining call, which starts
     /// production on a node that has none. Returns `None` while the node has no template: it
-    /// produces no blocks, or it is still syncing.
+    /// produces no blocks, or production waits for a sync.
     pub async fn template(&self) -> Result<Option<Arc<SharedTemplate>>, ServiceStopped> {
         self.ask(Command::Template).await
     }

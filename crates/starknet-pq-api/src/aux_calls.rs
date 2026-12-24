@@ -325,8 +325,8 @@ fn proof_params(params: &[Value]) -> Result<(BlockHash, Vec<u8>), CallError> {
 ///
 /// # Errors
 ///
-/// [`NO_WORK`] while the node is syncing, [`UNKNOWN_BLOCK`] for a hash of no candidate the
-/// producer holds, [`UNDECODABLE_PROOF`] for bytes that are not one proof.
+/// [`NO_WORK`] while production waits for a sync, [`UNKNOWN_BLOCK`] for a hash of no
+/// candidate the producer holds, [`UNDECODABLE_PROOF`] for bytes that are not one proof.
 fn proof_outcome(
     block_hash: BlockHash,
     submitted: Result<BlockHash, AuxProofRefusal>,

@@ -21,19 +21,20 @@ use starknet_pq_pow::submitted_aux_pow::{SubmittedAuxPowError, read_submitted_au
 
 use crate::node::{
     AddressCandidate, AuxProofRefusal, CandidateRefusal, IDLE_PRODUCTION_INTERVALS, Node,
-    NotStored, ProducerState, Relay,
+    NotStored, ProducerState, RECENT_HEAD_INTERVALS, Relay,
 };
+use crate::peer::Peer;
 
 impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// Requests a mining template at Unix time `now`. A missing pool transaction
     /// makes the current template unusable even within the refresh interval (§6.5).
     ///
     /// This is a mining call: a node that produces nothing starts producing here, with a
-    /// template built for this call when it is synced (none until then), and goes on until no
-    /// call came for
-    /// [`IDLE_PRODUCTION_INTERVALS`] block intervals ([`Node::tick`]).
+    /// template built for this call when it may produce (none until then), and goes on until
+    /// no call came for [`IDLE_PRODUCTION_INTERVALS`] block intervals ([`Node::tick`]).
     pub fn request_template(&mut self, now: u64) -> Option<&Arc<SharedTemplate>> {
         let config = self.config.producer?;
+        self.update_caught_up(now);
         let producer = self.producer.get_or_insert_with(|| {
             info!(target: "producer::chain", "block production started: a mining call came");
             ProducerState {
@@ -48,7 +49,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             }
         });
         producer.last_mining_call = now;
-        if !self.is_synced() {
+        if !self.may_produce() {
             return None;
         }
         let producer = self.producer.as_ref().expect("inserted above");
@@ -146,7 +147,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if let Some(producer) = self.producer.as_mut() {
             producer.last_mining_call = now;
         }
-        if !self.is_synced() {
+        self.update_caught_up(now);
+        if !self.may_produce() {
             return Err(AuxProofRefusal::Syncing);
         }
         let head_hash = self.chain.head().hash;
@@ -339,6 +341,41 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         Some((built, failed))
     }
 
+    /// Whether the node may produce blocks (design §3.7). A sync by signatures pauses
+    /// production only until the node has caught up once after its start: a block it builds on
+    /// its head later competes like any other.
+    ///
+    /// A sync of an interval from proofs pauses it at any time: a block of its own would move
+    /// the head the interval starts at, and the interval would be discarded (design §8.5).
+    pub(super) fn may_produce(&self) -> bool {
+        self.interval_sync.is_none() && (self.has_caught_up || self.is_synced())
+    }
+
+    /// Records that the node has caught up with the network, if at Unix time `now` its head is
+    /// stamped within [`RECENT_HEAD_INTERVALS`] block intervals, or a peer completed its
+    /// handshake and no sync is under way (design §3.7), and resumes the production its first
+    /// sync paused. With no peer only a recent head counts: there is no one to sync with yet.
+    ///
+    /// Called at the start of a tick, of a peer's message, of a connection's end and of a mining
+    /// call, so that what the event before left is seen before a sync starts, a peer goes or
+    /// work is given out. Not later in an event, where a sync can have ended whose successor has
+    /// not started. The verdict of a proof needs no call: the reply with the proof was a
+    /// message, and a sync the verdict starts follows an interval, which paused production.
+    pub(super) fn update_caught_up(&mut self, now: u64) {
+        if self.has_caught_up {
+            return;
+        }
+        // Saturating is the rule itself: a bound past `u64::MAX` makes every head recent, and a
+        // head stamped ahead of the clock is recent too.
+        let recent_secs = RECENT_HEAD_INTERVALS.saturating_mul(self.config.block_interval_secs);
+        let is_caught_up = now.saturating_sub(self.chain.head_timestamp()) <= recent_secs
+            || (self.is_synced() && self.peers.values().any(Peer::is_handshaken));
+        if is_caught_up {
+            self.has_caught_up = true;
+            self.resume_production(now);
+        }
+    }
+
     /// Stops the production of a node no mining call came to for
     /// [`IDLE_PRODUCTION_INTERVALS`] block intervals before `now`: its template and candidates
     /// are dropped, and it builds none until the next call ([`Node::request_template`]).
@@ -359,8 +396,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
     }
 
-    /// Refreshes the template or pauses production. Head and sync changes reset the
-    /// refresh interval even if production remains paused.
+    /// Refreshes the template, or pauses production where the node may not produce
+    /// ([`Node::may_produce`]). A head change resets the refresh interval even if production
+    /// remains paused.
     /// Transactions that fail in the block leave the pool (account design §4.5).
     pub(super) fn rebuild_template(&mut self, now: u64, reset_interval_on_pause: bool) {
         let Some(producer_config) = self.config.producer else {
@@ -376,7 +414,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // the clock catches up.
         let timestamp = self.chain.next_block_timestamp(now);
         let stamped_in_bound = !self.config.is_too_new(timestamp, now);
-        let built = (self.is_synced() && stamped_in_bound)
+        let built = (self.may_produce() && stamped_in_bound)
             .then_some(())
             .and_then(|()| {
                 // Every ancestor of the head is in the chain, so only a rule that reads further

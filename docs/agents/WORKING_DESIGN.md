@@ -1097,7 +1097,7 @@ New ── GetBlockTxHashes(1..j) ──▶ P1
 New ── GetListedTxs(block 1) ──▶ P1          (block by block)
 P1  ── Txs ──────────────────▶ New           [verify signatures, validate, apply block 1 to the state]
 ...  until the head
-New [synced] → handles BlockAnnounce / TxAnnounce like any node; starts mining (if a producer)
+New [synced] → handles BlockAnnounce / TxAnnounce like any node; may produce blocks (if a producer)
 ```
 
 #### Two blocks at the same height
@@ -1294,19 +1294,30 @@ Our locator (heights): 100 99 98 97 96 95 94 93 92 91 | 89 85 77 61 29 | 0
 
 - Synced = the last `Headers` reply was shorter than the maximum, **and** every block up to that head is validated
   and applied to the state. A listing that ended at a header stamped more than `F` ahead of the local clock (3.5
-  step 3) counts as ended too, at the last header taken: the node does not accept the rest yet, so it is synced,
-  and mines, on what it took.
-- Bitcoin additionally treats a node as still syncing while its head's timestamp is more than 24 h old.
-- **Before synced: don't mine.** Mining is only on a fully validated chain. The node still serves what it has.
-- **A sync request has a deadline.** The node waits for a peer's `Headers` and `BlockTxHashes` replies
-  before it mines again, and any peer can start a sync at no cost: by claiming more work in its `Handshake`, or by
-  announcing a block with an unknown parent, which is asked about before any proof of work is checked. A peer
-  that has not answered a `GetHeaders` or a `GetBlockTxHashes` within `request_timeout` of the request is
-  disconnected, and the node mines again if no other peer is mid-sync. Each request has its own deadline, counted
-  from when it was sent. A sync can also wait with no request in flight: for the headers and pending blocks held
-  from the peer to fall under their cap (3.8). That count includes the pending blocks the peer announced, which
-  end without an event of the sync. So every tick looks at each sync again: the wait lasts at most until those
-  blocks are forgotten (4.5 step 8), and what the sync asks for next has a deadline.
+  step 3) counts as ended too, at the last header taken: the node does not accept the rest yet, so it is synced
+  on what it took.
+- **Production waits once, after a start, until the node has caught up.** It has caught up when its head is stamped
+  within `RECENT_HEAD_INTERVALS` (144) block intervals of the clock, or when a peer has completed its handshake and no
+  sync is under way. The node checks both before it handles a tick, a message from a peer, the end of a connection or a
+  mining call. From then on, until the process ends, a sync by signatures does not pause production: the node hands out
+  work on its current head, which is always validated, takes proofs for the candidates on it, and keeps them when a
+  sync begins. A block it stores then competes like any other, and the chain with the most work wins (4.6). Bitcoin's
+  wait also ends for good, once the head is less than 24 hours old, which is where the 144 intervals come from. The end
+  of the first sync ends it here too, since a network that was stopped, or whose genesis is old, has no recent head.
+  - A node with no peer produces, so that a network can start from one producer. While its head is not recent it has
+    not caught up yet, and the wait still applies when its first peer connects. A recent head seen with no peer ends
+    the wait for good all the same: the head may be old again when a peer connects, as after any later time without
+    peers, and no sync by signatures pauses production then either.
+  - A sync of an interval from proofs (8.5) pauses production at any time. A block of the node's own would move the
+    head the interval starts at, and the interval would be discarded.
+- **A sync request has a deadline.** A node is not synced while a peer owes it a `Headers` or a `BlockTxHashes` reply.
+  A sync starts when a peer claims more work in its `Handshake`, or announces a block with an unknown parent, which is
+  asked about before any proof of work is checked. A peer that has not answered a `GetHeaders` or a `GetBlockTxHashes`
+  within `request_timeout` of the request is disconnected, and the node is synced again if no other peer is mid-sync.
+  Each request has its own deadline, counted from when it was sent. A sync can also wait with no request in flight:
+  for the headers and pending blocks held from the peer to fall under their cap (3.8). That count includes the pending
+  blocks the peer announced, which end without an event of the sync. So every tick looks at each sync again: the wait
+  lasts at most until those blocks are forgotten (4.5 step 8), and what the sync asks for next has a deadline.
 
 ### 3.8 DoS: fake low-work header chains
 
@@ -2436,23 +2447,23 @@ A producer builds templates. A miner requests a **block candidate** with `create
 
 **Production starts on a mining call (a departure from the implementation design).** A node
 configured to produce builds nothing until a pool calls it: the first template or candidate
-request starts production and, when the node is synced, is answered with a template built for
-it (a node that is syncing answers with none until it is caught up, as before). Production goes on
-while calls come, and stops once none came, and no proof was handed in, for
-`IDLE_PRODUCTION_INTERVALS` (10) block intervals: the node drops its template and its
-candidates, and the next call starts it again. The implementation design has a producer build
-from startup. Bitcoin Core and Dogecoin Core build a block only for a caller of
-`getblocktemplate` or `createauxblock`, and so does this node, so that one nobody mines on spends
-no execution on templates. The candidate keeps the exact timestamp used to
-simulate its template, including the release phase. A refresh can change the template
-while a miner continues working on an earlier candidate.
+request starts production and is answered with a template built for it, or with none
+while production waits for a sync (3.7). Production goes on while calls come, and stops
+once none came, and no proof was handed in, for `IDLE_PRODUCTION_INTERVALS` (10) block
+intervals: the node drops its template and its candidates, and the next call starts it
+again. The implementation design has a producer build from startup. Bitcoin Core and
+Dogecoin Core build a block only for a caller of `getblocktemplate` or `createauxblock`,
+and so does this node, so that one nobody mines on spends no execution on templates. The
+candidate keeps the exact timestamp used to simulate its template, including the release
+phase. A refresh can change the template while a miner continues working on an earlier
+candidate.
 
 | Event | Producer action |
 |---|---|
-| First mining call, or the first after production stopped | Start producing: when synced, build at once and answer with that template. |
+| First mining call, or the first after production stopped | Start producing: build at once and answer with that template, unless production waits for a sync (3.7). |
 | No mining call for `IDLE_PRODUCTION_INTERVALS` block intervals | Stop producing: drop the template and the candidates. |
-| New head, including a fork switch (E6) | Rebuild immediately on the final head when synced and producing. |
-| Sync starts or ends (3.7) | Withdraw the template during sync and rebuild when caught up. |
+| New head, including a fork switch (E6) | Rebuild immediately on the final head when producing, also during a sync that does not pause production (3.7). |
+| A sync that pauses production starts or ends (3.7) | Withdraw the template and the candidates, and rebuild when it ends or no longer pauses production. Any other sync changes neither. |
 | Template or candidate request | Refresh before answering if the rebuild interval has elapsed or a transaction in the template has left the pool. |
 | Admission or an idle clock tick | No template refresh. |
 
@@ -2657,7 +2668,7 @@ broken invariant, answered -32603 with the amount and no value in its place
 the supply, and the bound is 2^64 units of 10^-8 STRK, about 1.8 x 10^11 STRK. Nothing in the rules caps the supply
 there; a network's parameters keep it below. `submitauxblock` takes two strings, the hash as `GetHex` writes it and the proof as hex, both read in
 either case: a hash that is not 64 hex digits is answered -8, and a proof that is not hex, or longer than 32,768
-bytes, -22, before the node is asked. Then -10 while syncing, -8 for an unknown hash, -22 for a proof that does
+bytes, -22, before the node is asked. Then -10 while a sync pauses production (3.7), -8 for an unknown hash, -22 for a proof that does
 not decode, `false` for a proof that fails, or passes and its block does not join the chain (a transaction of
 it is gone, so it is not stored, or its state validation fails, which leaves it in storage off the chain), with
 the reason logged as a warning, and `true` when the block joins the chain, as the new head: a candidate extends
@@ -2687,7 +2698,7 @@ interval has elapsed and the template's transaction list differs. The candidate
 interval runs from the time the candidate was made and defaults to 60 s (range 1 s
 to 1 hour). A candidate's timestamp stays valid as the clock advances on that head (6.3).
 
-The node refuses the call during sync, when it has no template or when the combined
+The node refuses the call while a sync pauses production (3.7), when it has no template or when the combined
 block reward and fees exceed the largest amount (4.2).
 Candidates are remembered by block hash, up to a cap (*policy*, 1,000 by default, at most
 10,000): at the cap the oldest is forgotten and the answer says so, for the caller to log a warning. The same cap
@@ -2705,7 +2716,7 @@ it is stored with that AuxPoW, and when it joins the chain it becomes the head a
 drops every candidate. A proof that does not decode or fails the check changes nothing and leaves the candidate
 held, since another proof may still complete it. The node says which of these happened, and also where a proof
 passed and made no head: a transaction of the candidate is held nowhere any more (6.5), so that no block is
-stored, or the block was stored and did not join the chain. It refuses a proof while it is syncing.
+stored, or the block was stored and did not join the chain. It refuses a proof while a sync pauses production (3.7).
 
 **In the code: the miner that calls.** The client's side of the two calls is built as a library in
 `starknet-pq-miner`, and `spq-miner --mining-rpc URL` runs it as a process that is no node, with one
@@ -3227,8 +3238,8 @@ In the code:
   signatures for the listed keys, restoring them if a dropped range left a mark.
   Entries for other keys stay in place. A reorg undoes the blocks as usual (4.6)
   and drops their ranges (8.6).
-- **One at a time.** While an interval is being synced the node is not synced (3.7), so it produces no
-  block, and a peer that claims more work meanwhile is not synced from yet: those peers are asked when the
+- **One at a time.** While an interval is being synced the node is not synced and produces no
+  block (3.7), and a peer that claims more work meanwhile is not synced from yet: those peers are asked when the
   interval ends. A peer that announces a block on headers the node does not hold is not synced from yet
   either, and is asked then too, whatever work it claimed: a sync started now would move the head the interval
   starts at, and the interval, fetched for minutes on a long chain, would be discarded at its verdict.

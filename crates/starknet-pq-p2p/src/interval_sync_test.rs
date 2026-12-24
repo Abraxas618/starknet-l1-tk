@@ -29,7 +29,9 @@ use crate::node::node_test::{
     FUNDS, NOW, TestNode, announce, balance, block_on, connect_with_work, deliver, deliver_listed,
     disconnects, funded, messages_to, node_with, pool_peer, with_producer,
 };
-use crate::node::{Action, DisconnectReason, ExtendProvenChainError, ProvenEndProof};
+use crate::node::{
+    Action, AuxProofRefusal, DisconnectReason, ExtendProvenChainError, ProvenEndProof,
+};
 use crate::proof_check::ProofCheckId;
 use crate::proven_range::ProvenRange;
 use crate::proven_ranges_reply::{ListedRanges, ProvenRangesReply};
@@ -1440,6 +1442,33 @@ fn the_verdict_of_an_interval_whose_peer_left_commits_it_if_it_verifies_and_disc
         );
         assert_eq!(syncer.proven_head().end, head, "verifies: {verifies}");
     }
+}
+
+#[test]
+fn an_interval_sync_pauses_the_production_of_a_node_that_has_caught_up() {
+    let (lister, hashes, _) = lister_proven_to_block_3();
+    let mut syncer = node_with(with_producer(funded(&FUNDED_ACCOUNTS)));
+    // A peer with no more work than the node: there is nothing to sync, so it has caught up.
+    pool_peer(&mut syncer, 5);
+    syncer.tick(NOW);
+    let candidate = syncer.candidate_for(address(50), NOW).unwrap();
+
+    let (mut syncer, asked) = meet_lister(syncer, &lister);
+    assert_eq!(kinds_sent_to_lister(&asked), vec!["GetProvenRanges"]);
+    assert!(syncer.template().is_none());
+    assert_eq!(
+        syncer.aux_proof_submitted(candidate.block_hash, &[], NOW),
+        Err(AuxProofRefusal::Syncing)
+    );
+
+    // The peer lists no interval in time: the node syncs from it by signatures, and produces.
+    syncer.tick(NOW + INTERVAL_REPLY_TIMEOUT_SECS);
+    assert_eq!(
+        kinds_sent_to_lister(&syncer.drain_actions()),
+        vec!["GetHeaders"]
+    );
+    assert!(!syncer.is_synced());
+    assert_eq!(syncer.template().unwrap().parent_hash, hashes[0]);
 }
 
 #[test]

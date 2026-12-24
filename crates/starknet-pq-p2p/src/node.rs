@@ -420,7 +420,8 @@ enum NotStored {
 /// ([`Node::aux_proof_submitted`], design §6.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuxProofRefusal {
-    /// The node is syncing: it takes no proof until it produces again.
+    /// Production waits for a sync (design §3.7): the node takes no proof until it produces
+    /// again.
     Syncing,
     /// The hash is of no candidate this producer holds on the current head: it never made
     /// one, forgot it at the cap, or dropped it when the head changed.
@@ -478,9 +479,9 @@ impl AddressCandidate {
 /// Why a reward address gets no candidate ([`Node::candidate_for`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CandidateRefusal {
-    /// The node has no block to offer: it is not a producer, is syncing, or block production
-    /// is stopped, as while a block on the head would be stamped further ahead of the clock
-    /// than nodes accept.
+    /// The node has no block to offer: it is not a producer, production waits for a sync
+    /// (design §3.7), or it is stopped, as while a block on the head would be stamped further
+    /// ahead of the clock than nodes accept.
     NoTemplate,
     /// The block reward and the fees of the template's transactions pass
     /// `u128::MAX` together: applying a block of the template would fail (design §4.2).
@@ -558,6 +559,10 @@ pub const OWN_BLOCKS_REMEMBERED: usize = 1_024;
 /// for a caller.
 pub const IDLE_PRODUCTION_INTERVALS: u64 = 10;
 
+/// How many block intervals behind the clock the head may be stamped for the node to count as
+/// caught up with the network (design §3.7): as many as Bitcoin's 24 hours hold.
+pub const RECENT_HEAD_INTERVALS: u64 = 144;
+
 /// The production of a node a pool has called within [`IDLE_PRODUCTION_INTERVALS`] block
 /// intervals ([`Node::request_template`]); a node nobody calls has none.
 #[derive(Debug)]
@@ -570,8 +575,8 @@ struct ProducerState {
     template: Option<Arc<SharedTemplate>>,
     /// Shared contents of the last template, retained during pauses.
     last_shared: Option<Arc<SharedTemplate>>,
-    /// The last block worked out for a template, kept across a pause of block production (a
-    /// sync): the same head, the same selection and the same timestamp need the same block,
+    /// The last block worked out for a template, kept across a pause of block production: the
+    /// same head, the same selection and the same timestamp need the same block,
     /// and it is not executed again (`ACCOUNT_TX_DESIGN.md`, 4.5). None of the state is kept.
     /// Dropped with the rest when production stops for want of mining calls.
     built_block: Option<BuiltBlock>,
@@ -694,6 +699,9 @@ pub struct Node<S, R> {
     /// until its answer comes: a reply names no request, so the answer to a second request
     /// could not be told from the late answer to the first.
     proven_ranges_unanswered: HashMap<PeerId, ProvenChainPart>,
+    /// Whether the node has caught up with the network since it started (design §3.7). Once
+    /// set it stays set, and no sync by signatures pauses production.
+    has_caught_up: bool,
     /// The interval the node is syncing from proofs, if it is (design §8.5): one at a time.
     interval_sync: Option<IntervalSync>,
     /// The syncs of an interval started at the head, and the peers that declined one there
@@ -804,6 +812,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             proven_ranges_asked_at: HashMap::new(),
             proven_ranges_asked_at_ip: HashMap::new(),
             proven_ranges_unanswered: HashMap::new(),
+            has_caught_up: false,
             interval_sync: None,
             interval_attempts: IntervalAttempts::at(genesis.0),
             replaced_signatures_to: genesis,
@@ -1006,7 +1015,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.scores.refused(now)
     }
 
-    /// Whether no peer is mid-sync (design §3.7): the node produces blocks only then.
+    /// Whether no sync with a peer is under way (design §3.7). A producer that has caught up
+    /// once goes on producing during a sync by signatures.
     pub fn is_synced(&self) -> bool {
         self.interval_sync.is_none() && self.peers.values().all(|peer| !peer.is_syncing())
     }
@@ -1063,11 +1073,13 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// The transport lost the peer.
     pub fn peer_disconnected(&mut self, peer: PeerId, now: u64) {
+        self.update_caught_up(now);
         self.remove_peer(peer, now);
     }
 
     /// The transport found `peer` at fault: disconnect it for `reason`.
     pub fn peer_faulted(&mut self, peer: PeerId, reason: DisconnectReason, now: u64) {
+        self.update_caught_up(now);
         if self.peers.contains_key(&peer) {
             self.disconnect(peer, reason, now);
         }
@@ -1075,6 +1087,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// A message arrived from `peer`.
     pub fn handle_message(&mut self, peer: PeerId, message: Message, now: u64) {
+        self.update_caught_up(now);
         if !self.peers.contains_key(&peer) {
             return;
         }
@@ -1125,13 +1138,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     }
 
     /// Runs timeouts, pool expiry, the halving of scores, sync maintenance and the stop of
-    /// production nobody asks for.
+    /// production nobody asks for, and notes when the node has caught up.
     pub fn tick(&mut self, now: u64) {
         self.halve_scores(now);
         self.stop_idle_production(now);
+        self.update_caught_up(now);
         self.handle_held_announces(now);
 
-        // A peer that owes a sync reply keeps the node from producing blocks (design §3.7), so it is
+        // A peer that owes a sync reply keeps the node from being synced (design §3.7), so it is
         // given up on, in the order of the peer IDs.
         let mut overdue_peers: Vec<PeerId> = self
             .peers
@@ -1488,8 +1502,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.resume_production(now);
     }
 
+    /// Builds a template if the node has none and may produce again.
     fn resume_production(&mut self, now: u64) {
-        if self.producer.is_some() && self.template().is_none() && self.is_synced() {
+        if self.template().is_none() {
             self.rebuild_template(now, false);
         }
     }

@@ -271,9 +271,12 @@ curl -s --user "$(cat "$DATA_DIR/.cookie")" http://127.0.0.1:9550/ \
 | `getnetworkinfo()` | `version`, `subversion`, `protocolversion`, `connections`, `connections_in` and `connections_out`. Counts include handshakes in progress. `version` is `10000 × major + 100 × minor + patch`. |
 | `help([command])` | Usage for one command or a list of methods. An unknown command returns help text. |
 
-When the node is synced and the head is stable, `createauxblock` refreshes the template
+While the head is stable, `createauxblock` refreshes the template
 on request after one second, or sooner if a selected transaction leaves the pool.
 Even after a refresh, the same payout address can receive its previous candidate.
+
+After a start both calls answer -10 while the first sync is under way, unless the head is
+recent (within 144 block intervals of the clock). Later only a sync from proofs does so.
 
 `createauxblock` returns numeric `chainid` (39 on every network), numeric `height`, `bits` (eight hex digits),
 `hash` and `previousblockhash` (reversed bytes, unprefixed hex), and the full
@@ -290,7 +293,7 @@ the candidate. Supply `auxpow` as unprefixed hex of a serialized `CAuxPow`, at m
 | -1, -3 | Wrong parameter count or type, respectively |
 | -5 | Invalid payout address |
 | -8 | Candidate hash is malformed (expected 64 hex digits) or unknown to this node |
-| -10 | No candidate available or node syncing |
+| -10 | No candidate available, or block production waits for a sync |
 | -22 | Invalid proof encoding or size |
 | -32601, -32603 | Unknown method or internal failure, respectively |
 

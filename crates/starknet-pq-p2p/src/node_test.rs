@@ -3794,10 +3794,8 @@ fn test_rebuilding_templates_reads_pooled_transactions_from_memory() {
         NOW,
     )
     .unwrap();
-    node.drain_actions();
-    let peer = pool_peer(&mut node, 1);
-    deliver(&mut node, peer, &transaction(1, 0, 2, 2, 100));
-    deliver(&mut node, peer, &transaction(2, 0, 3, 1, 100));
+    node.submit_transaction(transaction(1, 0, 2, 2, 100), NOW);
+    node.submit_transaction(transaction(2, 0, 3, 1, 100), NOW);
     let built = node.request_template(NOW + 1).unwrap().clone();
     node.drain_actions();
     assert_eq!(built.tx_list.len(), 2);
@@ -3814,7 +3812,8 @@ fn test_rebuilding_templates_reads_pooled_transactions_from_memory() {
 
     assert_eq!(node.request_template(NOW + 2), at(NOW + 2).as_ref());
 
-    // Mining resumes on the same head at a later timestamp, so execute again.
+    // The first sync pauses production, which resumes on the same head at a later timestamp,
+    // so execute again.
     let timeout = node.config().request_timeout_secs;
     connect_with_work(&mut node, 9, true, Work::from(u128::MAX));
     assert!(node.template().is_none());
@@ -3824,7 +3823,7 @@ fn test_rebuilding_templates_reads_pooled_transactions_from_memory() {
 
     // Another transaction changes the selection.
     let third = transaction(3, 0, 4, 1, 100);
-    deliver(&mut node, peer, &third);
+    node.submit_transaction(third.clone(), NOW);
     let num_tx_reads = node.storage().num_tx_reads.get();
     let rebuilt = node.request_template(NOW + 41 + timeout).unwrap();
     assert_eq!(rebuilt.tx_list.len(), 3);
@@ -5703,7 +5702,7 @@ fn a_peer_that_never_answers_a_header_request_is_dropped_and_mining_resumes() {
 }
 
 #[test]
-fn a_silent_peer_after_a_block_with_an_unknown_parent_is_dropped_and_mining_resumes() {
+fn a_silent_peer_after_a_block_with_an_unknown_parent_is_dropped_and_mining_goes_on() {
     let mut node = node_with(with_producer(funded(&[(1, FUNDS)])));
     // A pool calls: the node builds templates until no call comes for a while.
     node.request_template(NOW);
@@ -5711,9 +5710,11 @@ fn a_silent_peer_after_a_block_with_an_unknown_parent_is_dropped_and_mining_resu
     let peer = pool_peer(&mut node, 1);
     node.tick(NOW);
     node.drain_actions();
-    assert!(node.template().is_some());
+    let template = node.template().cloned();
+    assert!(template.is_some());
 
-    // The parent is unknown, so no proof of work was checked: any peer can send this.
+    // The parent is unknown: the node asks for the headers before it. It has caught up, so it
+    // keeps its template.
     let orphan = block_on(BlockHash::from([9; 32]), &[], 1);
     let actions = announce(&mut node, peer, &orphan);
     assert_eq!(
@@ -5724,7 +5725,7 @@ fn a_silent_peer_after_a_block_with_an_unknown_parent_is_dropped_and_mining_resu
         })]
     );
     assert!(!node.is_synced());
-    assert!(node.template().is_none());
+    assert_eq!(node.template(), template.as_ref());
 
     node.tick(NOW + timeout - 1);
     assert_eq!(disconnects(&node.drain_actions()), vec![]);
@@ -5734,7 +5735,7 @@ fn a_silent_peer_after_a_block_with_an_unknown_parent_is_dropped_and_mining_resu
         vec![(peer, DisconnectReason::SyncRequestTimedOut)]
     );
     assert!(node.is_synced());
-    assert!(node.template().is_some());
+    assert_eq!(node.template(), template.as_ref());
 }
 
 #[test]
@@ -6499,7 +6500,6 @@ fn a_new_node_syncs_headers_then_hash_lists_then_transactions() {
     let mut node = node_with(with_producer(funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)])));
     // A pool calls: the node builds templates until no call comes for a while.
     node.request_template(NOW);
-    let bystander = pool_peer(&mut node, 2);
     let genesis = node.head().hash;
     let (blocks, first_tx, third_tx) = three_blocks(genesis);
     let headers: Vec<HeaderWithAuxPow> = blocks
@@ -6520,6 +6520,7 @@ fn a_new_node_syncs_headers_then_hash_lists_then_transactions() {
     );
     assert!(node.template().is_none());
     assert!(!node.is_synced());
+    let bystander = pool_peer(&mut node, 2);
 
     // A full page (three headers): the next page is asked for, and the hash lists of this one.
     node.handle_message(source, Message::Headers(headers), NOW);
@@ -9173,15 +9174,22 @@ fn a_proof_for_an_outstanding_candidate_survives_pool_expiry() {
     assert_eq!(node.storage().tx(hash), Some(cheap));
 }
 
-#[test]
-fn candidates_and_proofs_are_refused_from_the_moment_a_sync_starts() {
-    let mut node = node_with(with_producer(config()));
-    let peer = pool_peer(&mut node, 1);
-    let genesis = node.head().hash;
-    let candidate = node.candidate_for(address(50), NOW).unwrap();
-    // A block on a parent the node does not hold starts a header sync with its announcer.
+/// `peer` announces a block on a parent the node does not hold, which starts a header sync
+/// with it.
+fn start_header_sync(node: &mut TestNode, peer: PeerId) {
     let orphan = block_on(BlockHash::from([9; 32]), &[], 1);
-    announce(&mut node, peer, &orphan);
+    announce(node, peer, &orphan);
+    assert!(!node.is_synced());
+}
+
+#[test]
+fn candidates_and_proofs_are_refused_from_the_moment_the_first_sync_starts() {
+    let mut node = node_with(with_producer(config()));
+    let genesis = node.head().hash;
+    // With no peer the node produces, and has caught up with no one yet.
+    node.tick(NOW);
+    let candidate = node.candidate_for(address(50), NOW).unwrap();
+    connect_with_work(&mut node, 1, true, Work::from(8));
     assert!(!node.is_synced());
     assert_eq!(
         node.candidate_for(address(50), NOW),
@@ -9198,6 +9206,191 @@ fn candidates_and_proofs_are_refused_from_the_moment_a_sync_starts() {
     );
     assert_eq!(node.head().hash, genesis);
     assert_eq!(node.storage().aux_pow(candidate.block_hash), None);
+}
+
+/// The greatest age, in seconds, of a head a node of [`config`] takes for recent (design §3.7).
+fn recent_head_secs() -> u64 {
+    RECENT_HEAD_INTERVALS * config().block_interval_secs
+}
+
+/// A producer whose head, the genesis block, is stamped `head_age_secs` before [`NOW`].
+fn producer_on_head_aged(head_age_secs: u64) -> TestNode {
+    let mut config = with_producer(config());
+    config.genesis.timestamp = NOW - head_age_secs;
+    node_with(config)
+}
+
+/// Has `node`, a producer with no peer, complete its first sync, with a peer it returns, on a
+/// head too old to end the wait of production by itself.
+fn complete_first_sync(node: &mut TestNode) -> PeerId {
+    let peer = PeerId(1);
+    let mut block = block_on(node.head().hash, &[], 1);
+    block.header.timestamp = config().genesis.timestamp + 1;
+    let block = mined_again(block);
+    connect_with_work(node, peer.0, true, Work::from(4));
+    announce(node, peer, &block);
+    assert_eq!(node.head().hash, block.hash());
+    assert_eq!(
+        node.candidate_for(address(50), NOW),
+        Err(CandidateRefusal::NoTemplate)
+    );
+    // The peer has no header past the head, which holds the work it claimed.
+    node.handle_message(peer, Message::Headers(vec![]), NOW);
+    assert_eq!(disconnects(&node.drain_actions()), vec![]);
+    assert!(node.is_synced());
+    peer
+}
+
+#[test]
+fn production_starts_when_the_first_sync_ends_and_goes_on_during_the_next() {
+    let mut node = node_with(with_producer(config()));
+    let peer = complete_first_sync(&mut node);
+    assert!(node.template().is_some());
+    let candidate = node.candidate_for(address(50), NOW).unwrap();
+
+    start_header_sync(&mut node, peer);
+    assert_eq!(node.candidate_for(address(50), NOW), Ok(candidate));
+    node.candidate_for(address(51), NOW).unwrap();
+    assert_eq!(
+        node.aux_proof_submitted(candidate.block_hash, &proof_of(&candidate), NOW),
+        Ok(candidate.block_hash)
+    );
+    assert_eq!(node.head().hash, candidate.block_hash);
+    assert!(!node.is_synced());
+}
+
+#[test]
+fn a_first_sync_completed_before_its_only_peer_went_ends_the_wait() {
+    for is_faulted in [false, true] {
+        let mut node = node_with(with_producer(config()));
+        let peer = complete_first_sync(&mut node);
+        if is_faulted {
+            node.peer_faulted(peer, DisconnectReason::DuplicateHandshake, NOW);
+        } else {
+            node.peer_disconnected(peer, NOW);
+        }
+        connect_with_work(&mut node, 2, true, Work::from(8));
+        assert!(!node.is_synced());
+        assert!(
+            node.request_template(NOW).is_some(),
+            "faulted: {is_faulted}"
+        );
+    }
+}
+
+#[test]
+fn a_first_sync_that_ends_with_its_peer_ends_the_wait_if_another_peer_is_connected() {
+    let mut node = node_with(with_producer(config()));
+    connect_with_work(&mut node, 1, true, Work::from(8));
+    let other_peer = pool_peer(&mut node, 2);
+    assert!(node.request_template(NOW).is_none());
+
+    node.peer_disconnected(PeerId(1), NOW);
+    start_header_sync(&mut node, other_peer);
+    assert!(node.request_template(NOW).is_some());
+}
+
+#[test]
+fn a_recent_head_seen_with_no_peer_ends_the_wait_even_if_it_is_old_when_one_connects() {
+    let mut node = producer_on_head_aged(recent_head_secs() + 1);
+    node.tick(NOW - 1);
+    connect_with_work(&mut node, 1, true, Work::from(8));
+    assert!(!node.is_synced());
+    let candidate = node.candidate_for(address(50), NOW).unwrap();
+    assert_eq!(candidate.header.parent_hash, node.head().hash);
+}
+
+#[test]
+fn a_node_that_caught_up_before_its_first_mining_call_answers_it_during_a_sync() {
+    let mut node = node_with(with_producer(config()));
+    let peer = pool_peer(&mut node, 1);
+    start_header_sync(&mut node, peer);
+    let candidate = node.candidate_for(address(50), NOW).unwrap();
+    assert_eq!(candidate.header.parent_hash, node.head().hash);
+}
+
+#[test]
+fn the_first_sync_pauses_production_only_on_a_head_older_than_the_recent_bound() {
+    for (head_age_secs, produces) in [(recent_head_secs(), true), (recent_head_secs() + 1, false)] {
+        let mut node = producer_on_head_aged(head_age_secs);
+        connect_with_work(&mut node, 1, true, Work::from(8));
+        assert!(!node.is_synced());
+        assert_eq!(
+            node.request_template(NOW).is_some(),
+            produces,
+            "a head stamped {head_age_secs} seconds ago"
+        );
+    }
+}
+
+#[test]
+fn a_mining_call_during_the_first_sync_resumes_production_once_the_head_is_recent() {
+    for is_proof in [false, true] {
+        let mut node = producer_on_head_aged(recent_head_secs() + 1);
+        node.request_template(NOW);
+        connect_with_work(&mut node, 1, true, Work::from(u128::MAX));
+        let other_peer = pool_peer(&mut node, 2);
+        assert!(node.template().is_none());
+
+        let block = block_on(node.head().hash, &[], 1);
+        let head_timestamp = block.header.timestamp;
+        let head = announce_as_head(&mut node, other_peer, block);
+        if is_proof {
+            assert_eq!(
+                node.aux_proof_submitted(head, &[], head_timestamp),
+                Err(AuxProofRefusal::UnknownCandidate)
+            );
+        } else {
+            node.request_template(head_timestamp);
+        }
+        assert_eq!(node.template().unwrap().parent_hash, head);
+        assert!(!node.is_synced());
+    }
+}
+
+#[test]
+fn a_first_peer_with_more_work_leaves_the_candidates_on_a_recent_head() {
+    let mut node = producer_on_head_aged(recent_head_secs());
+    let candidate = node.candidate_for(address(50), NOW).unwrap();
+    connect_with_work(&mut node, 1, true, Work::from(8));
+    assert!(!node.is_synced());
+    assert_eq!(
+        node.aux_proof_submitted(candidate.block_hash, &proof_of(&candidate), NOW),
+        Ok(candidate.block_hash)
+    );
+}
+
+#[test]
+fn a_head_that_became_recent_since_the_last_event_keeps_its_candidates_when_a_sync_starts() {
+    let mut node = producer_on_head_aged(recent_head_secs() + 1);
+    let first_candidate = node.candidate_for(address(50), NOW).unwrap();
+    // The node stores its own block, with no tick before a peer with more work connects.
+    node.aux_proof_submitted(first_candidate.block_hash, &proof_of(&first_candidate), NOW)
+        .unwrap();
+    let template = node.template().cloned();
+    assert!(template.is_some());
+    connect_with_work(&mut node, 1, true, Work::from(u128::MAX));
+    assert!(!node.is_synced());
+    assert_eq!(node.template(), template.as_ref());
+}
+
+#[test]
+fn a_proof_for_a_candidate_on_an_earlier_head_is_refused_as_unknown_during_a_sync() {
+    let mut node = node_with(with_producer(config()));
+    let (syncing_peer, other_peer) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let candidate = node.candidate_for(address(50), NOW).unwrap();
+    start_header_sync(&mut node, syncing_peer);
+    let block = block_on(node.head().hash, &[], 2);
+    let head = announce_as_head(&mut node, other_peer, block);
+    assert!(!node.is_synced());
+
+    assert_eq!(
+        node.aux_proof_submitted(candidate.block_hash, &proof_of(&candidate), NOW + 2),
+        Err(AuxProofRefusal::UnknownCandidate)
+    );
+    assert_eq!(node.head().hash, head);
+    let next_candidate = node.candidate_for(address(50), NOW + 2).unwrap();
+    assert_eq!(next_candidate.header.parent_hash, head);
 }
 
 /// How long after its last mining call a node of [`config`] stops producing.

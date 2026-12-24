@@ -11,8 +11,8 @@ pub const TYPE_ERROR: i32 = -3;
 pub const INVALID_ADDRESS: i32 = -5;
 /// The hash is malformed, or of no candidate the producer holds (`RPC_INVALID_PARAMETER`).
 pub const UNKNOWN_BLOCK: i32 = -8;
-/// `createauxblock`: the node has no candidate, since it is syncing, produces no blocks, or
-/// its block production is stopped. `submitauxblock`: the node is syncing
+/// `createauxblock`: the node has no candidate, since its block production waits for a sync
+/// or is stopped, or it produces no blocks. `submitauxblock`: production waits for a sync
 /// (`RPC_CLIENT_IN_INITIAL_DOWNLOAD`).
 pub const NO_WORK: i32 = -10;
 /// The proof is not hex, or not one proof as pool software serializes it

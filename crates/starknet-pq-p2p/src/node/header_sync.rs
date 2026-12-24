@@ -49,8 +49,8 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 stop_hash: None,
             }),
         );
-        // Pause mining as soon as header sync begins (design §3.7).
-        if self.template().is_some() {
+        // A sync that begins before the node has caught up pauses production (design §3.7).
+        if self.template().is_some() && !self.may_produce() {
             self.rebuild_template(now, false);
         }
     }
@@ -496,7 +496,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             if self.is_synced() {
                 self.announce_head_once();
             }
-            self.rebuild_template(now, true);
+            self.resume_production(now);
         }
     }
 }
