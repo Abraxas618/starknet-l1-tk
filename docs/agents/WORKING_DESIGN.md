@@ -692,17 +692,17 @@ for that exact address. A different source port leaves the configured endpoint a
 the inbound connection closes, the manager retries its address if still configured, after
 the static retry interval (five seconds by default) and any ban.
 
-**Open: priority between messages.** A message waits for everything queued to the peer before it; no kind goes ahead
-of another. Bitcoin Core and the execution layer of Ethereum do the same on their one connection. The alternative is
-to cut messages into small frames in two classes and write the control frames first, which needs
-`TCP_NOTSENT_LOWAT` to have any effect. Measured on a model of a bottleneck link kept full of 1 MiB replies to the
-same peer (real TCP sockets, 10 ms one way, a 256 KiB first-in first-out queue, no packet loss), the median delay of
-a block announcement was 33.5 ms at 100 Mbit/s and 239 ms at 10 Mbit/s with 16 KiB frames and priority, against
-194 ms and 1,803 ms with whole messages, no priority and default kernel buffers, and 12.8 ms with no load. What is
-built, whole messages with the kernel limit and the 1 MiB limit, is not measured; by the arithmetic above an
-announcement waits for up to about a megabyte. The wait is a metric, `spq_message_send_wait_seconds`
-(`docs/DEVNET.md`): if it shows `BlockAnnounce` waiting on a stressed network, add
-the priority.
+**Open: priority between messages.** A message waits for everything queued to the peer before it; no kind goes ahead of
+another. Bitcoin Core and the execution layer of Ethereum do the same on their one connection. So a block announcement
+can wait for 1 MiB, one whole reply and the node's own messages queued before it ("Writing"). With a reply of 1 MiB, the
+first two alone take about 170 ms at 100 Mbit/s and 1.7 s at 10 Mbit/s. The waits on a stressed network are not measured
+yet; the metric `spq_message_send_wait_seconds` (`docs/DEVNET.md`) counts them. If half or more of the `BlockAnnounce`
+waits there pass 100 ms, give block announcements a queue of their own, which the writer empties first: one then waits
+for the message being written, not for the queue, and the wire format does not change. Cutting messages into small
+frames and writing the control frames first would shorten the wait further, but changes the wire format. Measured on a
+model of a bottleneck link kept full of 1 MiB replies to the same peer (real TCP sockets, 10 ms one way, a 256 KiB
+first-in first-out queue, no packet loss), the median delay of a block announcement was 33.5 ms at 100 Mbit/s and 239 ms
+at 10 Mbit/s with 16 KiB frames and priority, against 12.8 ms with no load.
 
 ### 1.5 Address gossip: `GetAddr` and `Addr`
 
