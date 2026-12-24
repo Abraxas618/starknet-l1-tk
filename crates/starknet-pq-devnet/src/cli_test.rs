@@ -322,6 +322,8 @@ fn every_flag_applies() {
         "60",
         "--data-dir",
         "/var/lib/spq/producer-3",
+        "--storage-engine",
+        "rocksdb",
         "--metrics-listen",
         "0.0.0.0:9100",
         "--api-listen",
@@ -357,6 +359,7 @@ fn every_flag_applies() {
             relay_txs: true,
             produce_blocks: true,
             data_dir: Some("/var/lib/spq/producer-3".into()),
+            storage_engine: StorageEngine::RocksDb,
             metrics_listen: Some(addr("0.0.0.0:9100")),
             api_listen: Some(addr("127.0.0.1:9545")),
             // With a data directory, the mining calls on localhost, behind its cookie file.
@@ -633,6 +636,44 @@ fn the_scheme_is_named_as_the_ledger_names_it() {
         error.to_string(),
         "unknown signature scheme `rsa`; the schemes: SLH-DSA-SHA2-128s SLH-BLAKE2s-128s \
          SLH-BLAKE2s-128f SLH-DSA-SHA2-128f"
+    );
+}
+
+#[test]
+fn the_storage_engine_is_redb_unless_named_and_needs_a_data_directory() {
+    for process in ["run", "non-producer"] {
+        let engine = |args: &[&str]| match parse(&[&[process], args].concat()) {
+            Ok(Command::Run(config)) => Ok(config.storage_engine),
+            Ok(Command::Help) => panic!("no help was asked for"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(engine(&[]), Ok(StorageEngine::Redb));
+        assert_eq!(engine(&["--data-dir", "/data"]), Ok(StorageEngine::Redb));
+        for (name, expected) in [
+            ("redb", StorageEngine::Redb),
+            ("rocksdb", StorageEngine::RocksDb),
+        ] {
+            // In either order.
+            let [flag, value] = ["--storage-engine", name];
+            assert_eq!(engine(&["--data-dir", "/data", flag, value]), Ok(expected));
+            assert_eq!(engine(&[flag, value, "--data-dir", "/data"]), Ok(expected));
+            assert_eq!(
+                engine(&[flag, value]),
+                Err(CliError::StorageEngineWithoutDataDir)
+            );
+        }
+        assert_eq!(
+            engine(&["--data-dir", "/data", "--storage-engine", "RocksDB"]),
+            Err(CliError::UnknownStorageEngine("RocksDB".to_string()))
+        );
+    }
+    assert_eq!(
+        CliError::StorageEngineWithoutDataDir.to_string(),
+        "`--storage-engine` needs `--data-dir`: without one the chain is in memory"
+    );
+    assert_eq!(
+        CliError::UnknownStorageEngine("sqlite".to_string()).to_string(),
+        "unknown storage engine `sqlite`; the engines: redb rocksdb"
     );
 }
 

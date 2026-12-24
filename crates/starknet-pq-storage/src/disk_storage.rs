@@ -11,6 +11,7 @@ use starknet_pq_p2p::hash::{BlockHash, TxHash};
 use starknet_pq_p2p::storage::Storage;
 use tracing::error;
 
+use crate::storage_engine::StorageEngine;
 use crate::table_names::TXS;
 use crate::table_rows::decode_proven_mark;
 
@@ -23,6 +24,8 @@ pub(crate) const TRANSFER_STATUS_KEY_BYTES: usize = 2 * DIGEST_BYTES;
 
 /// A [`Storage`] whose tables are on disk.
 pub trait DiskStorage: Storage + Sized {
+    const ENGINE: StorageEngine;
+
     /// Why a database could not be opened.
     type OpenError: Error;
 
@@ -109,3 +112,7 @@ pub(crate) fn decoded<T, E: From<DecodeError> + fmt::Display>(
 #[cfg(test)]
 #[path = "disk_storage_test_support.rs"]
 pub(crate) mod disk_storage_test_support;
+
+#[cfg(test)]
+#[path = "disk_storage_test.rs"]
+mod disk_storage_test;

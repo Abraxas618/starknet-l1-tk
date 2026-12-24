@@ -114,8 +114,9 @@ pub struct MetricsSnapshot {
     pub scheme_verifications: [SchemeVerification; SignatureScheme::ALL.len()],
     /// The authorization proofs verified for the node, and the time that took.
     pub proof_checks: ProofCheckCounts,
-    /// Size of the database file; `None` for a process that keeps its chain in memory, or if
-    /// the file could not be read.
+    /// Size of the database on disk: of the redb file, or of all files of the RocksDB directory,
+    /// its logs included. `None` for a process that keeps its chain in memory, or if a file
+    /// could not be read.
     pub storage_file_bytes: Option<u64>,
 }
 
@@ -741,7 +742,7 @@ pub fn render(info: &ProcessInfo, snapshot: &MetricsSnapshot) -> String {
     if let Some(storage_file_bytes) = snapshot.storage_file_bytes {
         out.gauge(
             "spq_storage_file_bytes",
-            "Size of the database file.",
+            "Size of the database on disk, with its logs.",
             storage_file_bytes,
         );
     }

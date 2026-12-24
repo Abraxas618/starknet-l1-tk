@@ -71,6 +71,7 @@ fn config(peers: Vec<SocketAddr>, producer_dir: Option<PathBuf>) -> DevnetConfig
             target_name: TargetName::default(),
         }),
         data_dir: producer_dir,
+        storage_engine: Default::default(),
         metrics_listen: None,
         api_listen: None,
         verbose: false,

@@ -4,9 +4,10 @@
 use tempfile::TempDir;
 
 use super::DiskStorage;
+use crate::table_names::TABLES;
 
 /// The rows of one table, as key and value bytes, in the order of the keys. Numbers are
-/// big-endian.
+/// big-endian, so that the rows of two engines compare.
 pub(crate) type TableRows = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// A storage whose tables a test can reach directly.
@@ -18,13 +19,18 @@ pub(crate) trait TestStorage: DiskStorage {
     fn remove_row(&mut self, table: &str, key: &[u8]);
 }
 
-/// The storage in `directory`, created if it is not there.
-pub(crate) fn open<S: TestStorage>(directory: &TempDir) -> S {
-    S::open(directory.path().join("chain.redb")).unwrap()
+/// The rows of every table.
+pub(crate) fn every_row(storage: &impl TestStorage) -> [(&'static str, TableRows); TABLES.len()] {
+    TABLES.map(|table| (table, storage.table_rows(table)))
 }
 
-/// Runs each named test, a function generic over its [`TestStorage`], on every engine: as
-/// `on_redb::<test>`.
+/// The storage in `directory`, created if it is not there.
+pub(crate) fn open<S: TestStorage>(directory: &TempDir) -> S {
+    S::open(directory.path().join(S::ENGINE.database_name())).unwrap()
+}
+
+/// Runs each named test, a function generic over its [`TestStorage`], once per engine: as
+/// `on_redb::<test>` and as `on_rocksdb::<test>`.
 macro_rules! on_every_engine {
     ($($(#[$attribute:meta])* $test:ident,)*) => {
         mod on_redb {
@@ -33,6 +39,15 @@ macro_rules! on_every_engine {
                 $(#[$attribute])*
                 fn $test() {
                     super::$test::<crate::redb_storage::RedbStorage>();
+                }
+            )*
+        }
+        mod on_rocksdb {
+            $(
+                #[test]
+                $(#[$attribute])*
+                fn $test() {
+                    super::$test::<crate::rocks_storage::RocksStorage>();
                 }
             )*
         }

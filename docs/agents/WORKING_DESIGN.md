@@ -440,8 +440,8 @@ the active policy to cancel queued payments and exercises delayed payments that 
 funded at release.
 
 *Implementation status:* the crates (`starknet-pq-p2p`, `-net`, `-producer`, `-miner`, `-devnet`) implement this design, with
-real signatures, on storage in memory or on disk (`starknet-pq-storage`: a redb database file; a production network
-may want another engine, for example RocksDB). A wallet (the transaction simulator's, in `starknet-pq-tx-simulator`) is a non-pool peer that runs its own
+real signatures, on storage in memory or on disk (`starknet-pq-storage`: a redb database file, or a RocksDB directory
+with `--storage-engine rocksdb`). A wallet (the transaction simulator's, in `starknet-pq-tx-simulator`) is a non-pool peer that runs its own
 node for the state and announces its transaction again until a block includes it. A wallet that runs no node
 asks one over a JSON-RPC API outside the peer protocol (`starknet-pq-api`, on `spq-devnet` with `--api-listen`):
 an account's record at the head, the head, a block (decoded, and when asked the
@@ -1949,13 +1949,17 @@ Principles:
 
 ### 5.1 DB tables (on disk)
 
-A key-value store with one table (column family) per row below. Writes of one event go in a single atomic write batch.
+A key-value store with one table (column family) per row below. Writes of one event go in a single atomic write:
+after a crash it is there whole or not at all, and no write is there without those before it. The write is one
+transaction in redb and one batch in RocksDB, synced before the node goes on, except that on redb a write of peer
+scores alone is left unsynced.
 
 Pool membership and pending blocks stay in memory. Every list entry in a stored
 block has both a body and an entry for its signer keys, even after a crash.
 A missing row breaks this invariant. The RPC service logs an error if a
-body is missing and preserves its slot in the response. A database with 32-byte `txs` keys fails
-the table type check at open and requires a fresh data directory.
+body is missing and preserves its slot in the response. A redb file with 32-byte `txs` keys fails
+the table type check at open and requires a fresh data directory. RocksDB has no such check: there
+the format marker alone tells one layout from another.
 
 | Table | Key → value | Contents | Written on |
 |---|---|---|---|
@@ -3360,8 +3364,8 @@ can replace signatures covered by its proven chain (8.4, 8.5).
 - A node syncing by signatures (section 3) receives `NotFound` for a proven
   entry and asks the block's other announcers, if any. A node without a
   verifier needs a peer that kept the signatures (8.11).
-- On disk the signatures' pages are reused by the rows written after them; the database file does not
-  shrink.
+- On redb the signatures' pages are reused by the rows written after them, and the database file does not
+  shrink. RocksDB gives their space back as it merges its files.
 
 **Dropping old checkpoints** (`NodeConfig::checkpoint_cap`, `spq-devnet --keep-checkpoints N|all`). A node
 may keep the proofs of its last N checkpoints only, N at least 2, and a devnet node keeps its last 5 unless
@@ -3395,7 +3399,8 @@ per interval, without end.
   (`NodeConfig::checkpoint_cap`); `spq-devnet` sets 5 on a node with a verifier, and `--keep-checkpoints`
   takes another number, or `all` for no cap. `spq-prover prove` takes the flag for its node, with the same
   default: a prover resumes from its node's last checkpoint (8.6), which a cap never takes.
-- On disk the proofs' pages are reused by the rows written after them; the database file does not shrink.
+- On redb the proofs' pages are reused by the rows written after them, and the database file does not shrink.
+  RocksDB gives their space back as it merges its files.
 
 **Bodies.**
 

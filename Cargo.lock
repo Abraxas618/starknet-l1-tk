@@ -3077,6 +3077,7 @@ dependencies = [
  "starknet-pq-pow",
  "starknet-pq-producer",
  "starknet-pq-proof-verifier",
+ "starknet-pq-storage",
  "tempfile",
  "tokio",
  "tracing",

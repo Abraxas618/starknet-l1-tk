@@ -20,9 +20,7 @@ use starknet_pq_api::mining_credential::MiningAuth;
 use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEVNET_PARAMS, reward_address,
 };
-use starknet_pq_devnet::devnet_producer::{
-    DevnetConfig, DevnetProducer, STORAGE_FILE_NAME, launch,
-};
+use starknet_pq_devnet::devnet_producer::{DevnetConfig, DevnetProducer, launch};
 use starknet_pq_devnet::testnet_preset::NetworkChoice;
 use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_ledger_core::{DecodeError, Encode as _, decode_exact};
@@ -34,6 +32,7 @@ use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{ChainId, Height};
 use starknet_pq_pow::aux_pow::{AUX_POW_CHAIN_ID, AuxPow};
+use starknet_pq_storage::storage_engine::StorageEngine;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 
@@ -62,6 +61,7 @@ fn config(peers: Vec<SocketAddr>, produce_blocks: bool, data_dir: &Path) -> Devn
         status_interval: Duration::from_secs(1),
         run_for: None,
         data_dir: Some(data_dir.to_path_buf()),
+        storage_engine: StorageEngine::Redb,
         metrics_listen: None,
         api_listen: None,
         mining_rpc: None,
@@ -140,7 +140,7 @@ async fn stored_aux_pow_bytes(node: &DevnetProducer, block_hash: BlockHash, what
 /// table is the storage crate's, by its name and key.
 fn aux_pow_row_on_disk(data_dir: &Path, block_hash: BlockHash) -> Vec<u8> {
     const AUX_POWS: TableDefinition<'_, &[u8; 32], &[u8]> = TableDefinition::new("aux_pows");
-    let database = Database::open(data_dir.join(STORAGE_FILE_NAME))
+    let database = Database::open(data_dir.join(StorageEngine::Redb.database_name()))
         .expect("the database opens once its node stopped");
     let read = database.begin_read().unwrap();
     let aux_pows = read.open_table(AUX_POWS).unwrap();

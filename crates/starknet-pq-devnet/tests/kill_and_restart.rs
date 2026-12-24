@@ -1,5 +1,5 @@
 //! The `spq-devnet` and `spq-miner` binaries as real processes on disk: two producers and a miner on
-//! the mining calls of each. Each producer in turn is killed with SIGKILL while the rest keep
+//! the mining calls of each, one producer on each storage engine. Each producer in turn is killed with SIGKILL while the rest keep
 //! running and is started again on its data directory: it comes back at the height it had stored,
 //! the other producer reaches it again on the address it had, its miner on the mining port it had,
 //! and both converge on one head, which keeps growing from the miners' blocks.
@@ -21,6 +21,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use starknet_pq_storage::storage_engine::StorageEngine;
 use tempfile::TempDir;
 
 const WAIT: Duration = Duration::from_secs(180);
@@ -217,9 +218,9 @@ fn wait_for_one_head(what: &str, processes: &[&Process], min_height: u64) -> u64
 }
 
 /// A producer, which serves the mining calls on `mining` to every caller: the port is on the
-/// loopback interface, for this test's miner.
+/// loopback interface, for this test's miner. Its database in `data_dir` is of `engine`.
 fn producer(
-    data_dir: &Path,
+    (data_dir, engine): (&Path, StorageEngine),
     run: u32,
     (listen, mining): (SocketAddr, SocketAddr),
     peers: &[SocketAddr],
@@ -230,6 +231,8 @@ fn producer(
         "--mining-listen".to_string(),
         mining.to_string(),
         "--mining-no-auth".to_string(),
+        "--storage-engine".to_string(),
+        engine.to_string(),
     ];
     for peer in peers {
         flags.extend(["--peer".to_string(), peer.to_string()]);
@@ -257,9 +260,12 @@ fn killed_producers_come_back_from_disk_and_the_network_converges() {
     let dir = |name: &str| directory.path().join(name);
     let any_port: SocketAddr = "127.0.0.1:0".parse().unwrap();
 
-    let first = producer(&dir("first"), 0, (any_port, any_port), &[]);
+    let (first_dir, second_dir) = (dir("first"), dir("second"));
+    let first_storage = (first_dir.as_path(), StorageEngine::Redb);
+    let second_storage = (second_dir.as_path(), StorageEngine::RocksDb);
+    let first = producer(first_storage, 0, (any_port, any_port), &[]);
     let (first_addr, first_mining) = (first.listen(), first.mining());
-    let second = producer(&dir("second"), 0, (any_port, any_port), &[first_addr]);
+    let second = producer(second_storage, 0, (any_port, any_port), &[first_addr]);
     let (second_addr, second_mining) = (second.listen(), second.mining());
     // A miner on each producer's mining calls. Neither is ever killed: its calls fail while
     // its producer is down, and are answered again once the producer is back on its port.
@@ -277,7 +283,7 @@ fn killed_producers_come_back_from_disk_and_the_network_converges() {
     // It comes back on its address with what it had stored, which is at least the last height
     // it printed, and catches up.
     let second = producer(
-        &dir("second"),
+        second_storage,
         1,
         (second_addr, second_mining),
         &[first_addr],
@@ -300,7 +306,7 @@ fn killed_producers_come_back_from_disk_and_the_network_converges() {
         (second.height() >= height.max(killed_at) + 3).then_some(())
     });
     // The second producer dials it again: it is the one that reconnects them.
-    let first = producer(&dir("first"), 1, (first_addr, first_mining), &[]);
+    let first = producer(first_storage, 1, (first_addr, first_mining), &[]);
     let started_at = first.started_at_height();
     assert!(
         started_at >= killed_at,
@@ -319,9 +325,10 @@ fn killed_producers_come_back_from_disk_and_the_network_converges() {
 fn a_terminated_producer_stops_cleanly_and_continues_on_the_next_run() {
     let directory = TempDir::new().unwrap();
     let data_dir = directory.path().join("producer");
+    let storage = (data_dir.as_path(), StorageEngine::Redb);
     let any_port: SocketAddr = "127.0.0.1:0".parse().unwrap();
 
-    let first_run = producer(&data_dir, 0, (any_port, any_port), &[]);
+    let first_run = producer(storage, 0, (any_port, any_port), &[]);
     let _miner = miner(directory.path().join("miner.log"), 1, first_run.mining());
     wait_for("the first blocks", || {
         (first_run.height() >= 3).then_some(())
@@ -331,6 +338,6 @@ fn a_terminated_producer_stops_cleanly_and_continues_on_the_next_run() {
     assert!(success, "{log}");
     assert!(log.contains("stopped"), "{log}");
 
-    let second_run = producer(&data_dir, 1, (any_port, any_port), &[]);
+    let second_run = producer(storage, 1, (any_port, any_port), &[]);
     assert!(second_run.started_at_height() >= height);
 }

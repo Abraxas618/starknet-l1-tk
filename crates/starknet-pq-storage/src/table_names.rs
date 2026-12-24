@@ -55,6 +55,31 @@ pub(crate) const TRANSFER_STATUS: &str = "transfer_status";
 /// The height a checkpoint ends at → the encoded chain proof (design §8.4).
 pub(crate) const CHECKPOINTS: &str = "checkpoints";
 
+/// Every table.
+pub(crate) const TABLES: [&str; 21] = [
+    TX_BODIES,
+    TXS,
+    HEADERS,
+    AUX_POWS,
+    BLOCK_TXS,
+    TX_BLOCKS,
+    MAIN_CHAIN,
+    ACCOUNTS,
+    ACCOUNT_POLICY_STATES,
+    WATCHER_HISTORY,
+    DELAYED_TRANSFERS,
+    DELAYED_META,
+    BLOCK_UNDO,
+    PEER_SCORES,
+    CHAIN_META,
+    PROVEN_RANGES,
+    BLOCK_RECORDS,
+    BLOCK_SIGNER_KEYS,
+    BLOCK_RELEASES,
+    TRANSFER_STATUS,
+    CHECKPOINTS,
+];
+
 /// The `delayed_meta` row of the sequence number that the next transfer put in the queue takes.
 pub(crate) const NEXT_SEQUENCE_NUMBER_KEY: &str = "next_sequence_number";
 pub(crate) const HEAD_KEY: &str = "head";

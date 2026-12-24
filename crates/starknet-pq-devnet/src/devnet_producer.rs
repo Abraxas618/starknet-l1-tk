@@ -20,7 +20,7 @@ use starknet_pq_net::service::{NodeHandle, ServiceStopped};
 use starknet_pq_net::unix_clock::now_secs;
 use starknet_pq_p2p::checkpoint_cap::CheckpointCap;
 use starknet_pq_p2p::config::NodeConfig;
-use starknet_pq_p2p::storage::{MemoryStorage, Storage};
+use starknet_pq_p2p::storage::MemoryStorage;
 use starknet_pq_p2p::units::Height;
 use starknet_pq_producer::chain_watch::ChainWatch;
 use starknet_pq_producer::runner::{
@@ -29,6 +29,8 @@ use starknet_pq_producer::runner::{
 use starknet_pq_proof_verifier::{FormatVerifier, ProofFormat};
 use starknet_pq_storage::disk_storage::DiskStorage;
 use starknet_pq_storage::redb_storage::RedbStorage;
+use starknet_pq_storage::rocks_storage::RocksStorage;
+use starknet_pq_storage::storage_engine::StorageEngine;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{MutexGuard, Semaphore};
@@ -47,9 +49,6 @@ use crate::mining_rpc_config::MiningRpcConfig;
 use crate::testnet_preset::{
     NetworkChoice, NotTestnetParams, TESTNET_GENESIS_HASH, TESTNET_PARAMS, check_genesis_hash,
 };
-
-/// The database file inside a process's data directory.
-pub const STORAGE_FILE_NAME: &str = "chain.redb";
 
 /// Everything one devnet node takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +70,8 @@ pub struct DevnetConfig {
     /// Where the node keeps its chain, state and pool across runs; `None` keeps them in
     /// memory, so every run starts from genesis.
     pub data_dir: Option<PathBuf>,
+    /// The engine of the database in `data_dir`. A node without a data directory uses none.
+    pub storage_engine: StorageEngine,
     /// Where [`run`] answers `GET /metrics` in the Prometheus text format; `None` for no
     /// metrics endpoint.
     pub metrics_listen: Option<SocketAddr>,
@@ -107,7 +108,7 @@ pub struct DevnetProducer {
     pub producer: RunningProducer,
     /// The accounts the network's genesis funds, each with its balance then.
     genesis_accounts: Arc<[(Address, Amount)]>,
-    /// The database file, for a process that keeps its chain on disk.
+    /// The database, for a process that keeps its chain on disk.
     storage_path: Option<PathBuf>,
 }
 
@@ -142,8 +143,7 @@ impl DevnetProducer {
         let storage_file_bytes = self
             .storage_path
             .as_ref()
-            .and_then(|storage_path| std::fs::metadata(storage_path).ok())
-            .map(|metadata| metadata.len());
+            .and_then(|storage_path| storage_bytes(storage_path).ok());
         let chain_watch = self.chain_watch().await;
         Ok(MetricsSnapshot {
             status,
@@ -261,12 +261,19 @@ pub async fn launch(config: &DevnetConfig) -> Result<DevnetProducer, RunError> {
     let producer = match &config.data_dir {
         None => launch_on_storage(node_config, MemoryStorage::new(), rules, verifier, &run).await?,
         Some(data_dir) => {
-            let storage = open_storage(
-                data_dir,
-                &node_config,
-                config.params.difficulty_adjustment(),
-            )?;
-            launch_on_storage(node_config, storage, rules, verifier, &run).await?
+            let difficulty_adjustment = config.params.difficulty_adjustment();
+            match config.storage_engine {
+                StorageEngine::Redb => {
+                    let storage: RedbStorage =
+                        open_storage(data_dir, &node_config, difficulty_adjustment)?;
+                    launch_on_storage(node_config, storage, rules, verifier, &run).await?
+                }
+                StorageEngine::RocksDb => {
+                    let storage: RocksStorage =
+                        open_storage(data_dir, &node_config, difficulty_adjustment)?;
+                    launch_on_storage(node_config, storage, rules, verifier, &run).await?
+                }
+            }
         }
     };
     Ok(DevnetProducer {
@@ -275,7 +282,7 @@ pub async fn launch(config: &DevnetConfig) -> Result<DevnetProducer, RunError> {
         storage_path: config
             .data_dir
             .as_ref()
-            .map(|data_dir| data_dir.join(STORAGE_FILE_NAME)),
+            .map(|data_dir| data_dir.join(config.storage_engine.database_name())),
     })
 }
 
@@ -297,24 +304,38 @@ pub fn devnet_build() -> NodeBuild {
     .expect("this package's minor and patch numbers are below 100, and the flow test of the mining port calls this")
 }
 
-/// Opens the database in `data_dir`, creating the directory and the file on the first run.
+/// Opens the engine's database in `data_dir`, creating the directory and the database on the
+/// first run.
 ///
 /// # Errors
 ///
-/// The directory or the file could not be created or opened, another process holds the file,
-/// or the file belongs to another chain. The genesis hash covers `--chain-id`,
+/// The directory holds a database of another engine; the directory or the database could not be
+/// created or opened, another process holds the database, or it belongs to another chain. The
+/// genesis hash covers `--chain-id`,
 /// `--genesis-timestamp`, the target from `--difficulty`, the price bounds, `--scheme`, delay
 /// parameters and block limits. Storage also records the difficulty adjustment
 /// (`--block-interval-secs` with an adjustment, `--fixed-difficulty` without).
-fn open_storage(
+fn open_storage<S: DiskStorage>(
     data_dir: &Path,
     node_config: &NodeConfig,
     difficulty_adjustment: Option<DifficultyAdjustment>,
-) -> io::Result<RedbStorage> {
+) -> io::Result<S> {
+    // The chain in it would be left behind unseen, and the node start over from genesis.
+    for other_engine in StorageEngine::ALL {
+        let path = data_dir.join(other_engine.database_name());
+        if other_engine != S::ENGINE && path.try_exists()? {
+            return Err(io::Error::other(format!(
+                "{}: the data directory holds a chain in a {other_engine} database: continue it \
+                 with `--storage-engine {other_engine}`, or give the {} node another directory",
+                path.display(),
+                S::ENGINE
+            )));
+        }
+    }
     std::fs::create_dir_all(data_dir)?;
-    let path = data_dir.join(STORAGE_FILE_NAME);
-    let mut storage = RedbStorage::open(&path)
-        .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
+    let path = data_dir.join(S::ENGINE.database_name());
+    let mut storage =
+        S::open(&path).map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
     let genesis_hash = node_config.genesis_header().hash();
     match storage.head() {
         Some(head) => info!(
@@ -347,6 +368,24 @@ fn open_storage(
             ))
         })?;
     Ok(storage)
+}
+
+/// The size of the database at `path`: a file, or a directory of files.
+fn storage_bytes(path: &Path) -> io::Result<u64> {
+    let metadata = std::fs::metadata(path)?;
+    if metadata.is_file() {
+        return Ok(metadata.len());
+    }
+    let mut num_bytes = 0;
+    for file in std::fs::read_dir(path)? {
+        match file?.metadata() {
+            Ok(metadata) => num_bytes += metadata.len(),
+            // The node goes on meanwhile, and its engine deletes files it no longer needs.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(num_bytes)
 }
 
 /// The commit the binary was built from, when the build named one in `SPQ_NODE_COMMIT` (the

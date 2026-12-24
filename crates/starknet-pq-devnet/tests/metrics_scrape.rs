@@ -23,9 +23,7 @@ use starknet_pq_api::aux_calls::TargetName;
 use starknet_pq_devnet::chain_params::{
     ChainParams, DEFAULT_FEE_PARAMS, DEFAULT_GENESIS_TIMESTAMP, DEVNET_PARAMS, reward_address,
 };
-use starknet_pq_devnet::devnet_producer::{
-    DevnetConfig, RunExtras, STORAGE_FILE_NAME, TaskStopped, run, run_with,
-};
+use starknet_pq_devnet::devnet_producer::{DevnetConfig, RunExtras, TaskStopped, run, run_with};
 use starknet_pq_devnet::metrics_endpoint::{MAX_CONCURRENT_SCRAPES, MAX_REQUEST_BYTES, Role};
 use starknet_pq_devnet::mining_rpc_config::MiningRpcConfig;
 use starknet_pq_devnet::rpc_miner::RpcMiner;
@@ -35,6 +33,7 @@ use starknet_pq_json_rpc_client::json_rpc_endpoint::JsonRpcEndpoint;
 use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::ChainId;
+use starknet_pq_storage::storage_engine::StorageEngine;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -94,6 +93,7 @@ fn relay_config() -> DevnetConfig {
         relay_txs: true,
         produce_blocks: false,
         data_dir: None,
+        storage_engine: StorageEngine::Redb,
         metrics_listen: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
         api_listen: None,
         mining_rpc: None,
@@ -572,7 +572,7 @@ async fn a_mining_producer_on_disk_reports_its_blocks_and_its_storage() {
         }),
         ..relay_config()
     };
-    let storage_file = data_dir.path().join(STORAGE_FILE_NAME);
+    let storage_file = data_dir.path().join(StorageEngine::Redb.database_name());
     let mut out = printed.clone();
     tokio::select! {
         stopped = run(&config, &mut out) => panic!("the process stopped: {:?}", stopped.map(|_| ())),

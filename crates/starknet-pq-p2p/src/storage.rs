@@ -405,8 +405,7 @@ pub trait Storage: StateStorage {
     /// The transaction's body, with or without its authorization; `None` for no row.
     fn tx_body(&self, tx_hash: TxHash) -> Option<TxBody>;
 
-    /// [`Self::tx_body`] of each of `tx_hashes`, in their order: an implementation on disk reads
-    /// them in one go.
+    /// [`Self::tx_body`] of each of `tx_hashes`, in their order.
     fn tx_bodies(&self, tx_hashes: &[TxHash]) -> Vec<Option<TxBody>> {
         tx_hashes
             .iter()
@@ -415,7 +414,7 @@ pub trait Storage: StateStorage {
     }
 
     /// Read a block's body slots in order. Pass the canonical inclusion hash only
-    /// when transfer effects are requested. Disk storage shares one snapshot.
+    /// when transfer effects are requested.
     fn block_bodies(
         &self,
         tx_hashes: &[TxHash],

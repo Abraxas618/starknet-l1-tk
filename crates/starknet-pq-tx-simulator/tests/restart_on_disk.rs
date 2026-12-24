@@ -25,6 +25,7 @@ use starknet_pq_p2p::scheme_set::SchemeSet;
 use starknet_pq_p2p::storage::{AccountRecord, ChainHead};
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::{ChainId, Height};
+use starknet_pq_storage::storage_engine::StorageEngine;
 use starknet_pq_tx_simulator::simulator::SimulatorConfig;
 use starknet_pq_tx_simulator::tx_simulator::{self, TxSimulator, TxSimulatorConfig};
 use tempfile::TempDir;
@@ -49,8 +50,11 @@ const PARAMS: ChainParams = ChainParams {
     ..DEVNET_PARAMS
 };
 
-/// A node that keeps a pool and does not mine or pay, on `data_dir` if given.
-fn config(peers: Vec<SocketAddr>, data_dir: Option<&Path>) -> DevnetConfig {
+/// Where a node keeps its chain: a data directory, and the engine of the database in it.
+type OnDisk<'a> = (&'a Path, StorageEngine);
+
+/// A node that keeps a pool and does not mine or pay, `on_disk` if given.
+fn config(peers: Vec<SocketAddr>, on_disk: Option<OnDisk<'_>>) -> DevnetConfig {
     DevnetConfig {
         listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         peers,
@@ -59,7 +63,8 @@ fn config(peers: Vec<SocketAddr>, data_dir: Option<&Path>) -> DevnetConfig {
         network: NetworkChoice::Devnet,
         relay_txs: true,
         produce_blocks: false,
-        data_dir: data_dir.map(Path::to_path_buf),
+        data_dir: on_disk.map(|(data_dir, _)| data_dir.to_path_buf()),
+        storage_engine: on_disk.map(|(_, engine)| engine).unwrap_or_default(),
         metrics_listen: None,
         api_listen: None,
         mining_rpc: None,
@@ -73,19 +78,19 @@ fn config(peers: Vec<SocketAddr>, data_dir: Option<&Path>) -> DevnetConfig {
     }
 }
 
-fn producer_config(data_dir: &Path) -> DevnetConfig {
+fn producer_config(on_disk: OnDisk<'_>) -> DevnetConfig {
     DevnetConfig {
         produce_blocks: true,
-        ..config(vec![], Some(data_dir))
+        ..config(vec![], Some(on_disk))
     }
 }
 
-/// The transaction simulator, which dials `producer` and keeps its chain in `data_dir` if given.
-fn tx_simulator_config(producer: SocketAddr, data_dir: Option<&Path>) -> TxSimulatorConfig {
+/// The transaction simulator, which dials `producer` and keeps its chain `on_disk` if given.
+fn tx_simulator_config(producer: SocketAddr, on_disk: Option<OnDisk<'_>>) -> TxSimulatorConfig {
     TxSimulatorConfig {
         node: DevnetConfig {
             relay_txs: false,
-            ..config(vec![producer], data_dir)
+            ..config(vec![producer], on_disk)
         },
         simulator: SimulatorConfig {
             num_accounts: 8,
@@ -140,21 +145,32 @@ fn confirmed(tx_simulator: &TxSimulator) -> u64 {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
+async fn a_restarted_producer_continues_from_its_stored_head_and_state_on_redb() {
+    check_a_restarted_producer(StorageEngine::Redb).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_producer_continues_from_its_stored_head_and_state_on_rocksdb() {
+    check_a_restarted_producer(StorageEngine::RocksDb).await;
+}
+
+async fn check_a_restarted_producer(engine: StorageEngine) {
     let devnet_accounts = FundedAccounts::new(&PARAMS);
     let directory = TempDir::new().unwrap();
-    let producer_dir = directory.path().join("producer");
-    let tx_simulator_dir = directory.path().join("tx-simulator");
+    let producer_path = directory.path().join("producer");
+    let tx_simulator_path = directory.path().join("tx-simulator");
+    let producer_dir = (producer_path.as_path(), engine);
+    let tx_simulator_dir = (tx_simulator_path.as_path(), engine);
 
     // First run: the producer's blocks, which a miner mines, hold the transaction simulator's
     // payments.
-    let producer = launch(&producer_config(&producer_dir)).await.unwrap();
+    let producer = launch(&producer_config(producer_dir)).await.unwrap();
     let producer_addr = producer.handle().local_addr().unwrap();
     let miner = LocalMiner::launch(&producer, reward_address(PRODUCER))
         .await
         .unwrap();
     let tx_simulator =
-        tx_simulator::launch(&tx_simulator_config(producer_addr, Some(&tx_simulator_dir)))
+        tx_simulator::launch(&tx_simulator_config(producer_addr, Some(tx_simulator_dir)))
             .await
             .unwrap();
     wait_for("payments in blocks", || async {
@@ -168,7 +184,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
     producer.shutdown().await;
 
     // Second run, alone and without mining: the head and the state come from the disk.
-    let restarted = launch(&config(vec![], Some(&producer_dir))).await.unwrap();
+    let restarted = launch(&config(vec![], Some(producer_dir))).await.unwrap();
     let (head, accounts) = snapshot(&restarted, &devnet_accounts).await;
     assert!(
         head.height >= seen_head.height,
@@ -223,13 +239,13 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
 
     // Third run: the same again from the disk, then the producer and the transaction simulator
     // continue.
-    let producer = launch(&producer_config(&producer_dir)).await.unwrap();
+    let producer = launch(&producer_config(producer_dir)).await.unwrap();
     let producer_addr = producer.handle().local_addr().unwrap();
     let miner = LocalMiner::launch(&producer, reward_address(PRODUCER))
         .await
         .unwrap();
     let tx_simulator =
-        tx_simulator::launch(&tx_simulator_config(producer_addr, Some(&tx_simulator_dir)))
+        tx_simulator::launch(&tx_simulator_config(producer_addr, Some(tx_simulator_dir)))
             .await
             .unwrap();
     // The transaction simulator's node kept its own copy of the chain, at most a block behind the
@@ -254,7 +270,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
             chain_id: ChainId::from_static("OTHER"),
             ..PARAMS
         },
-        ..config(vec![], Some(&producer_dir))
+        ..config(vec![], Some(producer_dir))
     };
     let Err(error) = launch(&other_network).await else {
         panic!("a data directory of another network was accepted");
@@ -266,7 +282,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
             schemes: SchemeSet::single(SignatureScheme::SlhDsaSha2_128s),
             ..PARAMS
         },
-        ..config(vec![], Some(&producer_dir))
+        ..config(vec![], Some(producer_dir))
     };
     let Err(error) = launch(&other_scheme).await else {
         panic!("a data directory of another signature scheme was accepted");
@@ -279,7 +295,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
             difficulty_half_life_blocks: Some(60),
             ..PARAMS
         },
-        ..config(vec![], Some(&producer_dir))
+        ..config(vec![], Some(producer_dir))
     };
     let Err(error) = launch(&adjusted).await else {
         panic!("a data directory of a fixed difficulty was accepted by a run that adjusts it");
@@ -290,7 +306,7 @@ async fn a_restarted_producer_continues_from_its_stored_head_and_state() {
         "{error}"
     );
     // None of the refusals changed what the directory is bound to.
-    launch(&config(vec![], Some(&producer_dir)))
+    launch(&config(vec![], Some(producer_dir)))
         .await
         .unwrap()
         .shutdown()
@@ -368,7 +384,7 @@ async fn a_producer_restarted_while_another_mines_catches_up_and_mines_again() {
     let running_addr = running.handle().local_addr().unwrap();
     let on_disk = DevnetConfig {
         peers: vec![running_addr],
-        ..producer_config(&restarted_dir)
+        ..producer_config((&restarted_dir, StorageEngine::Redb))
     };
     let first_run = launch(&on_disk).await.unwrap();
     // The second run listens where the first did, for the transaction simulator to dial again.

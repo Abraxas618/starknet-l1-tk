@@ -122,7 +122,7 @@ proof covers yet, keep their signatures.
 
 Such a node cannot serve the signatures it dropped, so a node that syncs by signatures
 needs a peer that kept them: give `--keep-signatures` to at least one producer. `spq-prover
-prove` keeps them whatever its flags say. The database file does not shrink; later rows reuse the space.
+prove` keeps them whatever its flags say. A redb file does not shrink; later rows reuse the space.
 
 ## Keeping only the last checkpoints
 
@@ -139,8 +139,26 @@ to its oldest checkpoint with that checkpoint's proof; the new node verifies tha
 first and then takes the ranges under it, a reply at a time (design section 8.5, "A proof
 ahead"). One reply holds the digests of 1,048,576 ranges, so a chain with more ranges than that
 before a node's oldest checkpoint needs a peer that kept an older one: run a node with
-`--keep-checkpoints all` on a network meant to grow that long. The database file does not shrink; later
+`--keep-checkpoints all` on a network meant to grow that long. A redb file does not shrink; later
 rows reuse the space.
+
+## The storage engine
+
+With `--data-dir DIR` a node keeps its chain in a redb file, `DIR/chain.redb`, or with
+`--storage-engine rocksdb` in a RocksDB directory, `DIR/chain.rocksdb`. RocksDB's writes stay fast
+as the state outgrows memory, and it gives back the space of what the node deletes. The engine is
+each node's own choice: nodes on either follow one chain. Each write of a node is whole or absent
+after a crash on both.
+
+A directory keeps the engine it was started with, and a node started on it with the other refuses
+to run. To change engines, start the node on an empty directory: it syncs the chain from its peers,
+but not the signatures they dropped, so do not do this on the only node that keeps them.
+
+A block that a RocksDB node has stored survives a crash and a power cut (on macOS a crash alone:
+RocksDB does not flush the drive's cache there). If the disk later damages or loses the log of the
+last writes, the node usually starts at an earlier block and syncs the rest again, and at most
+`chain.rocksdb/LOG` tells. After other damage it refuses to start, or stops when it reads the
+damaged place: start it on an empty directory.
 
 ## The mining calls' port
 
@@ -449,7 +467,7 @@ The others are gauges.
 | `spq_message_send_wait_seconds{message}` | histogram: the time a message written to a peer took from being queued to it to being written to its connection, by kind. It is the wait behind the messages queued to that peer before, so a `BlockAnnounce` in the buckets of 100 ms and more means announcements wait behind replies (P2P design 1.4) |
 | `spq_interval_syncs_total{outcome}` | syncs of an interval of blocks from proofs (design section 8.5), by how each ended: `committed` (its blocks were written without their signatures), `declined` (its peer listed nothing, not in time, or an interval the node does not take; the next peer is asked), `faulted` (its peer sent what no honest peer sends, or stopped answering, and is disconnected if still connected) or `abandoned` (its peer left before the interval was fetched). Each sync started is counted once. A node that syncs by signatures although its peers hold proofs shows declines and faults here |
 | `spq_proofs_verified_total`, `spq_proofs_rejected_total`, `spq_proof_verification_seconds_total` | authorization proofs of listings that verified and that did not, and the time spent verifying them. A proof is verified on a thread of its own, so this time is not in `spq_message_handling_seconds_total` |
-| `spq_storage_file_bytes` | (with `--data-dir`) size of the database file |
+| `spq_storage_file_bytes` | (with `--data-dir`) size of the database on disk: the redb file, or all files of the RocksDB directory, its logs included |
 | `spq_api_call_seconds{method}` | (with the API) a histogram of the time from a method being called to its answer; its count is the number of calls. A call of a batch counts like any other. A call answered before a method runs (an unknown method, the wrong path) and one whose caller hangs up first are not counted |
 | `spq_api_submissions_total{outcome}` | (with the API) answered calls of `spq_submitTransaction` by outcome: `pool` and `included`, where the node holds the transaction, or the kind of the error: `malformed`, `authorization` (the signers or a signature), `nonce`, `insufficient_funds`, `price`, `pool_full`, `replacement`, `rule_not_met` (any other rule, and an account policy that is not valid, also where that is why the bytes do not decode) and `internal` |
 | `spq_api_recent_senders` | (with the API) accounts whose transaction, submitted to this node's API, entered its pool in the last hour, at most 100,000. A wallet that uses two nodes counts on both, so the values of several nodes do not add up |

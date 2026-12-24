@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use proptest::prelude::*;
-use redb::{Key, TableHandle, Value};
+use redb::{Key, ReadableMultimapTable, TableHandle, Value};
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_ledger_core::transaction::{Transfer, Transfers};
 use starknet_pq_ledger_core::{
@@ -70,11 +70,32 @@ impl TestStorage for RedbStorage {
     fn table_rows(&self, table: &str) -> TableRows {
         let read = self.database.begin_read().unwrap();
         match table {
-            table_names::TXS => rows_of::<EntryKey, &[u8]>(&read, table),
+            table_names::TXS | table_names::TRANSFER_STATUS => {
+                rows_of::<&[u8; 64], &[u8]>(&read, table)
+            }
+            table_names::MAIN_CHAIN => rows_of::<u64, HashKey>(&read, table),
+            table_names::CHECKPOINTS => rows_of::<u64, &[u8]>(&read, table),
             table_names::DELAYED_TRANSFERS => {
                 rows_of::<&[u8; DELAYED_TRANSFER_KEY_BYTES], &[u8]>(&read, table)
             }
+            table_names::CHAIN_META => rows_of::<&str, &[u8]>(&read, table),
             table_names::DELAYED_META => rows_of::<&str, u64>(&read, table),
+            table_names::PEER_SCORES => rows_of::<&str, u8>(&read, table),
+            table_names::TX_BLOCKS => {
+                let table = read.open_multimap_table(TX_BLOCKS).unwrap();
+                let mut rows = TableRows::new();
+                for row in table.iter().unwrap() {
+                    let (tx_hash, blocks) = row.unwrap();
+                    for block in blocks {
+                        let block = block.unwrap();
+                        let (block_hash, position) = block.value();
+                        let position = position.to_be_bytes();
+                        let key = [tx_hash.value().as_slice(), block_hash, &position].concat();
+                        rows.push((key, Vec::new()));
+                    }
+                }
+                rows
+            }
             _ => rows_of::<HashKey, &[u8]>(&read, table),
         }
     }
@@ -133,11 +154,11 @@ fn sender_address(sender: u8) -> Address {
     public_key(sender).address()
 }
 
-fn listed_entry(transaction: &Transaction) -> TxListEntry {
+pub(crate) fn listed_entry(transaction: &Transaction) -> TxListEntry {
     TxListEntry::of_transaction(transaction, ChainId::DEVNET)
 }
 
-fn signed_tx(transaction: Transaction) -> BlockTx {
+pub(crate) fn signed_tx(transaction: Transaction) -> BlockTx {
     BlockTx::Signed {
         tx_hash: transaction.tx_hash(ChainId::DEVNET),
         transaction,
@@ -148,7 +169,7 @@ fn signed_tx(transaction: Transaction) -> BlockTx {
 /// Storage writes a transaction and reads it back and never verifies one, so its key and
 /// signature are bytes of the scheme's lengths that no key signed: `sender` repeated for the
 /// key, and the nonce's low byte for the signature.
-fn transaction(sender: u8, nonce: u64) -> Transaction {
+pub(crate) fn transaction(sender: u8, nonce: u64) -> Transaction {
     let scheme = SignatureScheme::SlhBlake2s128s;
     let signature = Signature::new(
         scheme,
@@ -181,7 +202,7 @@ fn transaction(sender: u8, nonce: u64) -> Transaction {
 }
 
 /// A block on `parent_hash`; `salt` tells siblings apart, through the reward address.
-fn block(parent_hash: BlockHash, height: u64, salt: u8) -> (BlockHash, StoredHeader) {
+pub(crate) fn block(parent_hash: BlockHash, height: u64, salt: u8) -> (BlockHash, StoredHeader) {
     let header = BlockHeader {
         parent_hash,
         height: Height(height),
@@ -208,7 +229,7 @@ fn aux_pow_of(stored: &StoredHeader) -> AuxPow {
         .aux_pow(0)
 }
 
-fn store_block(stored: StoredHeader, transactions: Vec<BlockTx>) -> WriteOp {
+pub(crate) fn store_block(stored: StoredHeader, transactions: Vec<BlockTx>) -> WriteOp {
     WriteOp::PutBlock {
         block_hash: stored.header.hash(),
         stored,
@@ -236,7 +257,7 @@ fn account(balance: u128, nonce: u64) -> AccountRecord {
 /// Writes that between them use every op: a chain of two blocks with transactions and their
 /// undo records, a side block marked invalid, a reorg of one block, accounts and
 /// peer scores, then proof marks and a signed copy.
-fn writes() -> Vec<Vec<WriteOp>> {
+pub(crate) fn writes() -> Vec<Vec<WriteOp>> {
     let (tx_a, tx_b, tx_c) = (transaction(1, 0), transaction(2, 0), transaction(3, 0));
     let (hash_a, hash_b, hash_c) = (
         tx_a.tx_hash(ChainId::DEVNET),
@@ -249,6 +270,8 @@ fn writes() -> Vec<Vec<WriteOp>> {
     let (side_hash, side) = block(genesis_hash, 1, 1);
     let (second_hash, second) = block(first_hash, 2, 0);
     let (address_a, address_b) = (sender_address(1), sender_address(2));
+    let mut watcher = WatcherState::default();
+    watcher.transition(Delay::TwoHours, 1).unwrap();
     vec![
         vec![
             WriteOp::PutBlock {
@@ -343,6 +366,7 @@ fn writes() -> Vec<Vec<WriteOp>> {
                 Some(account_policy_state(3)),
             )),
             WriteOp::PutStateRow(StateRow::AccountPolicyState(address_b, None)),
+            WriteOp::PutStateRow(StateRow::Watcher(address_a, watcher)),
             // The head of the queue left it, and a transfer that is released last joined.
             WriteOp::PutStateRow(StateRow::DelayedTransfer(queue_key(120, 1), None)),
             WriteOp::PutStateRow(StateRow::DelayedTransfer(
@@ -524,7 +548,7 @@ fn signer_keys(owner_bits: u16, custody_bits: u16) -> SignerKeys {
 
 /// Everything the trait reads, in a comparable order.
 #[derive(Debug, PartialEq, Eq)]
-struct Contents {
+pub(crate) struct Contents {
     txs: Vec<TxContents>,
     /// The bodies of the known transactions, read in one go.
     bodies_read_together: Vec<Option<TxBody>>,
@@ -589,7 +613,7 @@ fn assert_same_contents(on_disk: &impl TestStorage, in_memory: &MemoryStorage) {
     assert_eq!(on_disk.table_rows(TXS.name()).len(), hashes.len());
 }
 
-fn contents(storage: &impl Storage) -> Contents {
+pub(crate) fn contents(storage: &impl Storage) -> Contents {
     let known_txs = [transaction(1, 0), transaction(2, 0), transaction(3, 0)];
     let entries = known_txs.each_ref().map(listed_entry);
     let known_tx_hashes = entries.each_ref().map(|entry| entry.tx_hash);
@@ -712,7 +736,7 @@ fn proven_blocks() -> [BlockHash; 3] {
 /// Writes that between them use every op of the proven chain (design §8.4): two ranges with
 /// their blocks' records, a checkpoint at each end, the latest chain proof stored, replaced,
 /// deleted and stored again, and the second range dropped as a reorg drops it.
-fn proven_chain_writes() -> Vec<Vec<WriteOp>> {
+pub(crate) fn proven_chain_writes() -> Vec<Vec<WriteOp>> {
     let [genesis_hash, first_hash, second_hash] = proven_blocks();
     let first_range = ProvenRange {
         after: genesis_hash,
@@ -801,7 +825,7 @@ fn proven_chain_writes() -> Vec<Vec<WriteOp>> {
 
 /// Everything the trait reads of the proven chain, for the script's blocks.
 #[derive(Debug, PartialEq, Eq)]
-struct ProvenContents {
+pub(crate) struct ProvenContents {
     ranges: Vec<Option<ProvenRange>>,
     block_records: Vec<Option<Vec<AuthorizationRecord>>>,
     checkpoint_heights: Vec<Height>,
@@ -809,7 +833,7 @@ struct ProvenContents {
     chain_proof: Option<ChainProof>,
 }
 
-fn proven_contents(storage: &impl Storage) -> ProvenContents {
+pub(crate) fn proven_contents(storage: &impl Storage) -> ProvenContents {
     let blocks = proven_blocks();
     ProvenContents {
         ranges: blocks
@@ -1008,7 +1032,7 @@ fn transactions_read_in_one_go_are_those_read_one_by_one_in_order<S: TestStorage
 }
 
 /// The same payment can be listed with different signer keys and signature bytes.
-fn copy_of(payment: &Transaction, signer: u8, signature: u8) -> Transaction {
+pub(crate) fn copy_of(payment: &Transaction, signer: u8, signature: u8) -> Transaction {
     Transaction {
         body: payment.body.clone(),
         authorization: transaction(signer, u64::from(signature)).authorization,
@@ -1796,7 +1820,7 @@ fn assert_listed_entry(
 }
 
 /// Every write of the state is synced to the disk, so the cases are few.
-const NUM_PROPERTY_CASES: u32 = 32;
+pub(crate) const NUM_PROPERTY_CASES: u32 = 32;
 
 /// Each step adds a sibling, optionally switches to it and optionally replaces
 /// its signatures. Repeated body and key choices must keep any earlier mark.

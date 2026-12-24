@@ -5,10 +5,6 @@
 //! disk before the call returns. Peer scores can wait until the next synced write.
 //! Unconfirmed pool transactions never need a disk write.
 //!
-//! redb is enough for the demo's load: one writer, tens of writes a second, few deletes. A
-//! production network may want another engine (for example RocksDB, for its write throughput
-//! and compression); it would be another implementation of the same trait.
-//!
 //! The trait's reads and writes are infallible. A failure of the file or a row that does not
 //! decode leaves nothing to continue on, so the process is aborted.
 
@@ -44,6 +40,7 @@ use crate::disk_storage::{
     DiskStorage, FORMAT_VERSION, OtherNetwork, TRANSFER_STATUS_KEY_BYTES, decoded, format_marker,
     or_abort, proven_mark, signatures, transfer_status_key,
 };
+use crate::storage_engine::StorageEngine;
 use crate::table_names::{
     self, FORMAT_VERSION_KEY, HEAD_KEY, LATEST_CHAIN_PROOF_KEY, NETWORK_PARAMS_KEY,
     NEXT_SEQUENCE_NUMBER_KEY,
@@ -144,6 +141,8 @@ pub struct RedbStorage {
 }
 
 impl DiskStorage for RedbStorage {
+    const ENGINE: StorageEngine = StorageEngine::Redb;
+
     type OpenError = OpenError;
 
     fn open(path: impl AsRef<Path>) -> Result<Self, OpenError> {
@@ -987,4 +986,4 @@ fn signed_copy(bodies: &BodyTable, tx_hash: TxHash, bytes: &[u8]) -> Option<Tran
 
 #[cfg(test)]
 #[path = "redb_storage_test.rs"]
-mod redb_storage_test;
+pub(crate) mod redb_storage_test;

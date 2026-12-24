@@ -14,6 +14,7 @@ use starknet_pq_p2p::checkpoint_cap::{CheckpointCap, MAX_CHECKPOINT_CAP, MIN_CHE
 use starknet_pq_p2p::scheme_set::{SchemeSet, SchemeSetError};
 use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_proof_verifier::ProofFormat;
+use starknet_pq_storage::storage_engine::StorageEngine;
 
 use crate::chain_params::{
     DEVNET_PARAMS, INBOUND_TX_WAIT_SECS, MAX_BLOCK_INTERVAL_SECS, MIN_DIFFICULTY,
@@ -105,6 +106,9 @@ macro_rules! node_flags {
                         the network starts, from which the difficulty counts the blocks that
                         are due (default 1762000000). A new network sets it to the time now:
                         one that starts on the default mines at almost no difficulty for weeks
+  --storage-engine NAME with --data-dir, the engine of the database in it: redb (default), one
+                        file, or rocksdb, a directory, whose writes stay fast as the chain
+                        grows. A directory keeps the engine it was started with
   --metrics-listen ADDR answer GET /metrics on ADDR (ip:port) with the process's figures in
                         the Prometheus text format; without it there is no metrics endpoint.
                         Not authenticated: keep it inside the deployment
@@ -160,6 +164,7 @@ Logs go to stderr, status lines to stdout. Ctrl-C or SIGTERM stops the process.
 pub const USAGE: &str = concat!(
     "\
 usage: spq-devnet run [--listen ADDR] [--peer ADDR]... [--data-dir DIR]
+                      [--storage-engine redb|rocksdb]
                       [--devnet] [--block-interval-secs N] [--difficulty N] [--fixed-difficulty]
                       [--min-price N] [--max-price N] [--scheme NAME[,NAME]] [--chain-id ID]
                       [--genesis-timestamp N]
@@ -261,6 +266,10 @@ pub enum CliError {
     /// A flag that sets a rule of the network, on a command line without `--devnet`: a node
     /// without it joins the testnet, whose rules are fixed. `flag` is the first such flag.
     NeedsDevnet { flag: String },
+    /// The value of `--storage-engine` is not an engine's name.
+    UnknownStorageEngine(String),
+    /// `--storage-engine` without `--data-dir`: the node would keep its chain in memory.
+    StorageEngineWithoutDataDir,
     /// `--keep-checkpoints` with `--no-proofs`: the node would verify no proof, and so keep
     /// no checkpoint.
     KeepCheckpointsWithoutProofs,
@@ -325,6 +334,16 @@ impl fmt::Display for CliError {
                 "`{flag}` sets a rule of the network, which only a development network \
                  (--devnet) lets you choose"
             ),
+            Self::UnknownStorageEngine(name) => {
+                write!(formatter, "unknown storage engine `{name}`; the engines:")?;
+                StorageEngine::ALL
+                    .iter()
+                    .try_for_each(|engine| write!(formatter, " {engine}"))
+            }
+            Self::StorageEngineWithoutDataDir => write!(
+                formatter,
+                "`--storage-engine` needs `--data-dir`: without one the chain is in memory"
+            ),
             Self::KeepCheckpointsWithoutProofs => write!(
                 formatter,
                 "`--keep-checkpoints` needs a proof verifier, and `--no-proofs` gives none"
@@ -365,6 +384,7 @@ pub fn default_config() -> DevnetConfig {
         relay_txs: true,
         produce_blocks: true,
         data_dir: None,
+        storage_engine: StorageEngine::default(),
         metrics_listen: None,
         api_listen: None,
         mining_rpc: None,
@@ -442,6 +462,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
     let mut min_price = devnet_params.fee_params.min_price();
     let mut max_price = devnet_params.fee_params.max_price();
     let mut mining_flags = MiningFlags::default();
+    let mut storage_engine = None;
     let mut is_checkpoint_cap_given = false;
     let producer = node_flags == NodeFlags::WithProducer;
     if !producer {
@@ -489,6 +510,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             "--listen" => RunFlag::Listen,
             "--peer" => RunFlag::Peer,
             "--data-dir" => RunFlag::DataDir,
+            "--storage-engine" => RunFlag::StorageEngine,
             "--difficulty" => RunFlag::Difficulty,
             "--min-price" => RunFlag::MinPrice,
             "--max-price" => RunFlag::MaxPrice,
@@ -524,6 +546,11 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
                 Err(error) => return Err(error),
             },
             RunFlag::DataDir => config.data_dir = Some(PathBuf::from(value)),
+            RunFlag::StorageEngine => {
+                let engine = StorageEngine::from_name(value)
+                    .ok_or_else(|| CliError::UnknownStorageEngine(value.clone()))?;
+                storage_engine = Some(engine);
+            }
             RunFlag::MinPrice | RunFlag::MaxPrice => {
                 let price =
                     GasPrice(value.parse::<u128>().map_err(|error| match error.kind() {
@@ -593,6 +620,12 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
         config.network = NetworkChoice::Devnet;
     } else if let Some(flag) = first_rule_flag {
         return Err(CliError::NeedsDevnet { flag: flag.clone() });
+    }
+    if let Some(engine) = storage_engine {
+        if config.data_dir.is_none() {
+            return Err(CliError::StorageEngineWithoutDataDir);
+        }
+        config.storage_engine = engine;
     }
     // After every flag: the data directory may follow on the command line. A node that
     // produces no blocks serves no mining calls, and takes none of their flags.
@@ -669,6 +702,7 @@ enum RunFlag {
     Listen,
     Peer,
     DataDir,
+    StorageEngine,
     Difficulty,
     MinPrice,
     MaxPrice,

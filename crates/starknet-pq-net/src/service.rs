@@ -1275,7 +1275,6 @@ where
                 let _ = reply.send(self.node.chain().main_chain_at(height));
             }
             Command::BlockTransactions(block_hash, reply) => {
-                // After reading the list, disk storage reads all listed copies from one snapshot.
                 let _ = reply.send(self.node.block_transactions(block_hash));
             }
             Command::BlockSignerKeys(block_hash, reply) => {
