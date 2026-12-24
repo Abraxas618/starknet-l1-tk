@@ -4,7 +4,7 @@ use starknet_pq_ledger_core::{BLOCK_GAS_LIMIT, GasPrice, MAX_TX_GAS};
 
 use super::test_support::config;
 use super::*;
-use crate::candidate_book::{CandidateCap, CandidateRefreshSecs};
+use crate::candidate_book::CandidateCap;
 use crate::transaction::test_support::address;
 
 #[test]
@@ -106,7 +106,6 @@ fn invalid_configs_are_named() {
     producer.producer = Some(ProducerConfig {
         maturity_secs: 0,
         rebuild_interval_secs: 0,
-        candidate_refresh: CandidateRefreshSecs::new(30).unwrap(),
         candidate_cap: CandidateCap::DEFAULT,
     });
     assert_eq!(

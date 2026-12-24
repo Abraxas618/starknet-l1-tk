@@ -580,7 +580,7 @@ struct ProducerState {
     /// and it is not executed again (`ACCOUNT_TX_DESIGN.md`, 4.5). None of the state is kept.
     /// Dropped with the rest when production stops for want of mining calls.
     built_block: Option<BuiltBlock>,
-    /// Time of the last refresh in Unix seconds.
+    /// When the template was last built or withdrawn, in Unix seconds.
     last_rebuild: u64,
     /// The candidates made for reward addresses on the current head ([`Node::candidate_for`]),
     /// each derived from a template on that head.
@@ -1505,7 +1505,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// Builds a template if the node has none and may produce again.
     fn resume_production(&mut self, now: u64) {
         if self.template().is_none() {
-            self.rebuild_template(now, false);
+            self.rebuild_template(now);
         }
     }
 }

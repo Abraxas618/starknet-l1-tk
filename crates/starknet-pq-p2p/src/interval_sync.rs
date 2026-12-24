@@ -435,7 +435,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         });
         self.send(peer, Message::GetProvenRanges(after));
         // Block production stops while an interval is being synced (design §3.7).
-        self.rebuild_template(now, false);
+        self.rebuild_template(now);
     }
 
     /// The interval sync, taken out of the node, if `peer` is its peer and it waits for

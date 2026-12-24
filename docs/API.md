@@ -277,9 +277,9 @@ curl -s --user "$(cat "$DATA_DIR/.cookie")" http://127.0.0.1:9550/ \
 | `getnetworkinfo()` | `version`, `subversion`, `protocolversion`, `connections`, `connections_in` and `connections_out`. Counts include handshakes in progress. `version` is `10000 × major + 100 × minor + patch`. |
 | `help([command])` | Usage for one command or a list of methods. An unknown command returns help text. |
 
-While the head is stable, `createauxblock` refreshes the template
-on request after one second, or sooner if a selected transaction leaves the pool.
-Even after a refresh, the same payout address can receive its previous candidate.
+While the head is stable, `createauxblock` rebuilds the template on request after a quarter
+of the block interval (at least one second), or sooner if a selected transaction leaves the
+pool. A payout address keeps its previous candidate while the transactions stay the same.
 
 After a start both calls answer -10 while the first sync is under way, unless the head is
 recent (within 144 block intervals of the clock). Later only a sync from proofs does so.

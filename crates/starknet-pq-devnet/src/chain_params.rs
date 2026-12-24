@@ -14,7 +14,7 @@ use starknet_pq_ledger_core::{
     MAX_TXS_PER_BLOCK, SigningKey, UNIT_DECIMALS,
 };
 use starknet_pq_p2p::block::BlockHeader;
-use starknet_pq_p2p::candidate_book::{CandidateCap, CandidateRefreshSecs};
+use starknet_pq_p2p::candidate_book::CandidateCap;
 use starknet_pq_p2p::config::{GenesisParams, NodeConfig, ProducerConfig};
 use starknet_pq_p2p::hash::{Address, DomainTag};
 use starknet_pq_p2p::pool::PoolLimits;
@@ -112,8 +112,9 @@ const MAX_TX_REQUESTS_IN_FLIGHT_PER_PEER: usize = 256;
 const MAX_TX_ANNOUNCES_TRACKED_PER_PEER: usize = 4_096;
 /// Transactions are eligible for the first template built after admission.
 const MATURITY_SECS: u64 = 0;
-/// Minimum interval between on-demand template refreshes, in seconds.
-const REBUILD_INTERVAL_SECS: u64 = 1;
+/// The rebuild interval of a template is the block interval divided by this, and at least a
+/// second (*policy*, design §6.5).
+const REBUILDS_PER_BLOCK_INTERVAL: u64 = 4;
 
 /// A development network's chain ID, genesis timestamp, initial difficulty, gas price bounds,
 /// signature schemes, block interval and difficulty adjustment.
@@ -309,11 +310,10 @@ impl ChainParams {
 
     /// The producer settings of the devnet: every candidate pays the address its mining call
     /// names.
-    pub const fn producer_config() -> ProducerConfig {
+    pub(crate) fn producer_config(&self) -> ProducerConfig {
         ProducerConfig {
             maturity_secs: MATURITY_SECS,
-            rebuild_interval_secs: REBUILD_INTERVAL_SECS,
-            candidate_refresh: CandidateRefreshSecs::DEFAULT,
+            rebuild_interval_secs: (self.block_interval_secs / REBUILDS_PER_BLOCK_INTERVAL).max(1),
             candidate_cap: CandidateCap::DEFAULT,
         }
     }

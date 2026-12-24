@@ -323,14 +323,23 @@ fn node_config_validates_for_a_relay_node_and_a_producer() {
     );
     assert_eq!(relay.pending_forget_intervals, 6);
 
-    let producer = ChainParams::producer_config();
+    let producer = params(CHAIN_ID, 10).producer_config();
     let producing =
         params(CHAIN_ID, 10).node_config(accounts.genesis_accounts(), true, Some(producer));
     assert_eq!(producing.validate(), Ok(()));
     assert_eq!(producing.producer, Some(producer));
-    assert_eq!(producer.rebuild_interval_secs, REBUILD_INTERVAL_SECS);
-    assert_eq!(producer.candidate_refresh.get(), 60);
     assert_eq!(producer.candidate_cap.get(), 1_000);
+}
+
+#[test]
+fn the_rebuild_interval_is_a_quarter_of_the_block_interval_and_at_least_a_second() {
+    for (block_interval_secs, expected) in [(1, 1), (7, 1), (8, 2), (20, 5)] {
+        let params = ChainParams {
+            block_interval_secs,
+            ..DEVNET_PARAMS
+        };
+        assert_eq!(params.producer_config().rebuild_interval_secs, expected);
+    }
 }
 
 #[test]

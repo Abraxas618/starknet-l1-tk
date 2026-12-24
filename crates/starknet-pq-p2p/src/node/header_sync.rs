@@ -51,7 +51,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         );
         // A sync that begins before the node has caught up pauses production (design §3.7).
         if self.template().is_some() && !self.may_produce() {
-            self.rebuild_template(now, false);
+            self.rebuild_template(now);
         }
     }
 

@@ -19,19 +19,16 @@ pub struct Candidate {
     block_hash: BlockHash,
     header: BlockHeader,
     template: Arc<SharedTemplate>,
-    made_at: u64,
 }
 
 impl Candidate {
-    /// The candidate of `template` that pays `reward_address`, made when the maker's clock
-    /// read `made_at`, in seconds since the Unix epoch. Costs one header hash.
-    pub fn new(template: Arc<SharedTemplate>, reward_address: Address, made_at: u64) -> Self {
+    /// The candidate of `template` that pays `reward_address`. Costs one header hash.
+    pub fn new(template: Arc<SharedTemplate>, reward_address: Address) -> Self {
         let header = template.header(reward_address);
         Self {
             block_hash: header.hash(),
             header,
             template,
-            made_at,
         }
     }
 
@@ -53,12 +50,6 @@ impl Candidate {
     /// The shared template the header was made from, which holds the block's transactions.
     pub const fn template(&self) -> &Arc<SharedTemplate> {
         &self.template
-    }
-
-    /// What the maker's clock read when it made the candidate, in seconds since the Unix
-    /// epoch. The header's timestamp is the template's, stamped when the template was built.
-    pub const fn made_at(&self) -> u64 {
-        self.made_at
     }
 }
 
@@ -108,54 +99,6 @@ impl fmt::Display for CandidateCapOutOfRange {
 }
 
 impl std::error::Error for CandidateCapOutOfRange {}
-
-/// The longest refresh time a producer takes (*policy*): an hour.
-pub const MAX_CANDIDATE_REFRESH_SECS: u64 = 3_600;
-
-/// The refresh time of a reward address's candidate, in seconds: while a head stands, the
-/// address gets a new candidate only once this long has passed since its latest was made, and
-/// only if the template's transactions changed. From one to [`MAX_CANDIDATE_REFRESH_SECS`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CandidateRefreshSecs(u64);
-
-impl CandidateRefreshSecs {
-    /// A minute (*policy*), as in Namecoin: a fixed default, not derived from the block
-    /// interval.
-    pub const DEFAULT: Self = Self(60);
-
-    /// A refresh time of `secs` seconds; an error if it is zero or above
-    /// [`MAX_CANDIDATE_REFRESH_SECS`].
-    pub const fn new(secs: u64) -> Result<Self, CandidateRefreshOutOfRange> {
-        if secs == 0 || secs > MAX_CANDIDATE_REFRESH_SECS {
-            return Err(CandidateRefreshOutOfRange { value: secs });
-        }
-        Ok(Self(secs))
-    }
-
-    /// The number of seconds: from one to [`MAX_CANDIDATE_REFRESH_SECS`].
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-/// A refresh time of `value` seconds was asked for: zero, or more than
-/// [`MAX_CANDIDATE_REFRESH_SECS`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CandidateRefreshOutOfRange {
-    pub value: u64,
-}
-
-impl fmt::Display for CandidateRefreshOutOfRange {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "the candidate refresh time is {} s, and must be 1..={MAX_CANDIDATE_REFRESH_SECS}",
-            self.value
-        )
-    }
-}
-
-impl std::error::Error for CandidateRefreshOutOfRange {}
 
 /// What [`CandidateBook::insert`] did.
 #[must_use = "a forgotten candidate means the cap was reached, which the caller reports"]
@@ -211,8 +154,8 @@ impl CandidateBook {
     /// Holds `candidate` and makes it the latest of its reward address. A book at its cap first
     /// forgets its oldest candidate, the one inserted before every other it holds, and says so
     /// in the result; if that one was the latest of its address, the address then has none.
-    /// A candidate the book holds already, made again, forgets nothing: it takes the place of
-    /// the one held, with the time it was now made at, and is the newest the book holds.
+    /// A candidate the book holds already, made again, forgets nothing and is the newest the
+    /// book holds.
     pub fn insert(&mut self, candidate: Candidate) -> Insertion {
         let block_hash = candidate.block_hash();
         let reward_address = candidate.reward_address();

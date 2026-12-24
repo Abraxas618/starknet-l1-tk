@@ -249,7 +249,7 @@ pub async fn launch(config: &DevnetConfig) -> Result<DevnetProducer, RunError> {
             .await
             .map_err(|error| RunError::Io(io::Error::other(error)))?
             .into();
-    let producer = config.produce_blocks.then(ChainParams::producer_config);
+    let producer = config.produce_blocks.then(|| params.producer_config());
     let mut node_config =
         config
             .params

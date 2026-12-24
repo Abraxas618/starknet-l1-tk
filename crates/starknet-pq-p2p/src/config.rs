@@ -11,7 +11,7 @@ use starknet_pq_ledger_core::{
 use starknet_pq_pow::compact_target::CompactTarget;
 
 use crate::block::{BlockHeader, MAX_TXS_PER_BLOCK_WIRE};
-use crate::candidate_book::{CandidateCap, CandidateRefreshSecs};
+use crate::candidate_book::CandidateCap;
 use crate::checkpoint_cap::CheckpointCap;
 use crate::hash::{Address, BlockHash, Digest};
 use crate::merkle::tx_list_root;
@@ -28,11 +28,9 @@ pub struct ProducerConfig {
     /// A transaction is mature, and so goes into a template, this many seconds after it
     /// entered the pool (design §6.2).
     pub maturity_secs: u64,
-    /// Minimum interval between requested refreshes while the template remains usable (§6.5).
+    /// A request on the same head rebuilds the template once this long has passed since its
+    /// last rebuild, or sooner if one of its transactions left the pool (design §6.5).
     pub rebuild_interval_secs: u64,
-    /// How long the candidate of a reward address stands before new transactions give the
-    /// address a new one ([`crate::node::Node::candidate_for`], design §6.8).
-    pub candidate_refresh: CandidateRefreshSecs,
     /// The most candidates remembered for reward addresses on one head (design §6.8).
     pub candidate_cap: CandidateCap,
 }

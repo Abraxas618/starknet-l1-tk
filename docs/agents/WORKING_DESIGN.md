@@ -2163,7 +2163,7 @@ newest first).
 3. **Age.** Drop pool transactions older than `pool_tx_ttl` by `first_seen`.
    Other producers can still include them until the nonce expires (5.4).
 4. Pool below its limit again → clear `last_evicted_price` (*policy*).
-5. Producing: refresh the `template` on the new head (6.5).
+5. Producing: rebuild the `template` on the new head (6.5).
 
 **E7. The pool is over its limit.**
 
@@ -2473,7 +2473,7 @@ again. The implementation design has a producer build from startup. Bitcoin Core
 Dogecoin Core build a block only for a caller of `getblocktemplate` or `createauxblock`,
 and so does this node, so that one nobody mines on spends no execution on templates. The
 candidate keeps the exact timestamp used to simulate its template, including the release
-phase. A refresh can change the template while a miner continues working on an earlier
+phase. A rebuild can change the template while a miner continues working on an earlier
 candidate.
 
 | Event | Producer action |
@@ -2482,8 +2482,13 @@ candidate.
 | No mining call for `IDLE_PRODUCTION_INTERVALS` block intervals | Stop producing: drop the template and the candidates. |
 | New head, including a fork switch (E6) | Rebuild immediately on the final head when producing, also during a sync that does not pause production (3.7). |
 | A sync that pauses production starts or ends (3.7) | Withdraw the template and the candidates, and rebuild when it ends or no longer pauses production. Any other sync changes neither. |
-| Template or candidate request | Refresh before answering if the rebuild interval has elapsed or a transaction in the template has left the pool. |
-| Admission or an idle clock tick | No template refresh. |
+| Template or candidate request | Rebuild before answering if the rebuild interval has elapsed, a transaction in the template has left the pool, or there is no template. |
+| Admission or an idle clock tick | No template rebuild. |
+
+The rebuild interval is a quarter of the block interval, and at least a second (*policy*):
+5 s with blocks every 20 s. Most transactions that arrive after a head then enter the next
+block. A shorter interval would execute more templates, and give a pool more jobs to send to
+all its miners, for little gain.
 
 The node serves templates on request. It logs pauses and resumptions locally.
 A head change or a pause in production invalidates all outstanding candidates.
@@ -2549,7 +2554,7 @@ No rule is special for the first blocks.
 ### 6.7 Open questions
 
 - The value of `R₀`.
-- Template rebuild interval: a default (suggest 1 s). `maturity_delay`.
+- The value of `maturity_delay` (6.2).
 - The pool interface (6.8): the fields and byte orders of `createauxblock` and `submitauxblock` are Namecoin's
   (6.8, step 2), to be checked against the pool software they are tested with and confirmed with miners before
   they are frozen (requirement 3); whether the producer tells the pool that a new candidate is ready, where the two calls leave the pool to
@@ -2705,15 +2710,13 @@ no value for `localservices`, `localservicesnames`, `timeoffset`, `networkactive
 `incrementalfee`, `localaddresses` and `warnings`. `localrelay` is not published: the node's `relay_txs` says it
 keeps a transaction pool and wants announcements, which is not shown to mean what Bitcoin Core's field does.
 
-After any template refresh (6.5), making a new candidate for a reward address costs
+After any template rebuild (6.5), making a new candidate for a reward address costs
 one header hash. Candidates of the same template share its transactions and timestamp.
 The answer includes the block hash, header, height and credit to the address (6.4).
 
-On the same head, the producer returns the previous candidate for an address unless
-a transaction in that candidate has left the pool, or **both** the candidate refresh
-interval has elapsed and the template's transaction list differs. The candidate
-interval runs from the time the candidate was made and defaults to 60 s (range 1 s
-to 1 hour). A candidate's timestamp stays valid as the clock advances on that head (6.3).
+On the same head, the producer returns the previous candidate for an address until the
+template lists other transactions. A candidate's timestamp stays valid as the clock advances
+on that head (6.3).
 
 The node refuses the call while a sync pauses production (3.7), when it has no template or when the combined
 block reward and fees exceed the largest amount (4.2).

@@ -30,7 +30,7 @@ use starknet_pq_net::service::{
 use starknet_pq_net::transport::{NoSessionAuth, dial};
 use starknet_pq_net::verification_stats::SchemeVerification;
 use starknet_pq_p2p::block::BlockHeader;
-use starknet_pq_p2p::candidate_book::{CandidateCap, CandidateRefreshSecs};
+use starknet_pq_p2p::candidate_book::CandidateCap;
 use starknet_pq_p2p::config::{NodeConfig, ProducerConfig};
 use starknet_pq_p2p::hash::{Address, BlockHash, Digest};
 use starknet_pq_p2p::interval_size::IntervalSize;
@@ -77,7 +77,6 @@ fn node_config(relay_txs: bool, producer: bool) -> NodeConfig {
         producer: producer.then_some(ProducerConfig {
             maturity_secs: 0,
             rebuild_interval_secs: 1,
-            candidate_refresh: CandidateRefreshSecs::new(30).unwrap(),
             candidate_cap: CandidateCap::DEFAULT,
         }),
         ..default_node_config()

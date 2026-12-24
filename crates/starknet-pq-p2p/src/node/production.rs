@@ -26,8 +26,8 @@ use crate::node::{
 use crate::peer::Peer;
 
 impl<S: Storage, R: ConsensusRules> Node<S, R> {
-    /// Requests a mining template at Unix time `now`. A missing pool transaction
-    /// makes the current template unusable even within the refresh interval (§6.5).
+    /// Requests a mining template at Unix time `now`. Within the rebuild interval the last one
+    /// stands, unless one of its transactions left the pool (§6.5).
     ///
     /// This is a mining call: a node that produces nothing starts producing here, with a
     /// template built for this call when it may produce (none until then), and goes on until
@@ -42,7 +42,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 template: None,
                 last_shared: None,
                 built_block: None,
-                // Built at once: no refresh interval has run.
+                // Built at once: no rebuild interval has run.
                 last_rebuild: 0,
                 candidates: CandidateBook::new(config.candidate_cap),
                 candidate_txs: HashMap::new(),
@@ -56,9 +56,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if now.saturating_sub(producer.last_rebuild) >= config.rebuild_interval_secs
             || producer
                 .shared_template()
-                .is_some_and(|shared| !shared.all_in_pool(&self.pool))
+                .is_none_or(|shared| !shared.all_in_pool(&self.pool))
         {
-            self.rebuild_template(now, false);
+            self.rebuild_template(now);
             self.forget_past_held_cap(now);
         }
         self.template()
@@ -66,34 +66,25 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
 
     /// Requests work for `reward_address` at Unix time `now` (§6.8).
     ///
-    /// On the same head a candidate keeps its timestamp until a transaction leaves
-    /// the pool or the transaction list changes and the address refresh interval
-    /// has elapsed. Earlier candidates can still receive proofs until forgotten.
+    /// On the same head an address keeps its candidate, timestamp included, until the template
+    /// lists other transactions. Earlier candidates can still receive proofs until forgotten.
     pub fn candidate_for(
         &mut self,
         reward_address: Address,
         now: u64,
     ) -> Result<AddressCandidate, CandidateRefusal> {
-        self.request_template(now)
+        let shared = self
+            .request_template(now)
+            .map(Arc::clone)
             .ok_or(CandidateRefusal::NoTemplate)?;
-        let (Some(producer_config), Some(producer)) =
-            (self.config.producer, self.producer.as_ref())
-        else {
-            return Err(CandidateRefusal::NoTemplate);
-        };
-        let shared = producer
-            .shared_template()
-            .ok_or(CandidateRefusal::NoTemplate)?;
-        let refresh_secs = producer_config.candidate_refresh.get();
+        let producer = self
+            .producer
+            .as_mut()
+            .expect("a node with a template has a producer");
         let standing = producer
             .candidates
             .latest_of(reward_address)
-            .filter(|latest| {
-                // A local timer: a clock that went back counts as no time passed.
-                let refresh_passed = now.saturating_sub(latest.made_at()) >= refresh_secs;
-                (latest.template().tx_list == shared.tx_list || !refresh_passed)
-                    && latest.template().all_in_pool(&self.pool)
-            });
+            .filter(|latest| latest.template().tx_list == shared.tx_list);
         if let Some(candidate) = standing {
             return AddressCandidate::new(candidate, &self.rules);
         }
@@ -104,10 +95,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if self.config.is_too_new(shared.timestamp, now) {
             return Err(CandidateRefusal::NoTemplate);
         }
-        let candidate = Candidate::new(Arc::clone(shared), reward_address, now);
+        let candidate = Candidate::new(shared, reward_address);
         // Before the candidate is remembered: a refusal changes nothing.
         let mut response = AddressCandidate::new(&candidate, &self.rules)?;
-        let producer = self.producer.as_mut().expect("checked above");
         response.forgotten = producer.candidates.insert(candidate).forgotten;
         if response.forgotten.is_some() {
             producer.forget_unlisted_candidate_txs();
@@ -396,11 +386,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         }
     }
 
-    /// Refreshes the template, or pauses production where the node may not produce
-    /// ([`Node::may_produce`]). A head change resets the refresh interval even if production
-    /// remains paused.
+    /// Rebuilds the template, or pauses production where the node may not produce
+    /// ([`Node::may_produce`]).
     /// Transactions that fail in the block leave the pool (account design §4.5).
-    pub(super) fn rebuild_template(&mut self, now: u64, reset_interval_on_pause: bool) {
+    pub(super) fn rebuild_template(&mut self, now: u64) {
         let Some(producer_config) = self.config.producer else {
             return;
         };
@@ -455,7 +444,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 producer.built_block = Some(built_block);
                 (Some(shared), failed)
             }
-            None if producer.template.is_none() && !reset_interval_on_pause => return,
+            None if producer.template.is_none() => return,
             None => (None, Vec::new()),
         };
         let template = shared.clone();

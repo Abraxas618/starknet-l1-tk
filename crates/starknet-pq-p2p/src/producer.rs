@@ -158,7 +158,7 @@ impl SharedTemplate {
         }
     }
 
-    /// A replacement or eviction can invalidate a template before its next refresh.
+    /// A replacement or eviction can invalidate a template before its next rebuild.
     pub(crate) fn all_in_pool(&self, pool: &TxPool) -> bool {
         self.tx_list
             .iter()

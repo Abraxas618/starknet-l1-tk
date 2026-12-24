@@ -604,7 +604,7 @@ impl NodeHandle {
         self.ask(Command::SyncState).await
     }
 
-    /// Requests the current template, refreshing it if due: a mining call, which starts
+    /// Requests the current template, rebuilding it if due: a mining call, which starts
     /// production on a node that has none. Returns `None` while the node has no template: it
     /// produces no blocks, or production waits for a sync.
     pub async fn template(&self) -> Result<Option<Arc<SharedTemplate>>, ServiceStopped> {

@@ -304,7 +304,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if new_head {
             self.actions.push(Action::HeadChanged(head));
         }
-        self.rebuild_template(now, true);
+        self.rebuild_template(now);
     }
 
     fn place_again(&mut self, account: Address, mut returned: Vec<Transaction>, now: u64) {
