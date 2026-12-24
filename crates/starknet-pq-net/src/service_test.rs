@@ -493,6 +493,7 @@ async fn a_peer_is_stalled_when_its_send_queue_is_full_not_when_its_writer_has_e
         tasks: Vec::new(),
         ping_in_flight: None,
         last_ping: Instant::now(),
+        address_exchange: AddressExchange::new(Direction::Inbound, Instant::now()),
     };
     // A queue of one message, which nobody writes: the second does not fit.
     let (send_queue, _queued) = mpsc::channel(1);
@@ -532,6 +533,7 @@ async fn a_ban_made_while_dispatching_is_known_before_the_next_dials() {
         tasks: Vec::new(),
         ping_in_flight: None,
         last_ping: Instant::now(),
+        address_exchange: AddressExchange::new(Direction::Inbound, Instant::now()),
     };
     assert!(connected.queue(&request()));
     service.peers.insert(PEER, connected);

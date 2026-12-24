@@ -1,5 +1,7 @@
 //! Starknet L1 networking: the peer protocol of `starknet-pq-p2p` on real sockets.
 //!
+//! - `address_exchange`, private to the crate: what a node asks one peer about addresses and
+//!   takes from it.
 //! - [`framing`]: length-prefixed frames and the preamble that opens every connection.
 //! - [`transport`]: the one TCP connection per peer (design §1.4), dialing, reading the
 //!   preamble of an accepted connection, and the session-authentication hook.
@@ -14,12 +16,14 @@
 //! - [`unix_clock`]: the wall clock every process of a node reads the time from.
 //!
 //! Not here yet:
-//! - Discovery (design §1): the peers a node dials are the ones its caller names.
+//! - Dialing the addresses a node hears of (design §1): the peers a node dials are the ones
+//!   its caller names.
 //! - TLS with the hybrid `X25519MLKEM768` key exchange and the post-quantum session signature
 //!   (design §1.2–1.3), whose scheme is still open. Connections are plain TCP, which the design
 //!   accepts for safety (everything relayed is self-verifying) but not for liveness against an
 //!   on-path attacker.
 
+mod address_exchange;
 pub mod framing;
 pub mod message_stats;
 pub mod peer_manager;

@@ -3109,6 +3109,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "starknet-pq-discovery"
+version = "0.1.0"
+dependencies = [
+ "starknet-pq-primitives",
+ "zeroize",
+]
+
+[[package]]
 name = "starknet-pq-json-rpc-client"
 version = "0.1.0"
 dependencies = [
@@ -3167,11 +3175,13 @@ dependencies = [
  "getrandom 0.3.4",
  "socket2",
  "starknet-pq-authorization-proof",
+ "starknet-pq-discovery",
  "starknet-pq-ledger-core",
  "starknet-pq-p2p",
  "starknet-pq-pow",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -3180,6 +3190,7 @@ version = "0.1.0"
 dependencies = [
  "hashlink",
  "starknet-pq-authorization-proof",
+ "starknet-pq-discovery",
  "starknet-pq-ledger-core",
  "starknet-pq-pow",
  "tracing",

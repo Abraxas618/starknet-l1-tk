@@ -500,10 +500,11 @@ Contents:
 
 ## 1. Discovery
 
-### 1.1 None yet: a node dials the addresses it is given
+### 1.1 A node dials the addresses it is given
 
 - A node dials the addresses or names its operator gives it (`--peer`), and accepts the peers that dial it, up to
-  the inbound caps (1.4). It learns no address from a peer and tells none.
+  the inbound caps (1.4). It records the addresses its peers tell it and tells them to peers that ask (1.5), and
+  dials none of them yet.
 - **Reference for the connection manager:** reth's peer manager (`reth-network`, `PeersConfig`: slot refill,
   backoff, bans, persisted peers, reputation). MIT/Apache, but tied to reth types, so we copy the design
   rather than depend on it.
@@ -511,8 +512,9 @@ Contents:
   does. Discovery v5 gives every node a record signed with a secp256k1 key, a classical identity that nothing
   else in a node needs. A post-quantum signature cannot take its place: a record holds 300 bytes, and an SLH-DSA
   signature is 7,856 B at the 128s parameters.)
-- **A library no node uses yet** (`starknet-pq-discovery`), after Bitcoin Core 28.0's address manager. The node
-  still does only what the first bullet says.
+- **The address book** (`starknet-pq-discovery`), after Bitcoin Core 28.0's address manager. A node uses its
+  addresses, its policies, adding a reported address and the addresses to share (1.5); the rest no node uses
+  yet.
     - *Address.* An IP address and a TCP port, encoded as a tag (1: IPv4, 2: IPv6), the IP's bytes and the port.
       An IPv4-mapped IPv6 address is the IPv4 address and has no encoding of its own. One module knows what an
       address is made of, so another format replaces it there.
@@ -552,7 +554,8 @@ Contents:
 | Session authentication | After the TLS handshake: hybrid signature (SLH-DSA + a classical signature) over the TLS session exporter. Open: what a peer's keys are checked against, since a node publishes no record |
 | Bans | The node's policy, not a protocol rule (4.8): a bad-point score per IP, halved every minute; never for relaying a block that turns out invalid |
 
-There is no DNS seeder of our own, no address book of our own, and no `RequestAddresses`/`Addresses` messages.
+There is no DNS seeder of our own. The address book and the `GetAddr`/`Addr` messages are Bitcoin's design (1.1,
+1.5).
 
 Open:
 
@@ -654,6 +657,8 @@ handshake is done; from another, a `Ping` or `Pong` reaches the node as a messag
 `Handshake`, and the node disconnects the peer. The time a peer takes to answer is not
 measured yet.
 
+**Addresses.** The transport also asks for addresses and answers (1.5).
+
 **Accepting.** The connection manager decides when the connection is accepted, before a byte is read from it: not an
 IP that is banned, at most `max_inbound` (32) connections in all, at most `max_inbound_per_ip` (10) from one IP, and no
 limit per IP for a loopback address, so a development network on one machine is not held to it. An accepted connection
@@ -678,6 +683,34 @@ built, whole messages with the kernel limit and the 1 MiB limit, is not measured
 announcement waits for up to about a megabyte. The wait is a metric, `spq_message_send_wait_seconds`
 (`docs/DEVNET.md`): if it shows `BlockAnnounce` waiting on a stressed network, add
 the priority.
+
+### 1.5 Address gossip: `GetAddr` and `Addr`
+
+The service that runs a node on its sockets (`starknet-pq-net`) holds the node's address book (1.1) and
+exchanges addresses with peers whose handshake is done, by Bitcoin Core's rules. The node itself takes neither
+message from such a peer; from a peer whose handshake is not done, either is a message before the handshake, and
+the node disconnects the peer.
+
+- **Messages.** `GetAddr` is its tag alone. `Addr` is a list of at most 1,000 addresses, each with the time it
+  was last seen (1.1, "Addresses to share"); a longer list does not decode, which is scored as any message
+  that does not (4.8).
+- **Asking.** A node sends one `GetAddr` to each peer it dials, once the peer's handshake is done. It asks no
+  peer that dialed it: such a peer may be there to fill the node's book.
+- **Answering.** A node answers the first `GetAddr` of a peer that dialed it with one `Addr` of the addresses to
+  share, at most 1,000, which may be none. It answers no later `GetAddr` on that connection, so that a peer
+  does not read the book through many requests, and none from a peer it dialed, which could tell the node
+  addresses of its own making and know the node again by them in an answer. An unanswered `GetAddr` costs the
+  peer nothing.
+- **Recording.** Every address of an `Addr` the node takes is reported to the book with the peer as its source
+  and aged by 2 hours, so that a relayed address never looks fresher than one heard of directly; the peer's own
+  address, the one the connection is with, is not aged. The node takes
+  as many addresses of a message, the first ones, as the peer's allowance: 1 when the peer connects, 1,000 more
+  when the node sends it `GetAddr`, and 1 more every 10 seconds while it is under 1,000. The rest are dropped
+  and cost the peer nothing. A node forwards no address it hears yet, and announces none of its own.
+- **Policy.** A service keeps the addresses the internet routes unless its caller sets the private network's
+  policy (1.1). The devnet's runner does not set it yet, so a devnet's nodes, whose addresses the internet
+  does not route, record no address and tell none.
+- **Not stored.** The book starts empty, with a new key, every time a node starts.
 
 ---
 
@@ -726,6 +759,7 @@ validation, execution) is section 4.
 | `GetProvenRanges(after)` | `ProvenRanges`: the ranges of the replier's proven chain that start after `after`, up to its next checkpoint or its latest chain proof, each with its last block and its records, and that proof; the first of those ranges without the proof, where one reply does not hold them all; or nothing | fast sync (8.5): every node serves it; a node with a verifier sends it once it is synced, and one that is behind, with its proven chain ending at its head, sends it when a peer's handshake claims more work |
 | `GetRangeDigests(after)` | `RangeDigests`: the 32-byte digest of each of those ranges, and that proof; or nothing | fast sync (8.5): every node serves it; a node sends it to a peer whose ranges came without a proof, when it holds no verified proof of that peer's that covers them |
 | `Ping(nonce)` | `Pong(nonce)` | the transport's check that a peer is still there (1.4) |
+| `GetAddr` | `Addr(List[(address, last_seen)])`, or nothing | addresses of other nodes (1.5); a node also takes an `Addr` it did not ask for |
 | `BlockAnnounce(header, aux_pow, List[tx_entry])` | (none) | a block is relayed as its header, its AuxPoW (6.1) and its transaction list, not the full block |
 | `GetHeaders(locator, stop_hash?)` | `Headers(List[(header, aux_pow)])` | unknown parent, sync (section 3) |
 | `GetBlockTxHashes(List[block_hash])` | `BlockTxHashes(List[(block_hash, List[tx_entry])])` + `NotFound(List[block_hash])` | the transaction list of a block known only by its header (section 3) |

@@ -31,7 +31,7 @@ use crate::chain_watch::{ChainBlock, ChainWatch};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunConfig {
     pub listen: SocketAddr,
-    /// Peers to dial; more arrive through them only if discovery is wired, which it is not.
+    /// Peers to dial; the node dials no address it hears of from them (design §1.1).
     pub peers: Vec<SocketAddr>,
     /// Peers to dial by `host:port` name. A name is resolved again every few seconds, so a peer
     /// whose address changes (a restarted pod) is found again.

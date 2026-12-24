@@ -14,6 +14,8 @@ workspace = true
 hashlink = "0.12.2"
 starknet-pq-ledger-core = { path = "../starknet-pq-ledger-core" }
 starknet-pq-authorization-proof = { path = "../starknet-pq-authorization-proof" }
+# The addresses of nodes that peers tell each other.
+starknet-pq-discovery = { path = "../starknet-pq-discovery" }
 starknet-pq-pow = { path = "../starknet-pq-pow" }
 tracing = { version = "0.1.0", default-features = false, features = ["std"] }
 

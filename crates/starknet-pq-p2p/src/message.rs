@@ -13,6 +13,7 @@ use crate::transaction::{MAX_TX_BODY_BYTES, Transaction, TxBody};
 use crate::tx_list_entry::TxListEntry;
 use crate::units::{ConnectionNonce, NetworkId, PingNonce, ProtocolVersion};
 use starknet_pq_authorization_proof::MAX_AUTHORIZATION_PROOF_BYTES;
+use starknet_pq_discovery::SeenAddress;
 use starknet_pq_ledger_core::{
     Decode, DecodeError, Encode, Reader, decode_list, decode_option, encode_list, encode_option,
 };
@@ -33,6 +34,8 @@ pub const MAX_LOCATOR_HASHES: usize = 128;
 /// Most headers in one `Headers` reply on the wire (Bitcoin's 2,000). A network's
 /// `max_headers_per_reply` is at most this.
 pub const MAX_HEADERS_PER_MESSAGE: usize = 2_000;
+/// Most addresses in one `Addr` (Bitcoin's 1,000).
+pub const MAX_ADDRESSES_PER_MESSAGE: usize = 1_000;
 /// Longest encoded message, in bytes. Every message's worst case fits (checked below).
 pub const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
@@ -277,6 +280,11 @@ pub enum Message {
     Ping(PingNonce),
     /// The answer to a `Ping`, with its number.
     Pong(PingNonce),
+    /// Asks for addresses of other nodes (design §1.5): a peer may answer with an `Addr`.
+    GetAddr,
+    /// Addresses of nodes, each with the time it was last seen, in answer to a `GetAddr` or
+    /// unasked. At most [`MAX_ADDRESSES_PER_MESSAGE`].
+    Addr(Vec<SeenAddress>),
 }
 
 impl Message {
@@ -298,6 +306,8 @@ impl Message {
     const RANGE_DIGESTS_TAG: u8 = 15;
     const PING_TAG: u8 = 16;
     const PONG_TAG: u8 = 17;
+    const GET_ADDR_TAG: u8 = 18;
+    const ADDR_TAG: u8 = 19;
 
     /// The connection this message travels on.
     pub const fn channel(&self) -> Channel {
@@ -312,7 +322,7 @@ impl Message {
     }
 
     /// The names of the kinds of message, at each kind's [`Self::kind`].
-    pub const KIND_NAMES: [&'static str; 18] = [
+    pub const KIND_NAMES: [&'static str; 20] = [
         "Handshake",
         "TxAnnounce",
         "GetTxs",
@@ -331,6 +341,8 @@ impl Message {
         "RangeDigests",
         "Ping",
         "Pong",
+        "GetAddr",
+        "Addr",
     ];
 
     /// The message's kind as an index into [`Self::KIND_NAMES`]: its tag on the wire.
@@ -354,6 +366,8 @@ impl Message {
             Self::RangeDigests(_) => Self::RANGE_DIGESTS_TAG,
             Self::Ping(_) => Self::PING_TAG,
             Self::Pong(_) => Self::PONG_TAG,
+            Self::GetAddr => Self::GET_ADDR_TAG,
+            Self::Addr(_) => Self::ADDR_TAG,
         }) as usize
     }
 
@@ -438,6 +452,11 @@ impl Encode for Message {
                 out.push(Self::PONG_TAG);
                 nonce.encode_to(out);
             }
+            Self::GetAddr => out.push(Self::GET_ADDR_TAG),
+            Self::Addr(addresses) => {
+                out.push(Self::ADDR_TAG);
+                encode_list(addresses, out);
+            }
         }
     }
 }
@@ -483,6 +502,8 @@ impl Decode for Message {
             Self::RANGE_DIGESTS_TAG => Self::RangeDigests(RangeDigestsReply::decode_from(reader)?),
             Self::PING_TAG => Self::Ping(PingNonce::decode_from(reader)?),
             Self::PONG_TAG => Self::Pong(PingNonce::decode_from(reader)?),
+            Self::GET_ADDR_TAG => Self::GetAddr,
+            Self::ADDR_TAG => Self::Addr(decode_list(reader, "Addr", MAX_ADDRESSES_PER_MESSAGE)?),
             tag => {
                 return Err(DecodeError::UnknownTag {
                     type_name: "Message",

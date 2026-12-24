@@ -8,30 +8,22 @@
 
 #[path = "common/test_config.rs"]
 mod test_config;
+#[path = "common/test_peer.rs"]
+mod test_peer;
 
 use std::io::ErrorKind;
-use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use starknet_pq_net::framing::{FrameError, read_message, write_message};
-use starknet_pq_net::service::{NodeHandle, ServiceConfig, start};
-use starknet_pq_net::transport::{NoSessionAuth, dial};
-use starknet_pq_net::unix_clock::now_secs;
-use starknet_pq_p2p::message::{Handshake, Message};
-use starknet_pq_p2p::node::Node;
-use starknet_pq_p2p::rules::FixedTargetRules;
-use starknet_pq_p2p::storage::MemoryStorage;
-use starknet_pq_p2p::transaction::Amount;
-use starknet_pq_p2p::units::{ConnectionNonce, PingNonce, ProtocolVersion};
-use starknet_pq_pow::compact_target::CompactTarget;
-use starknet_pq_pow::work::Work;
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use starknet_pq_net::service::NodeHandle;
+use starknet_pq_net::transport::dial;
+use starknet_pq_p2p::message::Message;
+use starknet_pq_p2p::units::PingNonce;
+use tokio::net::tcp::OwnedReadHalf;
 
-use crate::test_config::{NETWORK, default_node_config};
+use crate::test_config::NETWORK;
+use crate::test_peer::{NOT_WITHIN_A_TEST, WAIT, dialing_peer, next_message, spawn_node};
 
-const WAIT: Duration = Duration::from_secs(20);
-/// A time no test runs for: a timer set to it does not fire within one.
-const NOT_WITHIN_A_TEST: Duration = Duration::from_secs(3_600);
 /// Ping times short enough for a test to wait out.
 const PING_INTERVAL: Duration = Duration::from_millis(200);
 const PING_TIMEOUT: Duration = Duration::from_secs(4);
@@ -41,8 +33,8 @@ const DELAY_ALLOWED: Duration = Duration::from_secs(1);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn node_answers_a_ping_with_its_number() {
-    let node = spawn_node(NOT_WITHIN_A_TEST, NOT_WITHIN_A_TEST).await;
-    let (mut from_node, mut to_node) = handshaken_peer(&node).await;
+    let node = spawn_node_with_pings(NOT_WITHIN_A_TEST, NOT_WITHIN_A_TEST).await;
+    let (mut from_node, mut to_node) = dialing_peer(&node).await;
     for nonce in [PingNonce(7), PingNonce(u64::MAX)] {
         write_message(&mut to_node, &Message::Ping(nonce))
             .await
@@ -58,9 +50,9 @@ async fn node_answers_a_ping_with_its_number() {
 /// one before, so no delay in reading one can fail a node that waited.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn node_pings_a_peer_that_answers_once_an_interval_and_keeps_it() {
-    let node = spawn_node(PING_INTERVAL, PING_TIMEOUT).await;
+    let node = spawn_node_with_pings(PING_INTERVAL, PING_TIMEOUT).await;
     let dialed_at = Instant::now();
-    let (mut from_node, mut to_node) = handshaken_peer(&node).await;
+    let (mut from_node, mut to_node) = dialing_peer(&node).await;
     let (mut nonce, mut pinged_at) = first_ping(&mut from_node, dialed_at).await;
     let mut num_pings = 1;
     // At least once, and until an unanswered first ping would have had the peer dropped.
@@ -95,10 +87,10 @@ async fn node_pings_a_peer_that_answers_once_an_interval_and_keeps_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn node_drops_a_peer_that_answers_no_ping_and_keeps_one_that_answers() {
-    let node = spawn_node(PING_INTERVAL, PING_TIMEOUT).await;
+    let node = spawn_node_with_pings(PING_INTERVAL, PING_TIMEOUT).await;
     spawn_answering_peer(&node).await;
     let dialed_at = Instant::now();
-    let (mut from_node, _to_node) = handshaken_peer(&node).await;
+    let (mut from_node, _to_node) = dialing_peer(&node).await;
     let (_, pinged_at) = first_ping(&mut from_node, dialed_at).await;
     assert_closed_at_the_timeout(&mut from_node, dialed_at, pinged_at).await;
     assert_eq!(node.num_peers().await.unwrap(), 1);
@@ -110,10 +102,10 @@ async fn node_drops_a_peer_that_answers_no_ping_and_keeps_one_that_answers() {
 /// close too late.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn node_drops_a_peer_that_answers_a_ping_with_another_number() {
-    let node = spawn_node(PING_INTERVAL, PING_TIMEOUT).await;
+    let node = spawn_node_with_pings(PING_INTERVAL, PING_TIMEOUT).await;
     spawn_answering_peer(&node).await;
     let dialed_at = Instant::now();
-    let (mut from_node, mut to_node) = handshaken_peer(&node).await;
+    let (mut from_node, mut to_node) = dialing_peer(&node).await;
     let (nonce, pinged_at) = first_ping(&mut from_node, dialed_at).await;
     // A fixed wait, which times what the test sends and stands for no check: the pong goes
     // out half way through the ping's time. That is more than the delay allowed to the
@@ -137,7 +129,7 @@ async fn node_disconnects_a_peer_that_pings_or_pongs_before_its_handshake() {
     for message in [Message::Ping(PingNonce(7)), Message::Pong(PingNonce(7))] {
         // A node for each message: the disconnect scores the peer's address, and a node
         // refuses the next connection from it.
-        let node = spawn_node(PING_INTERVAL, NOT_WITHIN_A_TEST).await;
+        let node = spawn_node_with_pings(PING_INTERVAL, NOT_WITHIN_A_TEST).await;
         let link = dial(node.local_addr().unwrap(), NETWORK, WAIT)
             .await
             .unwrap();
@@ -209,31 +201,20 @@ async fn assert_closed(from_node: &mut OwnedReadHalf) {
     assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
 }
 
-/// A node on a free port of localhost with these ping times.
-async fn spawn_node(ping_interval: Duration, ping_timeout: Duration) -> NodeHandle {
-    let rules = FixedTargetRules {
-        target: CompactTarget::EASIEST,
-        reward: Amount(1),
-    };
-    // No handshake deadline within a test, so that a connection the node closes is closed
-    // for what the test did.
-    let mut node_config = default_node_config();
-    node_config.request_timeout_secs = NOT_WITHIN_A_TEST.as_secs();
-    let node = Node::new(node_config, MemoryStorage::new(), rules, now_secs()).unwrap();
-    let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let mut config = ServiceConfig::new(NETWORK, Some(listen));
-    config.tick_interval = Duration::from_millis(20);
-    config.ping_interval = ping_interval;
-    config.ping_timeout = ping_timeout;
-    let (handle, _task) = start(node, config, NoSessionAuth).await.unwrap();
-    handle
+/// A node with these ping times.
+async fn spawn_node_with_pings(ping_interval: Duration, ping_timeout: Duration) -> NodeHandle {
+    spawn_node(|config| {
+        config.ping_interval = ping_interval;
+        config.ping_timeout = ping_timeout;
+    })
+    .await
 }
 
 /// A peer of `node` that answers every `Ping` with its `Pong`, on a task of its own, until
 /// the connection ends. Nothing waits for the task: a test sees a peer that stopped answering
 /// in the node's number of peers.
 async fn spawn_answering_peer(node: &NodeHandle) {
-    let (mut from_node, mut to_node) = handshaken_peer(node).await;
+    let (mut from_node, mut to_node) = dialing_peer(node).await;
     tokio::spawn(async move {
         while let Ok((message, _)) = read_message(&mut from_node).await {
             if let Message::Ping(nonce) = message
@@ -245,34 +226,4 @@ async fn spawn_answering_peer(node: &NodeHandle) {
             }
         }
     });
-}
-
-/// Connects to `node` and exchanges handshakes with it.
-async fn handshaken_peer(node: &NodeHandle) -> (OwnedReadHalf, OwnedWriteHalf) {
-    let link = dial(node.local_addr().unwrap(), NETWORK, WAIT)
-        .await
-        .unwrap();
-    let (mut from_node, mut to_node) = link.stream.into_split();
-    let Message::Handshake(node_handshake) = next_message(&mut from_node).await else {
-        panic!("the node's first message is not its handshake");
-    };
-    let handshake = Message::Handshake(Handshake {
-        version: ProtocolVersion::V1,
-        network: NETWORK,
-        relay_txs: false,
-        head: node_handshake.head,
-        work: Work::default(),
-        nonce: ConnectionNonce(1),
-    });
-    write_message(&mut to_node, &handshake).await.unwrap();
-    (from_node, to_node)
-}
-
-/// The next message the node sends, within [`WAIT`].
-async fn next_message(from_node: &mut OwnedReadHalf) -> Message {
-    let (message, _) = tokio::time::timeout(WAIT, read_message(from_node))
-        .await
-        .expect("no message from the node in time")
-        .expect("the node closed the connection");
-    message
 }

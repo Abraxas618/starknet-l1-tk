@@ -1116,9 +1116,9 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             Message::ProvenRanges(reply) => self.on_proven_ranges(peer, reply, now),
             Message::GetRangeDigests(after) => self.on_get_range_digests(peer, after),
             Message::RangeDigests(reply) => self.on_range_digests(peer, reply, now),
-            // The transport asks and answers these (design §1.4): it has the clock that times
-            // them. One that reaches the node changes nothing.
-            Message::Ping(_) | Message::Pong(_) => {}
+            // The transport asks and answers these (design §1.4, §1.5): it has the clock that
+            // times them and the address book. One that reaches the node changes nothing.
+            Message::Ping(_) | Message::Pong(_) | Message::GetAddr | Message::Addr(_) => {}
         }
         self.forget_past_held_cap(now);
     }

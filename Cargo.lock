@@ -2809,12 +2809,14 @@ dependencies = [
  "getrandom 0.3.4",
  "socket2",
  "starknet-pq-authorization-proof",
+ "starknet-pq-discovery",
  "starknet-pq-ledger-core",
  "starknet-pq-p2p",
  "starknet-pq-pow",
  "starknet-pq-test-utils",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -2824,6 +2826,7 @@ dependencies = [
  "hashlink",
  "proptest",
  "starknet-pq-authorization-proof",
+ "starknet-pq-discovery",
  "starknet-pq-ledger-core",
  "starknet-pq-pow",
  "starknet-pq-test-utils",

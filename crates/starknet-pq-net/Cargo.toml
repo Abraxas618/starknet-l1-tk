@@ -11,13 +11,16 @@ description = "Starknet L1 networking: one TCP connection per peer, the connecti
 workspace = true
 
 [dependencies]
-# The random number a node puts in each connection's handshake.
+# The random numbers of a node: of each connection's handshake and ping, and of its address book.
 getrandom = { version = "0.3.4", default-features = false, features = ["std"] }
 starknet-pq-ledger-core = { path = "../starknet-pq-ledger-core" }
 starknet-pq-authorization-proof = { path = "../starknet-pq-authorization-proof" }
+starknet-pq-discovery = { path = "../starknet-pq-discovery" }
 starknet-pq-p2p = { path = "../starknet-pq-p2p" }
 starknet-pq-pow = { path = "../starknet-pq-pow" }
 tokio = { version = "1.52.3", default-features = false, features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+# Wipes the bytes the address book's key is made from.
+zeroize.workspace = true
 tracing = { version = "0.1.0", default-features = false, features = ["attributes"] }
 
 # `TCP_NOTSENT_LOWAT`, which keeps the kernel from queueing bulk data ahead of a control message.

@@ -415,6 +415,29 @@ fn ping_and_pong_that_reach_the_node_change_nothing() {
 }
 
 #[test]
+fn address_messages_that_reach_the_node_change_nothing() {
+    let mut node = new_node();
+    let peer = pool_peer(&mut node, 1);
+    node.drain_actions();
+    node.handle_message(peer, Message::GetAddr, NOW);
+    node.handle_message(peer, Message::Addr(vec![]), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    assert!(node.peer(peer).is_some());
+}
+
+#[test]
+fn get_addr_before_the_handshake_disconnects() {
+    let mut node = new_node();
+    node.peer_connected(PeerId(1), ip(1), Direction::Inbound, OUR_NONCE, NOW);
+    node.drain_actions();
+    node.handle_message(PeerId(1), Message::GetAddr, NOW);
+    assert_eq!(
+        disconnects(&node.drain_actions()),
+        vec![(PeerId(1), DisconnectReason::MessageBeforeHandshake)]
+    );
+}
+
+#[test]
 fn ping_before_the_handshake_disconnects() {
     let mut node = new_node();
     node.peer_connected(PeerId(1), ip(1), Direction::Inbound, OUR_NONCE, NOW);

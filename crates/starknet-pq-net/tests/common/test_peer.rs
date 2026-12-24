@@ -1,0 +1,83 @@
+//! A node on localhost and a peer of it that a test drives by hand, message by message.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use starknet_pq_net::framing::{read_message, write_message};
+use starknet_pq_net::service::{NodeHandle, ServiceConfig, start};
+use starknet_pq_net::transport::{NoSessionAuth, dial};
+use starknet_pq_net::unix_clock::now_secs;
+use starknet_pq_p2p::message::{Handshake, Message};
+use starknet_pq_p2p::node::Node;
+use starknet_pq_p2p::rules::FixedTargetRules;
+use starknet_pq_p2p::storage::MemoryStorage;
+use starknet_pq_p2p::transaction::Amount;
+use starknet_pq_p2p::units::{ConnectionNonce, ProtocolVersion};
+use starknet_pq_pow::compact_target::CompactTarget;
+use starknet_pq_pow::work::Work;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+
+use crate::test_config::{NETWORK, default_node_config};
+
+/// How long a test waits for the node to do what it expects.
+pub(super) const WAIT: Duration = Duration::from_secs(20);
+/// A time no test runs for: a timer set to it does not fire within one.
+pub(super) const NOT_WITHIN_A_TEST: Duration = Duration::from_secs(3_600);
+
+/// A node on a free port of localhost, with the service's default configuration as
+/// `configure` changes it.
+pub(super) async fn spawn_node(configure: impl FnOnce(&mut ServiceConfig)) -> NodeHandle {
+    let rules = FixedTargetRules {
+        target: CompactTarget::EASIEST,
+        reward: Amount(1),
+    };
+    // No handshake deadline within a test, so that a connection the node closes is closed
+    // for what the test did.
+    let mut node_config = default_node_config();
+    node_config.request_timeout_secs = NOT_WITHIN_A_TEST.as_secs();
+    let node = Node::new(node_config, MemoryStorage::new(), rules, now_secs()).unwrap();
+    let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let mut config = ServiceConfig::new(NETWORK, Some(listen));
+    config.tick_interval = Duration::from_millis(20);
+    configure(&mut config);
+    let (handle, _task) = start(node, config, NoSessionAuth).await.unwrap();
+    handle
+}
+
+/// A peer that dials `node`, with the handshakes exchanged.
+pub(super) async fn dialing_peer(node: &NodeHandle) -> (OwnedReadHalf, OwnedWriteHalf) {
+    let link = dial(node.local_addr().unwrap(), NETWORK, WAIT)
+        .await
+        .unwrap();
+    let (from_node, to_node) = link.stream.into_split();
+    exchange_handshakes(from_node, to_node).await
+}
+
+/// Reads the node's handshake and answers it with one of the same head.
+pub(super) async fn exchange_handshakes(
+    mut from_node: OwnedReadHalf,
+    mut to_node: OwnedWriteHalf,
+) -> (OwnedReadHalf, OwnedWriteHalf) {
+    let Message::Handshake(node_handshake) = next_message(&mut from_node).await else {
+        panic!("the node's first message is not its handshake");
+    };
+    let handshake = Message::Handshake(Handshake {
+        version: ProtocolVersion::V1,
+        network: NETWORK,
+        relay_txs: false,
+        head: node_handshake.head,
+        work: Work::default(),
+        nonce: ConnectionNonce(1),
+    });
+    write_message(&mut to_node, &handshake).await.unwrap();
+    (from_node, to_node)
+}
+
+/// The next message the node sends, within [`WAIT`].
+pub(super) async fn next_message(from_node: &mut OwnedReadHalf) -> Message {
+    let (message, _) = tokio::time::timeout(WAIT, read_message(from_node))
+        .await
+        .expect("no message from the node in time")
+        .expect("the node closed the connection");
+    message
+}

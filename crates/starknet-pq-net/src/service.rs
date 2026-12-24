@@ -12,13 +12,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use starknet_pq_authorization_proof::ProofVerifier;
+use starknet_pq_discovery::{AddressBook, AddressPolicy, AddressReport, BookKey, PeerAddress};
 use starknet_pq_ledger_core::SignatureScheme;
 use starknet_pq_p2p::authorization_record::SignerKeys;
 use starknet_pq_p2p::block::BlockHeader;
 use starknet_pq_p2p::chain::{ChainIndex, ForkRange, Forks};
 use starknet_pq_p2p::chain_proof::ChainProof;
 use starknet_pq_p2p::hash::{Address, BlockHash, TxHash};
-use starknet_pq_p2p::message::{Channel, Message};
+use starknet_pq_p2p::message::{Channel, MAX_ADDRESSES_PER_MESSAGE, Message};
 use starknet_pq_p2p::node::{
     Action, AddressCandidate, AdmissionRules, AuxProofRefusal, CandidateRefusal, DisconnectReason,
     ExtendProvenChainError, Node, NodeMetrics, PolicyStateAtHead, ProvenEndProof, ProvenHead,
@@ -41,7 +42,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::{debug, error, info, warn};
+use zeroize::Zeroizing;
 
+use crate::address_exchange::{AddressExchange, RELAYED_ADDRESS_PENALTY_SECS};
 use crate::framing::{FrameError, encode_frame, read_message};
 use crate::message_stats::{MessageKindStats, MessageStats, NUM_MESSAGE_KINDS};
 use crate::peer_manager::{PeerManager, PeerManagerConfig};
@@ -87,10 +90,12 @@ pub struct ServiceConfig {
     pub ping_interval: Duration,
     /// How long a peer has to answer a `Ping` before its connection is closed.
     pub ping_timeout: Duration,
+    /// Which addresses of other nodes the node keeps and tells its peers.
+    pub address_policy: AddressPolicy,
 }
 
 impl ServiceConfig {
-    /// Listens on `listen` with default limits.
+    /// Listens on `listen` with default limits, and keeps the addresses the internet routes.
     pub fn new(network: NetworkId, listen: Option<SocketAddr>) -> Self {
         Self {
             listen,
@@ -102,6 +107,7 @@ impl ServiceConfig {
             // Bitcoin Core's: a ping every two minutes, and twenty minutes to answer one.
             ping_interval: Duration::from_secs(2 * 60),
             ping_timeout: Duration::from_secs(20 * 60),
+            address_policy: AddressPolicy::Internet,
         }
     }
 }
@@ -854,6 +860,7 @@ struct ConnectedPeer {
     ping_in_flight: Option<PingNonce>,
     /// When the last `Ping` was sent to the peer, or when it connected if none was.
     last_ping: Instant,
+    address_exchange: AddressExchange,
 }
 
 impl ConnectedPeer {
@@ -922,6 +929,12 @@ where
         manager.ban(ip, until);
     }
     let admission_rules = node.admission_rules();
+    // The key must be one no peer can guess, so without the system's random numbers there is
+    // no address book and no service.
+    // The key's bytes are wiped here too: the key takes a copy of them.
+    let mut book_key_bytes = Zeroizing::new([0; BookKey::BYTES]);
+    getrandom::fill(book_key_bytes.as_mut_slice()).map_err(io::Error::other)?;
+    let address_book = AddressBook::new(BookKey::new(*book_key_bytes), config.address_policy);
     let service = Service {
         node,
         config,
@@ -942,6 +955,7 @@ where
         verification_stats: Arc::clone(&verification_stats),
         proof_checks: JoinSet::new(),
         listing_replies: HashMap::new(),
+        address_book,
     };
     let handle = NodeHandle {
         admission_rules,
@@ -983,6 +997,9 @@ struct Service<S, R, A> {
     /// Who waits for the result of each listing a caller gave ([`Command::ExtendProvenChain`]),
     /// by the check of its proof.
     listing_replies: HashMap<ProofCheckId, oneshot::Sender<Result<(), ExtendProvenChainError>>>,
+    /// The addresses of nodes the service heard of from its peers (design §1.5). It starts
+    /// empty with a new key: nothing stores it yet.
+    address_book: AddressBook,
 }
 
 impl<S, R, A> Service<S, R, A>
@@ -1053,14 +1070,14 @@ where
         info!(target: "net::service", "stopped");
     }
 
-    /// Hands the node a message `peer` sent, unless it is a `Ping` or a `Pong` the service
-    /// takes itself, and counts what handling it cost.
+    /// Hands the node a message `peer` sent, unless it is one the service takes itself (a
+    /// `Ping`, a `Pong`, a `GetAddr` or an `Addr`), and counts what handling it cost.
     fn handle_message(&mut self, peer: PeerId, message: Message) {
         let kind = message.kind();
         let sole_scheme = sole_scheme(&message);
         let before = HandlingSnapshot::of(&self.node);
         let started = Instant::now();
-        if !self.handle_keepalive(peer, &message) {
+        if !self.handle_keepalive(peer, &message) && !self.handle_address_message(peer, &message) {
             self.node.handle_message(peer, message, now_secs());
         }
         let elapsed = started.elapsed();
@@ -1072,6 +1089,10 @@ where
             self.verification_stats
                 .record(scheme, num_signatures_verified, elapsed);
         }
+        // What the node sends in answer goes first: a peer's handshake may start a sync, which
+        // does not wait behind the question for addresses.
+        self.dispatch_actions();
+        self.ask_for_addresses(peer);
     }
 
     /// The account at `address` as the node holds it now.
@@ -1433,6 +1454,7 @@ where
                 tasks,
                 ping_in_flight: None,
                 last_ping: Instant::now(),
+                address_exchange: AddressExchange::new(link.direction, Instant::now()),
             },
         );
         debug!(target: "net::service", %peer, addr = %link.addr, direction = ?link.direction, "connected");
@@ -1522,6 +1544,86 @@ where
                 connected.last_ping = Instant::now();
             }
             self.queue_or_drop(peer, &Message::Ping(nonce));
+        }
+    }
+
+    /// Sends `peer` the node's one `GetAddr`, once its handshake is done, if the node dialed
+    /// it (design §1.5).
+    fn ask_for_addresses(&mut self, peer: PeerId) {
+        if self.node.peer(peer).is_some_and(Peer::is_handshaken)
+            && let Some(connected) = self.peers.get_mut(&peer)
+            && connected.address_exchange.take_question()
+        {
+            self.queue_or_drop(peer, &Message::GetAddr);
+        }
+    }
+
+    /// Answers a `GetAddr` from a peer whose handshake is done and records the addresses of
+    /// its `Addr` (design §1.5). Returns whether `message` was one of the two from such a
+    /// peer: the node gets every other message, and those of a peer that has not sent its
+    /// handshake, which it disconnects.
+    fn handle_address_message(&mut self, peer: PeerId, message: &Message) -> bool {
+        if !self.node.peer(peer).is_some_and(Peer::is_handshaken) {
+            return false;
+        }
+        let Some(connected) = self.peers.get_mut(&peer) else {
+            return false;
+        };
+        match message {
+            Message::GetAddr => {
+                if connected.address_exchange.take_answer() {
+                    // The choice is told only if every number of it came from the system: a
+                    // zero stands for one that did not, and the choice made with it is dropped.
+                    let mut random_error = None;
+                    let addresses = self.address_book.addresses_to_share(
+                        MAX_ADDRESSES_PER_MESSAGE,
+                        now_secs(),
+                        &mut || {
+                            getrandom::u64().unwrap_or_else(|error| {
+                                random_error = Some(error);
+                                0
+                            })
+                        },
+                    );
+                    match random_error {
+                        None => self.queue_or_drop(peer, &Message::Addr(addresses)),
+                        Some(error) => {
+                            error!(target: "net::service", %peer, %error, "no random numbers to choose addresses with: none told");
+                        }
+                    }
+                }
+                true
+            }
+            Message::Addr(addresses) => {
+                let num_taken = connected
+                    .address_exchange
+                    .take_addresses(addresses.len(), Instant::now());
+                let source = PeerAddress::new(connected.addr);
+                let now = now_secs();
+                let mut num_added = 0_usize;
+                for seen in addresses.iter().take(num_taken) {
+                    let random = match getrandom::u64() {
+                        Ok(random) => random,
+                        Err(error) => {
+                            error!(target: "net::service", %peer, %error, "no random number to record an address with: the rest are left out");
+                            break;
+                        }
+                    };
+                    let report = AddressReport {
+                        address: seen.address,
+                        last_seen: seen.last_seen,
+                        source,
+                        time_penalty_secs: RELAYED_ADDRESS_PENALTY_SECS,
+                    };
+                    if self.address_book.add(report, now, random) {
+                        // A log field.
+                        num_added += 1;
+                    }
+                }
+                debug!(target: "net::service", %peer, num_received = addresses.len(), num_taken, num_added, "addresses from a peer");
+                true
+            }
+            _ => false,
         }
     }
 

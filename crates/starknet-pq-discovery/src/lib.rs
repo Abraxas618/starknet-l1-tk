@@ -14,7 +14,8 @@
 //!   tell a peer that asks for some.
 //! - [`seen_address`]: an address with the time it was last seen, as nodes tell each other.
 //!
-//! Not here yet: the messages of address gossip and connection slots. Nothing uses this crate until they are.
+//! The messages of address gossip are `starknet-pq-p2p`'s, and `starknet-pq-net` exchanges
+//! them. Not here yet: connection slots, so nothing dials an address of the book.
 
 pub mod address_book;
 pub mod address_policy;

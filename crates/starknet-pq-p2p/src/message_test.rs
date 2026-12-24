@@ -6,7 +6,9 @@ use crate::range_digests_reply::DigestListing;
 use crate::transaction::test_support::transaction;
 use crate::tx_list_entry::test_support::keys;
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
+use starknet_pq_discovery::PeerAddress;
 use starknet_pq_ledger_core::{MAX_LOGICAL_KEYS, decode_exact};
+use std::net::SocketAddr;
 
 fn sample_handshake() -> Handshake {
     Handshake {
@@ -123,6 +125,9 @@ fn every_message_round_trips() {
         Message::RangeDigests(RangeDigestsReply::Nothing),
         Message::Ping(PingNonce(0)),
         Message::Pong(PingNonce(u64::MAX)),
+        Message::GetAddr,
+        Message::Addr(vec![]),
+        Message::Addr(vec![seen_address(1), seen_address(2)]),
         Message::RangeDigests(RangeDigestsReply::Digests(
             DigestListing::new(
                 vec![ProofOutput([23; 32]), ProofOutput([24; 32])],
@@ -132,7 +137,7 @@ fn every_message_round_trips() {
             .expect("a listing"),
         )),
     ];
-    let mut kinds_seen = [false; 18];
+    let mut kinds_seen = [false; 20];
     for message in messages {
         let encoded = message.encode();
         assert_eq!(
@@ -146,7 +151,7 @@ fn every_message_round_trips() {
         assert_eq!(message.name(), Message::KIND_NAMES[message.kind()]);
         kinds_seen[message.kind()] = true;
     }
-    assert_eq!(kinds_seen, [true; 18]);
+    assert_eq!(kinds_seen, [true; 20]);
 }
 
 #[test]
@@ -172,6 +177,8 @@ fn kinds_are_named_in_tag_order() {
             "RangeDigests",
             "Ping",
             "Pong",
+            "GetAddr",
+            "Addr",
         ]
     );
     assert_eq!(Message::GetBlockTxHashes(vec![]).kind(), 7);
@@ -194,8 +201,8 @@ fn kinds_are_named_in_tag_order() {
 
 #[test]
 fn unknown_tags_are_rejected() {
-    // 18 is the first tag with no message.
-    for tag in 18..=23 {
+    // 20 is the first tag with no message.
+    for tag in 20..=25 {
         assert_eq!(
             decode_exact::<Message>(&[tag]),
             Err(DecodeError::UnknownTag {
@@ -222,6 +229,61 @@ fn unknown_tags_are_rejected() {
         Err(DecodeError::UnknownTag {
             type_name: "Handshake.relay_txs",
             tag: 2
+        })
+    );
+}
+
+#[test]
+fn get_addr_is_its_tag_alone() {
+    assert_eq!(Message::GetAddr.encode(), [18]);
+    assert_eq!(Message::GetAddr.channel(), Channel::Control);
+    assert_eq!(
+        decode_exact::<Message>(&[18, 0]),
+        Err(DecodeError::TrailingBytes { num_bytes: 1 })
+    );
+}
+
+#[test]
+fn addr_is_its_tag_a_count_and_each_address_with_its_time() {
+    let message = Message::Addr(vec![seen_address(1)]);
+    assert_eq!(
+        message.encode(),
+        [
+            19, 1, 0, 0, 0, // The tag and the count.
+            1, 10, 0, 0, 1, 0x28, 0x23, // An IPv4 address and its port, 9000.
+            1, 0, 0, 0, 0, 0, 0, 0, // The time.
+        ]
+    );
+    assert_eq!(message.channel(), Channel::Control);
+}
+
+#[test]
+fn addr_of_the_most_addresses_decodes_and_one_more_is_rejected() {
+    let addresses = vec![seen_address(1); MAX_ADDRESSES_PER_MESSAGE];
+    let message = Message::Addr(addresses.clone());
+    assert_eq!(decode_exact::<Message>(&message.encode()), Ok(message));
+
+    let mut one_more = addresses;
+    one_more.push(seen_address(1));
+    assert_eq!(
+        decode_exact::<Message>(&Message::Addr(one_more).encode()),
+        Err(DecodeError::LengthOverCap {
+            type_name: "Addr",
+            len: 1_001,
+            cap: 1_000
+        })
+    );
+}
+
+#[test]
+fn addr_cut_short_within_an_address_is_rejected() {
+    let mut bytes = Message::Addr(vec![seen_address(1)]).encode();
+    bytes.pop();
+    assert_eq!(
+        decode_exact::<Message>(&bytes),
+        Err(DecodeError::UnexpectedEnd {
+            needed: 8,
+            remaining: 7
         })
     );
 }
@@ -553,4 +615,12 @@ fn a_range_digests_request_is_its_tag_and_a_block_hash_and_the_reply_fits_a_fram
         MAX_RANGE_DIGESTS_REPLY_BYTES,
         1 + 4 + 1_048_576 * 32 + 1 + 4 + 2_097_152
     );
+}
+
+/// The address `10.0.0.1:9000`, last seen at `last_seen`.
+fn seen_address(last_seen: u64) -> SeenAddress {
+    SeenAddress {
+        address: PeerAddress::new(SocketAddr::from(([10, 0, 0, 1], 9000))),
+        last_seen,
+    }
 }
