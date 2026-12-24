@@ -6448,7 +6448,7 @@ fn after_a_reorg_returning_transactions_are_placed_again_against_the_new_state()
     assert!(
         !messages_to(&actions, other)
             .contains(&Message::TxAnnounce(vec![funding.tx_hash(TEST_NETWORK)])),
-        "propagation is one-shot"
+        "a returned transaction is not announced again"
     );
 }
 
@@ -11092,4 +11092,230 @@ fn what_a_peer_announced_while_new_is_dropped_when_it_disconnects() {
     node.drain_actions();
     node.tick(NOW + INBOUND_WAIT_SECS + 1);
     assert_eq!(node.drain_actions(), vec![]);
+}
+
+fn tx_announcements(actions: &[Action], peer: PeerId) -> Vec<Message> {
+    messages_to(actions, peer)
+        .into_iter()
+        .filter(|message| matches!(message, Message::TxAnnounce(_)))
+        .collect()
+}
+
+#[test]
+fn a_submitted_payment_is_announced_once_more_at_the_next_head() {
+    let mut node = new_node();
+    let source = plain_peer(&mut node, 1);
+    let peer = pool_peer(&mut node, 2);
+    let payment = transaction(1, 0, 2, 2, 100);
+    let announcement = Message::TxAnnounce(vec![payment.tx_hash(TEST_NETWORK)]);
+    node.submit_transaction(payment.clone(), NOW);
+    assert_eq!(
+        messages_to(&node.drain_actions(), peer),
+        vec![announcement.clone()]
+    );
+    // One sent to a single peer, twice here, is not announced to the others at the next head.
+    let chosen_peer = pool_peer(&mut node, 3);
+    let one_peer_payment = transaction(2, 0, 2, 1, 100);
+    for _ in 0..2 {
+        assert_eq!(
+            node.submit_transaction_to(one_peer_payment.clone(), chosen_peer, NOW),
+            SubmitOutcome::Pool
+        );
+    }
+    let announcements_at_block = |node: &mut TestNode, salt| {
+        let block = block_on(node.head().hash, &[], salt);
+        let actions = announce(node, source, &block);
+        assert_eq!(node.head().hash, block.hash());
+        assert!(node.is_synced());
+        tx_announcements(&actions, peer)
+    };
+    assert_eq!(
+        announcements_at_block(&mut node, 1),
+        vec![announcement.clone()]
+    );
+    assert_eq!(announcements_at_block(&mut node, 2), vec![]);
+    // The same bytes handed in twice more are announced once, and not before the next head.
+    for _ in 0..2 {
+        assert_eq!(
+            node.outcome_before_authorization(&payment),
+            Some(SubmitOutcome::Pool)
+        );
+    }
+    assert_eq!(messages_to(&node.drain_actions(), peer), vec![]);
+    assert_eq!(
+        announcements_at_block(&mut node, 3),
+        vec![announcement.clone()]
+    );
+    assert_eq!(announcements_at_block(&mut node, 4), vec![]);
+    // Nor before the next head when the caller does not ask first.
+    assert_eq!(node.submit_transaction(payment, NOW), SubmitOutcome::Pool);
+    assert_eq!(messages_to(&node.drain_actions(), peer), vec![]);
+    assert_eq!(announcements_at_block(&mut node, 5), vec![announcement]);
+}
+
+#[test]
+fn a_submitted_payment_is_announced_once_more_at_a_head_that_a_sync_connects() {
+    let mut node = new_node();
+    let peer = pool_peer(&mut node, 1);
+    let payment = transaction(1, 0, 2, 2, 100);
+    node.submit_transaction(payment.clone(), NOW);
+
+    let next = block_on(node.head().hash, &[], 1);
+    let source = PeerId(2);
+    connect_with_work(&mut node, source.0, true, Work::from(4));
+    let headers = vec![with_aux_pow(next.header)];
+    node.handle_message(source, Message::Headers(headers), NOW);
+    node.handle_message(source, Message::Headers(vec![]), NOW);
+    assert!(!node.is_synced());
+    node.drain_actions();
+    node.handle_message(source, tx_hashes_reply(std::slice::from_ref(&next)), NOW);
+    assert_eq!(node.head().hash, next.hash());
+    assert_eq!(
+        tx_announcements(&node.drain_actions(), peer),
+        vec![Message::TxAnnounce(vec![payment.tx_hash(TEST_NETWORK)])]
+    );
+}
+
+#[test]
+fn a_submitted_payment_a_reorg_returns_to_the_pool_is_not_announced_again() {
+    let mut node = new_node();
+    let source = plain_peer(&mut node, 1);
+    let peer = pool_peer(&mut node, 2);
+    let genesis = node.head().hash;
+    let payment = transaction(1, 0, 2, 2, 100);
+    node.submit_transaction(payment.clone(), NOW);
+    announce(&mut node, source, &block_on(genesis, &[&payment], 1));
+    assert!(node.pool().is_empty());
+
+    let side_a = block_on(genesis, &[], 11);
+    let side_b = block_on(side_a.hash(), &[], 12);
+    announce(&mut node, source, &side_a);
+    let actions = announce(&mut node, source, &side_b);
+    assert_eq!(node.head().hash, side_b.hash());
+    assert!(node.pool().contains(payment.tx_hash(TEST_NETWORK)));
+    assert_eq!(tx_announcements(&actions, peer), vec![]);
+}
+
+#[test]
+fn a_payment_a_peer_sent_is_not_announced_again_at_the_next_head() {
+    let mut node = new_node();
+    let (sender, other) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
+    let payment = transaction(1, 0, 2, 2, 100);
+    let announcement = vec![Message::TxAnnounce(vec![payment.tx_hash(TEST_NETWORK)])];
+    let actions = deliver(&mut node, sender, &payment);
+    assert_eq!(tx_announcements(&actions, other), announcement);
+
+    let next = block_on(node.head().hash, &[], 1);
+    let actions = announce(&mut node, sender, &next);
+    assert_eq!(node.head().hash, next.hash());
+    assert!(node.is_synced());
+    assert!(node.pool().contains(payment.tx_hash(TEST_NETWORK)));
+    assert_eq!(tx_announcements(&actions, sender), vec![]);
+    assert_eq!(tx_announcements(&actions, other), vec![]);
+}
+
+#[test]
+fn a_submitted_payment_keeps_its_second_announcement_when_a_failed_switch_included_it() {
+    let mut node = new_node();
+    let source = plain_peer(&mut node, 1);
+    let peer = pool_peer(&mut node, 2);
+    let genesis = node.head().hash;
+    let head = block_on(genesis, &[], 1);
+    announce(&mut node, source, &head);
+    let payment = transaction(1, 0, 2, 2, 100);
+    node.submit_transaction(payment.clone(), NOW);
+    node.drain_actions();
+
+    // A branch with more work: its first block includes the payment, its second is invalid.
+    let bad = transaction(3, 7, 2, 2, 100);
+    let side_a = block_on(genesis, &[&payment], 11);
+    let side_b = block_on(side_a.hash(), &[&bad], 12);
+    announce(&mut node, source, &side_a);
+    announce(&mut node, source, &side_b);
+    node.handle_message(source, txs_reply(&[&bad]), NOW);
+    assert!(node.chain().is_invalid(side_b.hash()));
+    assert_eq!(node.head().hash, head.hash());
+    assert!(node.pool().contains(payment.tx_hash(TEST_NETWORK)));
+    assert_eq!(tx_announcements(&node.drain_actions(), peer), vec![]);
+
+    let next = block_on(head.hash(), &[], 2);
+    assert_eq!(
+        tx_announcements(&announce(&mut node, source, &next), peer),
+        vec![Message::TxAnnounce(vec![payment.tx_hash(TEST_NETWORK)])]
+    );
+}
+
+#[test]
+fn a_submitted_payment_that_a_failed_switch_returns_to_the_pool_is_announced_at_the_next_head() {
+    let mut node = new_node();
+    let source = plain_peer(&mut node, 1);
+    let peer = pool_peer(&mut node, 2);
+    let genesis = node.head().hash;
+    let head = block_on(genesis, &[], 1);
+    announce(&mut node, source, &head);
+
+    // A branch with more work waits for the payment, and its second block is invalid.
+    let payment = transaction(1, 0, 2, 2, 100);
+    let bad = transaction(3, 7, 2, 2, 100);
+    let side_a = block_on(genesis, &[&payment], 11);
+    let side_b = block_on(side_a.hash(), &[&bad], 12);
+    announce(&mut node, source, &side_a);
+    announce(&mut node, source, &side_b);
+    node.handle_message(source, txs_reply(&[&bad]), NOW);
+    assert!(!node.chain().is_invalid(side_b.hash()));
+    assert_eq!(
+        node.submit_transaction(payment.clone(), NOW),
+        SubmitOutcome::Pool
+    );
+    assert!(node.chain().is_invalid(side_b.hash()));
+    assert_eq!(node.head().hash, head.hash());
+    assert_eq!(tx_announcements(&node.drain_actions(), peer), vec![]);
+
+    let next = block_on(head.hash(), &[], 2);
+    assert_eq!(
+        tx_announcements(&announce(&mut node, source, &next), peer),
+        vec![Message::TxAnnounce(vec![payment.tx_hash(TEST_NETWORK)])]
+    );
+}
+
+#[test]
+fn a_submitted_payment_that_leaves_the_pool_no_longer_waits_for_the_next_head() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS)]);
+    config.pool_limits.max_txs = 1;
+    let mut node = node_with(config);
+    // The second replaces the first, and the third evicts the second.
+    for payment in [
+        transaction(1, 0, 2, 2, 100),
+        transaction(1, 0, 5, 2, 100),
+        transaction(2, 0, 9, 1, 100),
+    ] {
+        let tx_hash = payment.tx_hash(TEST_NETWORK);
+        assert_eq!(node.submit_transaction(payment, NOW), SubmitOutcome::Pool);
+        assert_eq!(node.submitted_since_head_change, BTreeSet::from([tx_hash]));
+    }
+    node.tick(NOW + node.config().pool_tx_ttl_secs + 1);
+    assert!(node.pool().is_empty());
+    assert_eq!(node.submitted_since_head_change, BTreeSet::new());
+}
+
+#[test]
+fn a_submitted_payment_the_new_template_drops_is_not_announced_at_the_next_head() {
+    let (mut node, peer, first, due_time) = node_with_a_waiting_transfer();
+    let next_block = requested_block(&mut node, due_time - 1);
+    let second = next_transfer(&first, WAITING_TRANSFER_PRICE);
+    assert_eq!(
+        node.submit_transaction(second.clone(), due_time),
+        SubmitOutcome::Pool
+    );
+    node.drain_actions();
+
+    // The payment is valid on the new head. The template on it releases the first transfer,
+    // which leaves the payment's fee uncovered.
+    node.handle_message(peer, Message::BlockAnnounce(next_block.clone()), due_time);
+    let actions = node.drain_actions();
+    assert_eq!(node.head().hash, next_block.hash());
+    assert!(node.is_synced());
+    assert!(!node.pool().contains(second.tx_hash(TEST_NETWORK)));
+    assert_eq!(node.metrics().txs_dropped_in_template, 1);
+    assert_eq!(tx_announcements(&actions, peer), vec![]);
 }

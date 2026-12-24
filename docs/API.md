@@ -135,8 +135,9 @@ the nonce, pays the fee and follows the same delay rules.
 
 Returns `hash` and `status`. `included` means the transaction is on the current chain.
 `pool` means local admission. Keep the signed bytes until inclusion, replacement or nonce
-consumption. A node that already holds the same bytes returns `pool` without reannouncing
-them. You can retry through another node.
+consumption. A node that already holds the same bytes returns `pool` and announces them
+again at its next head change, if they are still in its pool. You can retry through another
+node.
 
 A replacement can reuse only its sender's pool slot and bytes. A `POOL_FULL` refusal leaves
 the original in place. If an accepted replacement later fails, resubmit the original

@@ -24,9 +24,15 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     }
 
     /// A transaction handed to the node locally (a wallet's entry point, a test): verified and
-    /// placed like one fetched from a peer, and announced if it enters the pool.
+    /// placed like one fetched from a peer, and announced if it enters the pool, then once more
+    /// at the next head change.
     pub fn submit_transaction(&mut self, transaction: Transaction, now: u64) -> SubmitOutcome {
-        self.submit(transaction, true, now)
+        let tx_hash = transaction.tx_hash(self.config.chain_id);
+        let outcome = self.submit(transaction, true, now);
+        if outcome == SubmitOutcome::Pool {
+            self.submitted_since_head_change.insert(tx_hash);
+        }
+        outcome
     }
 
     /// [`Self::submit_transaction`] for an originator that chooses who hears of the
@@ -71,9 +77,10 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     }
 
     /// Announces a transaction of this node's pool again, to every pool peer, whether or not
-    /// they were told before. For the transaction's originator (a wallet) when it is not
-    /// included after a while: a peer that holds it ignores the announcement, one that lost it
-    /// fetches it again. Returns whether the transaction is in the pool.
+    /// they were told before: a peer that holds it ignores the announcement, one that lost or
+    /// refused it fetches it again. For the transaction's originator (a wallet) when it is not
+    /// included after a while, and for submissions at the next head change (design §5.3 E6).
+    /// Returns whether the transaction is in the pool.
     pub fn rebroadcast_transaction(&mut self, tx_hash: TxHash) -> bool {
         if !self.pool.contains(tx_hash) {
             return false;

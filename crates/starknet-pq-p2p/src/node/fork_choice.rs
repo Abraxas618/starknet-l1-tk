@@ -304,7 +304,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         if new_head {
             self.actions.push(Action::HeadChanged(head));
         }
+        // Step 5.
         self.rebuild_template(now);
+        if new_head {
+            // Step 6, after the rebuild, which can drop a submission from the pool.
+            for tx_hash in std::mem::take(&mut self.submitted_since_head_change) {
+                self.rebroadcast_transaction(tx_hash);
+            }
+        }
     }
 
     fn place_again(&mut self, account: Address, mut returned: Vec<Transaction>, now: u64) {

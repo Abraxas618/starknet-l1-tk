@@ -541,9 +541,8 @@ struct Offer {
     /// The peer it came from, which is not announced to.
     from: Option<PeerId>,
     /// Whether peers are told if it enters the pool. Not for a transaction that a reorg
-    /// returns from a reverted block (propagation is one-shot) or one that was in the pool
-    /// already. A transaction held with a reverted block that a peer announces is told like
-    /// a new one (design §5.3 E10).
+    /// returns from a reverted block or one that was in the pool already. A transaction held
+    /// with a reverted block that a peer announces is told like a new one (design §5.3 E10).
     announce: bool,
     /// The pool entry's `first_seen` time in Unix seconds.
     seen: u64,
@@ -646,6 +645,11 @@ pub struct Node<S, R> {
     /// Whether a block was undone since the last head change: the gas of any pool transaction
     /// may have risen, so the whole pool is checked again (design §5.3 E6).
     undone_since_head_change: bool,
+    /// The local submissions for all pool peers, exact retries included, to announce once more
+    /// at the next head change: a peer that was a block behind may have refused them (design
+    /// §5.3 E6). One that leaves the pool leaves this set too, unless a block included it: a
+    /// failed switch returns that one to the pool.
+    submitted_since_head_change: BTreeSet<TxHash>,
     producer: Option<ProducerState>,
     /// The blocks this node stored from proofs handed in to it since it started, the last
     /// [`OWN_BLOCKS_REMEMBERED`] of them.
@@ -795,6 +799,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             returning: Vec::new(),
             touched: BTreeSet::new(),
             undone_since_head_change: false,
+            submitted_since_head_change: BTreeSet::new(),
             producer: None,
             own_blocks: RecentSet::new(OWN_BLOCKS_REMEMBERED),
             head_is_best_stored_block: false,

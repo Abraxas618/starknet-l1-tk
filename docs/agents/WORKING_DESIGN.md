@@ -1576,7 +1576,10 @@ the requests, and is asked for 256 at a time as those time out. Another peer tha
 
 ### 4.4 `Txs(List[tx])` (response to `GetTxs` or `GetListedTxs`)
 
-An exact retry of a local submission in the pool returns `pool`.
+An exact retry of a transaction in the pool returns `pool`. It is announced at the next head change
+(E6), not at once, unless it is for one peer alone: it can cost no signature check, and a peer that
+refuses the transaction fetches it again at every announcement.
+
 Check a different authorization under the current policy. Keep a valid local copy. A valid
 copy can replace a stale one without a price bump. If the new authorization does not fit,
 keep the pooled copy. If this submission completes a pending block
@@ -2029,6 +2032,7 @@ The body is needed as long as any stored block lists the hash.
 | `last_evicted_price` | Bid of the last transaction evicted for lack of room | none, empty on restart | — |
 | `returning` | `List[tx_entry]` from disconnected blocks, including the keys each one listed | nothing | one reorg |
 | `touched` | `{address}`: accounts a just-applied or just-reverted block changed (senders, recipients, reward address), waiting for E6 | nothing | one head change |
+| `submitted_since_head_change` | `{tx_hash}`: local submissions for all pool peers, exact retries included, waiting for E6 | nothing | the transactions of `pool`, and those included since the last head change |
 | `valid_signatures`, `invalid_signatures` | `(tx_hash, H(authorization bytes))` in the set matching the verification result | nothing (pure caches) | each holds up to `invalid_cache_size` entries, oldest insertion evicted first |
 | `pending_blocks` | `block_hash` → (header, transaction list, missing transactions, announcers, `first_received`) | nothing (memory only) | forgotten after `N` block intervals; cap per peer (4.9) |
 | `waiting_on_tx` | `tx_entry` → {pending `block_hash`}: the blocks that miss the copy of that entry | `pending_blocks` | with `pending_blocks` |
@@ -2096,10 +2100,12 @@ held copy only if the keys match. An announcement by hash can use any signed cop
    (4.3 step 1).
 4. **Pool.** Check capacity (4.4 step 5). Remove displaced or evicted entries.
    Keep signed copies needed by pending blocks or issued mining candidates in
-   `held_for_pending` or `candidate_txs`. This also applies to expiry, failed simulation
-   and replacement of a stale authorization. Update `pool`, `by_sender` and
-   `by_price`. Remove the admitted copy from `held_for_pending`.
+   `held_for_pending` or `candidate_txs`, and remove each from `submitted_since_head_change`.
+   This also applies to expiry, failed simulation and replacement of a stale authorization.
+   Update `pool`, `by_sender` and `by_price`. Remove the admitted copy from `held_for_pending`.
 5. Announce the admitted transaction to pool peers that do not know it (2.2).
+   Add a local submission that is now in the pool, whether or not it was there before, to
+   `submitted_since_head_change`, unless it is announced to one peer alone.
    Returning transactions follow E6.
 
 **E2. A transaction arrives and its signature does not verify** (4.4).
@@ -2164,6 +2170,10 @@ newest first).
    Other producers can still include them until the nonce expires (5.4).
 4. Pool below its limit again → clear `last_evicted_price` (*policy*).
 5. Producing: rebuild the `template` on the new head (6.5).
+6. **Announce submissions once more.** At a new head, announce to every pool peer the transactions of
+   `submitted_since_head_change` that are still in the pool, and clear the set. A peer that was a block behind
+   may have refused one before, for example because its nonce was ahead. A failed switch, which changes no
+   head, keeps the set.
 
 **E7. The pool is over its limit.**
 
@@ -2235,7 +2245,7 @@ assumes a reverted block's entry is signed. E6 skips proven entries (8.7).
 - **Expired bids leave the pool.** The node keeps a copy only while a stored or
   pending block or an outstanding mining candidate needs it. If a reorg frees
   the nonce in the sixth row, it brings back `T'`.
-- **Returned transactions are not announced again** (propagation is one-shot). A node that never
+- **Returned transactions are not announced again**, but for a submission waiting for E6 step 6. A node that never
   held one learns it through a block, or from the wallet submitting it again.
 - **Expiry is only as final as the block that used the nonce.** A wallet replaces or cancels `T` by getting another
   transaction with nonce `n` included; until that block is buried, a competing branch may still include `T`.

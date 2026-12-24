@@ -436,7 +436,8 @@ impl NodeHandle {
     }
 
     /// Hands the node a transaction locally (a wallet's entry point): verified and placed
-    /// like one fetched from a peer, and announced if it enters the pool.
+    /// like one fetched from a peer, and announced if it enters the pool, then once more at the
+    /// next head change.
     pub async fn submit_transaction(
         &self,
         transaction: Transaction,
@@ -446,6 +447,7 @@ impl NodeHandle {
     }
 
     /// Returns the submission outcome or `None` if the caller must verify the authorization.
+    /// An exact retry is announced at the next head change.
     pub async fn outcome_before_authorization(
         &self,
         transaction: Transaction,

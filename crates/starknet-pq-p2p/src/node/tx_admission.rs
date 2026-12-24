@@ -31,7 +31,8 @@ impl AdmissionRules {
 
 impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// Returns the submission outcome for `transaction` when no signature check is needed (§4.4).
-    /// `None` means the caller must continue with verification.
+    /// `None` means the caller must continue with verification. An exact retry is announced at
+    /// the next head change (§5.3 E6).
     pub fn outcome_before_authorization(
         &mut self,
         transaction: &Transaction,
@@ -41,6 +42,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         // authorization is judged on its own below.
         if let Some(held) = self.pool.transaction(tx_hash) {
             if held.authorization == transaction.authorization {
+                self.submitted_since_head_change.insert(tx_hash);
                 return Some(SubmitOutcome::Pool);
             }
         } else if self.is_stored_or_held(tx_hash) {
@@ -390,6 +392,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
                 .ok_or(Refusal::PoolFull)?;
             for id in evicted {
                 let entry = self.pool.evict(id).expect("selected for eviction");
+                self.submitted_since_head_change.remove(&id);
                 self.retain_for_blocks(id, entry.transaction);
             }
         }
@@ -469,6 +472,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         let Some(entry) = self.pool.remove(tx_hash) else {
             return false;
         };
+        self.submitted_since_head_change.remove(&tx_hash);
         self.retain_for_blocks(tx_hash, entry.transaction);
         true
     }
