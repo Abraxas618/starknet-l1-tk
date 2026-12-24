@@ -75,6 +75,11 @@ impl ReplyKind {
 pub struct Peer {
     pub ip: IpAddr,
     pub direction: Direction,
+    /// Seconds since the Unix epoch at which the connection came up.
+    pub connected_at: u64,
+    /// What the peer announced while it was new ([`Self::is_new`]), for the node to ask it
+    /// for once it is not.
+    pub held_announces: Vec<TxHash>,
     /// The number in the `Handshake` the node sent the peer.
     pub connection_nonce: ConnectionNonce,
     /// Seconds since the Unix epoch by which the peer's `Handshake` must arrive. Read only
@@ -165,6 +170,7 @@ impl Peer {
     pub fn new(
         ip: IpAddr,
         direction: Direction,
+        connected_at: u64,
         connection_nonce: ConnectionNonce,
         handshake_deadline: u64,
         inventory_capacity: usize,
@@ -172,6 +178,8 @@ impl Peer {
         Self {
             ip,
             direction,
+            connected_at,
+            held_announces: Vec::new(),
             connection_nonce,
             handshake_deadline,
             relay_txs: None,
@@ -198,6 +206,17 @@ impl Peer {
             waiting_tx_announces: WaitingTxAnnounces::default(),
             num_delayed_tx_announces: 0,
         }
+    }
+
+    /// Whether the peer is new at `now`: it connected to this node at most `wait_secs` ago. A
+    /// peer the node dialed is never new, and with `wait_secs` zero no peer is. The clock
+    /// counts whole seconds, so the wait lasts more than `wait_secs` and less than one second
+    /// longer.
+    pub fn is_new(&self, now: u64, wait_secs: u64) -> bool {
+        // The wait is a local timer, which decides no block and no state, so it may saturate.
+        self.direction == Direction::Inbound
+            && wait_secs > 0
+            && now <= self.connected_at.saturating_add(wait_secs)
     }
 
     /// Whether the peer's `Handshake` was received.

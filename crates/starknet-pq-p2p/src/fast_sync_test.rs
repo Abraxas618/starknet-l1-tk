@@ -24,13 +24,14 @@ use crate::message::Message;
 use crate::node::fast_sync::{DerivedRange, listed_size};
 use crate::node::interval_sync::INTERVAL_REPLY_TIMEOUT_SECS;
 use crate::node::node_test::{
-    FUNDS, NOW, TestNode, announce, block_on, block_with_gas, connect_with_work, deliver,
-    disconnects, funded, messages_to, node_with, pool_peer, txs_reply,
+    FUNDS, NOW, OUR_NONCE, TestNode, announce, block_on, block_with_gas, connect_with_work,
+    deliver, disconnects, funded, handshake, ip, messages_to, node_with, pool_peer, txs_reply,
 };
 use crate::node::{
     Action, DisconnectReason, ExtendProvenChainError, Node, PROOF_REQUEST_TIMEOUT_SECS,
     PROVEN_RANGES_ASK_INTERVAL_SECS, ProvenEndProof, ProvenHead,
 };
+use crate::peer::Direction;
 use crate::proof_check::ProofCheckId;
 use crate::proven_range::ProvenRange;
 use crate::proven_ranges_reply::{
@@ -2046,6 +2047,33 @@ fn a_synced_node_with_a_verifier_asks_a_peer_and_extends_its_proven_chain_by_the
     // Its proven chain ends at its head: nothing to ask for, now or later.
     assert_eq!(proven_ranges_requests(&actions), vec![]);
     assert_eq!(asked_on_tick(&mut node, NOW + 1_000), vec![]);
+}
+
+#[test]
+fn a_new_inbound_peer_is_asked_for_proven_ranges_only_when_no_established_peer_is_connected() {
+    let (mut node, hashes, _) = node_on_blocks_with_transactions();
+    node.config.inbound_tx_wait_secs = 10;
+    let new = PeerId(2);
+    node.peer_connected(new, ip(new.0), Direction::Inbound, OUR_NONCE, NOW);
+    let handshake = handshake(&node, true, Work::from(2));
+    node.handle_message(new, handshake, NOW);
+    assert_eq!(asked_on_tick(&mut node, NOW), vec![(FIRST_PEER, hashes[0])]);
+    let actions = replied(&mut node, FIRST_PEER, ProvenRangesReply::Nothing);
+    assert_eq!(proven_ranges_requests(&actions), vec![]);
+    // The established peer is not to be asked again yet, and the new one is left out.
+    assert_eq!(asked_on_tick(&mut node, NOW + 1), vec![]);
+
+    // A peer the node dialed is not established before its `Handshake`.
+    node.peer_disconnected(FIRST_PEER, NOW + 1);
+    let dialed = PeerId(3);
+    node.peer_connected(
+        dialed,
+        ip(dialed.0),
+        Direction::Outbound,
+        OUR_NONCE,
+        NOW + 1,
+    );
+    assert_eq!(asked_on_tick(&mut node, NOW + 2), vec![(new, hashes[0])]);
 }
 
 #[test]

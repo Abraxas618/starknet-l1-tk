@@ -324,6 +324,8 @@ fn every_flag_applies() {
         "--keep-signatures",
         "--keep-checkpoints",
         "7",
+        "--inbound-tx-wait-secs",
+        "9",
     ]);
     assert_eq!(
         parsed,
@@ -362,6 +364,7 @@ fn every_flag_applies() {
             proof_format: Some(ProofFormat::InsecureTest),
             replace_proven_signatures: false,
             checkpoint_cap: Some(CheckpointCap::new(7).unwrap()),
+            inbound_tx_wait_secs: 9,
         })))
     );
 }
@@ -1076,5 +1079,25 @@ fn only_a_run_node_listens_on_the_network_s_port_by_default() {
     assert_eq!(
         listen(&["non-producer", "--listen", "127.0.0.1:9101"]),
         addr("127.0.0.1:9101")
+    );
+}
+
+#[test]
+fn the_wait_of_a_new_inbound_peer_is_settable() {
+    let wait_of = |args: &[&str]| match parse(args) {
+        Ok(Command::Run(config)) => config.inbound_tx_wait_secs,
+        other => panic!("expected a run command, got {other:?}"),
+    };
+    assert_eq!(wait_of(&["run"]), INBOUND_TX_WAIT_SECS);
+    assert_eq!(wait_of(&["run", "--inbound-tx-wait-secs", "0"]), 0);
+    assert_eq!(wait_of(&["run", "--inbound-tx-wait-secs", "3600"]), 3_600);
+    assert_eq!(
+        parse(&["run", "--inbound-tx-wait-secs", "3601"]),
+        Err(CliError::OutOfRange {
+            flag: "--inbound-tx-wait-secs".to_string(),
+            min: 0,
+            max: 3_600,
+            value: "3601".to_string(),
+        })
     );
 }

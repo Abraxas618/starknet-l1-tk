@@ -123,6 +123,11 @@ pub struct NodeConfig {
     /// the transaction; an outbound peer is asked at once (design §2.2 step 3). Zero asks an
     /// inbound peer at once too.
     pub inbound_tx_request_delay_millis: u64,
+    /// How long a new inbound connection waits before the node does work for it that is costly
+    /// and that its sender gets for free (design §2.2): until then it is not asked for the
+    /// transactions it announces, and it is asked for proven ranges only when no established
+    /// peer is connected. Blocks and syncs do not wait. Zero makes no peer wait.
+    pub inbound_tx_wait_secs: u64,
     /// The most transactions the node asks one peer for at once on its announcements (design
     /// §4.3): one it announces past that waits until a request with it ends. Other requests
     /// are not held to it, and count toward it: those a pending block needs, those of a

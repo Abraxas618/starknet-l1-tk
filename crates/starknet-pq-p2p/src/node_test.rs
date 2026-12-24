@@ -61,7 +61,7 @@ pub(super) type TestNode = Node<MemoryStorage, FixedTargetRules>;
 
 pub(super) const NOW: u64 = 1_700_000_000;
 /// The number the node under test sends on every connection of a test.
-const OUR_NONCE: ConnectionNonce = ConnectionNonce(1);
+pub(super) const OUR_NONCE: ConnectionNonce = ConnectionNonce(1);
 /// The number the peers of a test send, which the node did not send.
 const PEER_NONCE: ConnectionNonce = ConnectionNonce(2);
 /// The account test blocks pay their reward to.
@@ -123,11 +123,15 @@ pub(super) fn with_producer(mut config: NodeConfig) -> NodeConfig {
     config
 }
 
-fn ip(id: u64) -> IpAddr {
+pub(super) fn ip(id: u64) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(10, 0, 0, u8::try_from(id).unwrap()))
 }
 
-fn handshake<S: Storage>(node: &Node<S, FixedTargetRules>, relay_txs: bool, work: Work) -> Message {
+pub(super) fn handshake<S: Storage>(
+    node: &Node<S, FixedTargetRules>,
+    relay_txs: bool,
+    work: Work,
+) -> Message {
     Message::Handshake(Handshake {
         version: ProtocolVersion::V1,
         network: node.config().network,
@@ -10652,4 +10656,142 @@ fn test_a_header_is_stamped_after_its_parent_and_at_most_the_last_block_timestam
             DisconnectReason::TimestampPastBound
         ))
     );
+}
+
+const INBOUND_WAIT_SECS: u64 = 10;
+
+/// A node that makes a new inbound peer wait.
+fn node_with_inbound_wait() -> TestNode {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS)]);
+    config.inbound_tx_wait_secs = INBOUND_WAIT_SECS;
+    node_with(config)
+}
+
+#[test]
+fn a_new_inbound_peer_is_asked_for_what_it_announced_once_its_wait_ends() {
+    let mut node = node_with_inbound_wait();
+    let inbound = inbound_pool_peer(&mut node, 1);
+    let tx_hash = synthetic_tx_hash(0);
+    node.handle_message(inbound, Message::TxAnnounce(vec![tx_hash]), NOW);
+    assert_eq!(node.drain_actions(), vec![]);
+    let last_waiting_second = NOW + INBOUND_WAIT_SECS;
+    node.tick(last_waiting_second);
+    assert_eq!(node.drain_actions(), vec![]);
+
+    node.tick(last_waiting_second + 1);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+    node.delayed_tx_requests_due(0, last_waiting_second + 1);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: inbound,
+            message: Message::GetTxs(vec![tx_hash])
+        }]
+    );
+}
+
+#[test]
+fn a_new_peer_s_announcement_does_not_put_off_another_announcer() {
+    let mut node = node_with_inbound_wait();
+    let new = inbound_pool_peer(&mut node, 1);
+    let established = pool_peer(&mut node, 2);
+    let tx_hash = synthetic_tx_hash(0);
+    node.handle_message(new, Message::TxAnnounce(vec![tx_hash]), NOW);
+    node.handle_message(established, Message::TxAnnounce(vec![tx_hash]), NOW);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: established,
+            message: Message::GetTxs(vec![tx_hash])
+        }]
+    );
+}
+
+#[test]
+fn a_transaction_a_new_peer_announced_is_not_announced_back_to_it() {
+    let mut node = node_with_inbound_wait();
+    let new = inbound_pool_peer(&mut node, 1);
+    let established = pool_peer(&mut node, 2);
+    let other = pool_peer(&mut node, 3);
+    let tx = transaction(1, 0, 2, 2, 100);
+    let announcement = Message::TxAnnounce(vec![tx.tx_hash(TEST_NETWORK)]);
+    node.handle_message(new, announcement.clone(), NOW);
+    let actions = deliver(&mut node, established, &tx);
+    assert_eq!(messages_to(&actions, other), vec![announcement]);
+    assert_eq!(messages_to(&actions, new), vec![]);
+}
+
+#[test]
+fn a_new_inbound_peer_is_asked_at_once_for_the_transactions_of_a_block_it_announced() {
+    let mut node = node_with_inbound_wait();
+    pool_peer(&mut node, 1);
+    let inbound = inbound_pool_peer(&mut node, 2);
+    let tx = transaction(1, 0, 2, 2, 100);
+    let block = block_on(node.head().hash, &[&tx], 1);
+    let actions = announce(&mut node, inbound, &block);
+    assert_eq!(messages_to(&actions, inbound), vec![listed_request(&[&tx])]);
+}
+
+#[test]
+fn a_new_inbound_peer_that_claims_more_work_is_synced_from_at_once() {
+    let mut node = node_with_inbound_wait();
+    let inbound = PeerId(1);
+    node.peer_connected(inbound, ip(1), Direction::Inbound, OUR_NONCE, NOW);
+    node.drain_actions();
+    let more_work = Work::from(1_000);
+    assert!(more_work > node.head().total_work);
+    node.handle_message(inbound, handshake(&node, true, more_work), NOW);
+    let locator = node.chain.locator();
+    assert_eq!(
+        messages_to(&node.drain_actions(), inbound),
+        vec![Message::GetHeaders(GetHeaders {
+            locator,
+            stop_hash: None,
+        })]
+    );
+}
+
+#[test]
+fn a_new_peer_s_announcements_past_the_tracked_limit_are_dropped() {
+    let mut config = funded(&[(1, FUNDS), (2, FUNDS)]);
+    config.inbound_tx_wait_secs = INBOUND_WAIT_SECS;
+    config.max_tx_announces_tracked_per_peer = 3;
+    let mut node = node_with(config);
+    let inbound = inbound_pool_peer(&mut node, 1);
+    let tx_hashes: Vec<TxHash> = (0..4).map(synthetic_tx_hash).collect();
+    // The limit is on what is held, not on one message.
+    for announced in tx_hashes.chunks(2) {
+        node.handle_message(inbound, Message::TxAnnounce(announced.to_vec()), NOW);
+    }
+    assert_eq!(node.peers[&inbound].held_announces, tx_hashes[..3]);
+    let wait_ended = NOW + INBOUND_WAIT_SECS + 1;
+    node.tick(wait_ended);
+    assert_eq!(node.drain_actions(), vec![delay_of(0)]);
+    node.delayed_tx_requests_due(0, wait_ended);
+    assert_eq!(
+        node.drain_actions(),
+        vec![Action::Send {
+            peer: inbound,
+            message: Message::GetTxs(tx_hashes[..3].to_vec())
+        }]
+    );
+}
+
+#[test]
+fn what_a_peer_announced_while_new_is_dropped_when_it_disconnects() {
+    let mut node = node_with_inbound_wait();
+    let inbound = inbound_pool_peer(&mut node, 1);
+    node.handle_message(
+        inbound,
+        Message::TxAnnounce(vec![synthetic_tx_hash(0)]),
+        NOW,
+    );
+    node.peer_disconnected(inbound, NOW);
+    // The same address again, under the new ID its new connection gets.
+    let reconnected = PeerId(2);
+    node.peer_connected(reconnected, ip(1), Direction::Inbound, OUR_NONCE, NOW);
+    node.handle_message(reconnected, handshake(&node, true, Work::from(2)), NOW);
+    node.drain_actions();
+    node.tick(NOW + INBOUND_WAIT_SECS + 1);
+    assert_eq!(node.drain_actions(), vec![]);
 }

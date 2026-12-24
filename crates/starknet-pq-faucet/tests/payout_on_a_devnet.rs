@@ -59,6 +59,7 @@ fn producer_config() -> DevnetConfig {
         run_for: None,
         data_dir: None,
         metrics_listen: None,
+        inbound_tx_wait_secs: 1,
         api_listen: None,
         mining_rpc: None,
         verbose: false,

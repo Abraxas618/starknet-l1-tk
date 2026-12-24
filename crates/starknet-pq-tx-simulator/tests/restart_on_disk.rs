@@ -69,6 +69,7 @@ fn config(peers: Vec<SocketAddr>, data_dir: Option<&Path>) -> DevnetConfig {
         proof_format: None,
         replace_proven_signatures: false,
         checkpoint_cap: None,
+        inbound_tx_wait_secs: 1,
     }
 }
 

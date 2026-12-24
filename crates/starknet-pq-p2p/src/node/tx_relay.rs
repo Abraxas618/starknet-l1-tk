@@ -89,10 +89,18 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     /// node holds only with a reverted or pending block (design §5.3 E10). A transaction's
     /// data is validated when it arrives ([`Self::on_tx_received`]).
     ///
+    /// A new peer is asked for nothing it announces until its wait ends
+    /// ([`NodeConfig::inbound_tx_wait_secs`]): the announcement is held with the peer, apart
+    /// from `delayed_requests`, so that it does not put off the request to another announcer.
+    ///
     /// Fetch from outbound peers immediately. The inbound delay
     /// (`inbound_tx_request_delay_millis`, §2.2) keeps an inbound peer that announces
     /// first and stays silent from delaying every request until timeout.
     pub(super) fn on_tx_announce(&mut self, peer: PeerId, tx_hashes: &[TxHash], now: u64) {
+        if self.is_new(peer, now) {
+            self.hold_tx_announce(peer, tx_hashes);
+            return;
+        }
         let is_delayed = self.config.inbound_tx_request_delay_millis > 0
             && self
                 .peers
@@ -104,6 +112,39 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             AnnounceStage::ToAsk
         };
         self.handle_tx_announce(peer, tx_hashes, stage, now);
+    }
+
+    /// Keeps up to [`NodeConfig::max_tx_announces_tracked_per_peer`] of the transactions a new
+    /// `peer` announced, the most the node would track once it handles them; those past it are
+    /// dropped.
+    fn hold_tx_announce(&mut self, peer: PeerId, tx_hashes: &[TxHash]) {
+        for tx_hash in tx_hashes {
+            self.known(peer, tx_hash.0);
+        }
+        if let Some(state) = self.peers.get_mut(&peer) {
+            // A local bound on a queue: holding less is the safe side.
+            let room = self
+                .config
+                .max_tx_announces_tracked_per_peer
+                .saturating_sub(state.held_announces.len());
+            state.held_announces.extend(tx_hashes.iter().take(room));
+        }
+    }
+
+    /// Handles what the peers whose wait ended by `now` announced during it, as if they
+    /// announced it now, in the order of the peer IDs.
+    pub(super) fn handle_held_announces(&mut self, now: u64) {
+        let wait_secs = self.config.inbound_tx_wait_secs;
+        let mut due: Vec<(PeerId, Vec<TxHash>)> = self
+            .peers
+            .iter_mut()
+            .filter(|(_, state)| !state.held_announces.is_empty() && !state.is_new(now, wait_secs))
+            .map(|(peer, state)| (*peer, std::mem::take(&mut state.held_announces)))
+            .collect();
+        due.sort_unstable_by_key(|(peer, _)| *peer);
+        for (peer, tx_hashes) in due {
+            self.on_tx_announce(peer, &tx_hashes, now);
+        }
     }
 
     /// The delay of `batch` ended ([`Action::DelayTxRequests`]): each of its transactions is

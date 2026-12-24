@@ -15,7 +15,9 @@ use starknet_pq_p2p::transaction::SignatureScheme;
 use starknet_pq_p2p::units::NetworkId;
 use starknet_pq_proof_verifier::ProofFormat;
 
-use crate::chain_params::{DEVNET_PARAMS, MAX_BLOCK_INTERVAL_SECS, MIN_DIFFICULTY};
+use crate::chain_params::{
+    DEVNET_PARAMS, INBOUND_TX_WAIT_SECS, MAX_BLOCK_INTERVAL_SECS, MIN_DIFFICULTY,
+};
 use crate::devnet_producer::DevnetConfig;
 use crate::mining_rpc_config::{MiningFlags, MiningFlagsError, MiningPassword};
 use crate::testnet_preset::{NetworkChoice, TESTNET_PARAMS};
@@ -29,6 +31,8 @@ const DEFAULT_CHECKPOINT_CAP: CheckpointCap = match CheckpointCap::new(5) {
     Ok(cap) => cap,
     Err(_) => panic!("five checkpoints are within the bounds of a cap"),
 };
+/// The longest wait `--inbound-tx-wait-secs` takes.
+const MAX_INBOUND_TX_WAIT_SECS: u64 = 3_600;
 /// The value of `--keep-checkpoints` for a node that keeps every checkpoint.
 const KEEP_ALL_CHECKPOINTS: &str = "all";
 
@@ -93,6 +97,9 @@ macro_rules! node_flags {
                         --scheme SLH-DSA-SHA2-128s,SLH-BLAKE2s-128s. The simulator workers
                         take them in turn
   --network N           network id (default 1)
+  --inbound-tx-wait-secs N
+                        seconds a new inbound peer waits before the node asks it for the
+                        transactions it announces, 0 to 3600 (default 20); 0 for no wait
   --genesis-timestamp N the genesis block's timestamp, in seconds since the Unix epoch: when
                         the network starts, from which the difficulty counts the blocks that
                         are due (default 1762000000). A new network sets it to the time now:
@@ -360,6 +367,7 @@ pub fn default_config() -> DevnetConfig {
         proof_format: Some(ProofFormat::Standard),
         replace_proven_signatures: true,
         checkpoint_cap: Some(DEFAULT_CHECKPOINT_CAP),
+        inbound_tx_wait_secs: INBOUND_TX_WAIT_SECS,
     }
 }
 
@@ -490,6 +498,7 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             "--mining-cookie-file" if producer => RunFlag::MiningCookieFile,
             "--mining-target-name" if producer => RunFlag::MiningTargetName,
             "--keep-checkpoints" => RunFlag::KeepCheckpoints,
+            "--inbound-tx-wait-secs" => RunFlag::InboundTxWaitSecs,
             "--status-secs" => RunFlag::StatusSecs,
             "--run-secs" => RunFlag::RunSecs,
             other => return Err(CliError::UnknownFlag(other.to_string())),
@@ -549,6 +558,10 @@ fn parse_flags(node_flags: NodeFlags, flags: &[String]) -> Result<Command, CliEr
             RunFlag::KeepCheckpoints => {
                 config.checkpoint_cap = parse_checkpoint_cap(flag, value)?;
                 is_checkpoint_cap_given = true;
+            }
+            RunFlag::InboundTxWaitSecs => {
+                config.inbound_tx_wait_secs =
+                    parse_in_range(flag, value, 0, MAX_INBOUND_TX_WAIT_SECS)?;
             }
             RunFlag::StatusSecs => {
                 config.status_interval =
@@ -661,6 +674,7 @@ enum RunFlag {
     MiningCookieFile,
     MiningTargetName,
     KeepCheckpoints,
+    InboundTxWaitSecs,
     StatusSecs,
     RunSecs,
 }

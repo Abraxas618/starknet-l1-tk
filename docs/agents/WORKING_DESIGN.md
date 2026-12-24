@@ -863,6 +863,22 @@ Per `tx_hash`:
    a pending block misses, if one does (4.5 step 5). A `NotFound` for an entry first asks the same peer for any
    other entry a pending block misses that it has not declined (2.5 step 5).
 
+**The wait of a new inbound peer.** For `inbound_tx_wait_secs` after an inbound connection came up, 20 seconds as **a
+placeholder**, the peer is **new**, and the node puts off the work for it that is costly to the node and free to the
+sender. A garbage signature is such work: with the peer dropped at the first one, each connection buys one
+verification, and the wait bounds them to the inbound slots over `inbound_tx_wait_secs`. While a peer is new:
+
+- What it announces is held with the peer, up to `max_tx_announces_tracked_per_peer` hashes (4.3), and handled as
+  an announcement of that moment once the wait ends (at the next clock tick). A peer that disconnects first takes it
+  with it. It does not count as a request in flight or as delayed, so another announcer is asked no later for it.
+- It is asked for the proven ranges that extend the proven chain (8.5) only if no established peer is connected.
+
+Everything else is served and accepted as from any peer. Blocks do not wait: a new peer is asked for the transactions
+a pending block lacks, and synced from, since the node asks for those only after it checked the proof of work of the
+block that lists them. A new peer that relays another's block can still answer with a garbage signature, one a
+connection. A sync of an interval (8.5) can cost the verification of a proof before any proof of work is checked; the
+limit on such syncs at one head bounds those. A peer the node dialed is never new.
+
 ### 2.3 Received `GetTxs(List[tx_hash])` or `GetListedTxs(List[tx_entry])`
 
 1. Reply `Txs` with verified signed copies. For `GetTxs` prefer the pool, then any
@@ -1461,6 +1477,8 @@ What this relies on:
 An announcement names transactions by hash alone. The node decides which to fetch.
 It validates new copies as they arrive (4.4).
 
+A new peer's announcement is held, and taken through the steps below once its wait ends (2.2).
+
 Per `tx_hash`:
 
 1. Ignore a transaction in the pool or on the current chain. Offer a signed copy held only
@@ -1972,6 +1990,7 @@ The body is needed as long as any stored block lists the hash.
 | `first_seen_at_height` | height → first block hash received there by announcement, or mined here; a height the current chain has reached counts as taken without an entry (4.5 step 6) | nothing | heights near the head |
 | `in_flight` | `tx_hash` → (asked peer, fallback announcers, deadline, the entry asked for or any copy, the entries the asked peer declined) | nothing | request timeout |
 | `delayed_requests` | `tx_hash` → inbound announcers not asked yet, first announcer first, by batch (4.3 step 3) | nothing | `inbound_tx_request_delay_millis` after the first of them announced |
+| `held_announces` | peer → the hashes it announced while new (2.2), at most `max_tx_announces_tracked_per_peer` | nothing | the end of the peer's wait |
 | `waiting_tx_announces` | peer → transactions it announced that wait for a request with it to end, in the order they came to wait (4.3, limits per peer) | nothing | until its turn comes, when it is asked for unless it arrived or is in flight by then, or until the peer disconnects; its own announcements leave at most `max_tx_announces_tracked_per_peer` with its requests, which the requests made whatever the limits (4.3) can pass |
 | `known_inventory` | peer → recent transaction/block hashes it has or was sent | nothing | small LRU per peer |
 

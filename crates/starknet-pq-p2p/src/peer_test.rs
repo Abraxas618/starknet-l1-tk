@@ -10,6 +10,7 @@ fn peer(direction: Direction) -> Peer {
     Peer::new(
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         direction,
+        0,
         ConnectionNonce(1),
         100,
         4,

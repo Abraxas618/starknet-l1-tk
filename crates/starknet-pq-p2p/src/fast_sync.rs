@@ -780,6 +780,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             .iter()
             .filter(|(peer, state)| {
                 state.is_handshaken()
+                    && !self.is_left_out_of_proofs(**peer, now)
                     && !self.proven_ranges_unanswered.contains_key(peer)
                     && self
                         .proven_ranges_asked_at_ip

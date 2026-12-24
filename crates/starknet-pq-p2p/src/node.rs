@@ -1041,6 +1041,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             Peer::new(
                 ip,
                 direction,
+                now,
                 connection_nonce,
                 self.config.handshake_deadline(now),
                 self.config.known_inventory_size,
@@ -1128,6 +1129,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     pub fn tick(&mut self, now: u64) {
         self.halve_scores(now);
         self.stop_idle_production(now);
+        self.handle_held_announces(now);
 
         // A peer that owes a sync reply keeps the node from producing blocks (design §3.7), so it is
         // given up on, in the order of the peer IDs.
@@ -1269,6 +1271,24 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
     }
 
     // Peers and sending.
+
+    /// Whether `peer` is connected and new ([`Peer::is_new`]).
+    fn is_new(&self, peer: PeerId, now: u64) -> bool {
+        self.peers
+            .get(&peer)
+            .is_some_and(|state| state.is_new(now, self.config.inbound_tx_wait_secs))
+    }
+
+    /// Whether the node leaves `peer` out when it asks for proofs: `peer` is new and an
+    /// established peer is connected. A failing proof costs a verification, and a new
+    /// connection costs its maker nothing.
+    fn is_left_out_of_proofs(&self, peer: PeerId, now: u64) -> bool {
+        self.is_new(peer, now)
+            && self
+                .peers
+                .iter()
+                .any(|(other, state)| state.is_handshaken() && !self.is_new(*other, now))
+    }
 
     fn send(&mut self, peer: PeerId, message: Message) {
         let hashes: Vec<Digest> = match &message {

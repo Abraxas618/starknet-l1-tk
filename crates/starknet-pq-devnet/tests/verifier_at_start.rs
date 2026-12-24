@@ -48,6 +48,7 @@ fn config(peers: Vec<SocketAddr>) -> DevnetConfig {
         proof_format: Some(ProofFormat::InsecureTest),
         replace_proven_signatures: false,
         checkpoint_cap: None,
+        inbound_tx_wait_secs: 1,
     }
 }
 

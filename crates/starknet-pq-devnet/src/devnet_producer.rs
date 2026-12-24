@@ -95,6 +95,10 @@ pub struct DevnetConfig {
     ///
     /// [`NodeConfig::checkpoint_cap`]: starknet_pq_p2p::config::NodeConfig::checkpoint_cap
     pub checkpoint_cap: Option<CheckpointCap>,
+    /// The node's [`NodeConfig::inbound_tx_wait_secs`].
+    ///
+    /// [`NodeConfig::inbound_tx_wait_secs`]: starknet_pq_p2p::config::NodeConfig::inbound_tx_wait_secs
+    pub inbound_tx_wait_secs: u64,
 }
 
 /// A launched devnet node: the real producer's node with the devnet's parameters.
@@ -232,6 +236,7 @@ pub async fn launch(config: &DevnetConfig) -> Result<DevnetProducer, RunError> {
             .node_config(genesis_accounts.to_vec(), config.relay_txs, producer);
     node_config.replace_proven_signatures = config.replace_proven_signatures;
     node_config.checkpoint_cap = config.checkpoint_cap;
+    node_config.inbound_tx_wait_secs = config.inbound_tx_wait_secs;
     match config.network {
         NetworkChoice::Testnet => {
             check_genesis_hash(TESTNET_GENESIS_HASH, node_config.genesis_header().hash())

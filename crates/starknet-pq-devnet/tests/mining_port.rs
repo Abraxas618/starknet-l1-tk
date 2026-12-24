@@ -67,6 +67,7 @@ fn config(data_dir: Option<PathBuf>, mining_rpc: MiningRpcConfig) -> DevnetConfi
         proof_format: None,
         replace_proven_signatures: false,
         checkpoint_cap: None,
+        inbound_tx_wait_secs: 1,
     }
 }
 
