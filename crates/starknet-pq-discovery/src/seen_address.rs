@@ -13,6 +13,18 @@ pub struct SeenAddress {
     pub last_seen: u64,
 }
 
+/// A last-seen time further ahead of the clock than this is not believed.
+const MAX_SEEN_AHEAD_SECS: u64 = 10 * 60;
+
+/// Whether a node at `now` believes that an address was last seen at `last_seen`, both in
+/// seconds since the Unix epoch: a time no more than ten minutes ahead of the node's clock.
+/// The address book takes a time it does not believe for an old one, and a node forwards no
+/// address with one.
+pub const fn is_last_seen_believed(last_seen: u64, now: u64) -> bool {
+    // A clock within ten minutes of the end of time believes every time.
+    last_seen <= now.saturating_add(MAX_SEEN_AHEAD_SECS)
+}
+
 impl Encode for SeenAddress {
     fn encode_to(&self, out: &mut Vec<u8>) {
         let Self { address, last_seen } = self;

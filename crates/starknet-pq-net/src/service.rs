@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use starknet_pq_authorization_proof::ProofVerifier;
-use starknet_pq_discovery::{AddressBook, AddressPolicy, AddressReport, BookKey, PeerAddress};
+use starknet_pq_discovery::{
+    AddressBook, AddressPolicy, AddressReport, BookKey, PeerAddress, SeenAddress,
+};
 use starknet_pq_ledger_core::SignatureScheme;
 use starknet_pq_p2p::authorization_record::SignerKeys;
 use starknet_pq_p2p::block::BlockHeader;
@@ -44,7 +46,9 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::{debug, error, info, warn};
 use zeroize::Zeroizing;
 
-use crate::address_exchange::{AddressExchange, RELAYED_ADDRESS_PENALTY_SECS};
+use crate::address_exchange::{
+    AddressExchange, RELAYED_ADDRESS_PENALTY_SECS, forward_delay, is_fresh_to_forward,
+};
 use crate::framing::{FrameError, encode_frame, read_message};
 use crate::message_stats::{MessageKindStats, MessageStats, NUM_MESSAGE_KINDS};
 use crate::peer_manager::{PeerManager, PeerManagerConfig};
@@ -92,6 +96,9 @@ pub struct ServiceConfig {
     pub ping_timeout: Duration,
     /// Which addresses of other nodes the node keeps and tells its peers.
     pub address_policy: AddressPolicy,
+    /// A mean near that of the waits between two `Addr`s of forwarded addresses to one peer,
+    /// which are drawn without floating point and average 4% longer.
+    pub address_forward_interval: Duration,
 }
 
 impl ServiceConfig {
@@ -108,6 +115,8 @@ impl ServiceConfig {
             ping_interval: Duration::from_secs(2 * 60),
             ping_timeout: Duration::from_secs(20 * 60),
             address_policy: AddressPolicy::Internet,
+            // Bitcoin Core's.
+            address_forward_interval: Duration::from_secs(30),
         }
     }
 }
@@ -1058,6 +1067,7 @@ where
                     self.manager.forget_ended_bans(now);
                     self.refill_dials();
                     self.ping_peers();
+                    self.send_forwarded_addresses();
                     None
                 }
             };
@@ -1558,8 +1568,9 @@ where
         }
     }
 
-    /// Answers a `GetAddr` from a peer whose handshake is done and records the addresses of
-    /// its `Addr` (design §1.5). Returns whether `message` was one of the two from such a
+    /// Answers a `GetAddr` from a peer whose handshake is done, and records the addresses of
+    /// its `Addr` that the node takes and queues those that are news to forward to other
+    /// peers (design §1.5). Returns whether `message` was one of the two from such a
     /// peer: the node gets every other message, and those of a peer that has not sent its
     /// handshake, which it disconnects.
     fn handle_address_message(&mut self, peer: PeerId, message: &Message) -> bool {
@@ -1586,7 +1597,12 @@ where
                         },
                     );
                     match random_error {
-                        None => self.queue_or_drop(peer, &Message::Addr(addresses)),
+                        None => {
+                            connected
+                                .address_exchange
+                                .note_addresses_answered(&addresses);
+                            self.queue_or_drop(peer, &Message::Addr(addresses));
+                        }
                         Some(error) => {
                             error!(target: "net::service", %peer, %error, "no random numbers to choose addresses with: none told");
                         }
@@ -1598,10 +1614,14 @@ where
                 let num_taken = connected
                     .address_exchange
                     .take_addresses(addresses.len(), Instant::now());
+                let taken_addresses = addresses
+                    .get(..num_taken)
+                    .expect("no more addresses are taken than the message holds");
+                let is_news = connected.address_exchange.note_addresses_told(addresses);
                 let source = PeerAddress::new(connected.addr);
                 let now = now_secs();
                 let mut num_added = 0_usize;
-                for seen in addresses.iter().take(num_taken) {
+                for seen in taken_addresses {
                     let random = match getrandom::u64() {
                         Ok(random) => random,
                         Err(error) => {
@@ -1620,10 +1640,85 @@ where
                         num_added += 1;
                     }
                 }
-                debug!(target: "net::service", %peer, num_received = addresses.len(), num_taken, num_added, "addresses from a peer");
+                debug!(target: "net::service", %peer, num_received = addresses.len(), num_taken, num_added, is_news, "addresses from a peer");
+                if is_news {
+                    self.queue_news_to_forward(peer, taken_addresses, now);
+                }
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Queues the fresh ones of `addresses`, which `source_peer` told the node unasked at
+    /// `now`, to forward to the peers the address book chooses for each (design §1.5): among
+    /// the other peers that are forwarded addresses and whose handshake is done.
+    fn queue_news_to_forward(&mut self, source_peer: PeerId, addresses: &[SeenAddress], now: u64) {
+        let is_fresh = |seen: &&SeenAddress| is_fresh_to_forward(seen.last_seen, now);
+        if !addresses.iter().any(|seen| is_fresh(&seen)) {
+            return;
+        }
+        let peer_numbers: Vec<u64> = self
+            .peers
+            .iter()
+            .filter(|(peer, connected)| {
+                **peer != source_peer
+                    && connected.address_exchange.is_forwarded_to()
+                    && self.node.peer(**peer).is_some_and(Peer::is_handshaken)
+            })
+            .map(|(peer, _)| peer.0)
+            .collect();
+        for seen in addresses.iter().filter(is_fresh) {
+            let chosen_peers = self.address_book.peers_to_forward_to(
+                seen.address,
+                now,
+                peer_numbers.iter().copied(),
+            );
+            for peer_number in chosen_peers {
+                // Chooses the address that gives way in a full queue.
+                let random = match getrandom::u64() {
+                    Ok(random) => random,
+                    Err(error) => {
+                        error!(target: "net::service", %error, "no random number to queue an address with: not forwarded");
+                        continue;
+                    }
+                };
+                if let Some(connected) = self.peers.get_mut(&PeerId(peer_number)) {
+                    connected.address_exchange.queue_to_forward(*seen, random);
+                }
+            }
+        }
+    }
+
+    /// Sends each peer whose time has come the addresses queued to forward to it, in one
+    /// `Addr`, and draws the time of its next (design §1.5).
+    fn send_forwarded_addresses(&mut self) {
+        let now = Instant::now();
+        let mean_delay = self.config.address_forward_interval;
+        let mut due_peers: Vec<PeerId> = self
+            .peers
+            .iter()
+            .filter(|(peer, connected)| {
+                connected.address_exchange.is_forward_due(now)
+                    && self.node.peer(**peer).is_some_and(Peer::is_handshaken)
+            })
+            .map(|(peer, _)| *peer)
+            .collect();
+        // In the order of the peers' numbers, as the pings are.
+        due_peers.sort_unstable();
+        for peer in due_peers {
+            // A local timer: without a random number the next `Addr` waits the mean.
+            let delay_to_next =
+                getrandom::u64().map_or(mean_delay, |random| forward_delay(mean_delay, random));
+            let Some(connected) = self.peers.get_mut(&peer) else {
+                continue;
+            };
+            let addresses = connected
+                .address_exchange
+                .take_addresses_to_forward(now, delay_to_next);
+            if !addresses.is_empty() {
+                self.queue_or_drop(peer, &Message::Addr(addresses));
+            }
         }
     }
 

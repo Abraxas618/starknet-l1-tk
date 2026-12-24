@@ -513,8 +513,8 @@ Contents:
   else in a node needs. A post-quantum signature cannot take its place: a record holds 300 bytes, and an SLH-DSA
   signature is 7,856 B at the 128s parameters.)
 - **The address book** (`starknet-pq-discovery`), after Bitcoin Core 28.0's address manager. A node uses its
-  addresses, its policies, adding a reported address and the addresses to share (1.5); the rest no node uses
-  yet.
+  addresses, its policies, adding a reported address, the addresses to share and the peers to forward to
+  (1.5); the rest no node uses yet.
     - *Address.* An IP address and a TCP port, encoded as a tag (1: IPv4, 2: IPv6), the IP's bytes and the port.
       An IPv4-mapped IPv6 address is the IPv4 address and has no encoding of its own. One module knows what an
       address is made of, so another format replaces it there.
@@ -545,6 +545,12 @@ Contents:
       asks for, and on the internet at most 23% of the book's addresses, rounded down, so that no one request
       reads the book; a book of fewer than 5 addresses shares none. A private network shares up to all of
       its addresses, where Bitcoin Core has one rule: such a network has too few for a share of them to be any.
+    - *Peers to forward to.* Which of a node's peers an address it hears of is forwarded to (Core's
+      `RelayAddress`): the 2 that the book's key ranks highest for the address, by a hash of the key, the
+      address, the day and the peer's number, or all of them if they are no more. The ranks hold for a day,
+      which for each address starts at a second of the day that the key gives it, so a node that hears of an
+      address many times in a day tells the same peers while the peers it chooses among are the same (the
+      peer that told it is not among them). No peers for an address the policy refuses.
 
 ### 1.2 What is ours
 
@@ -706,7 +712,21 @@ the node disconnects the peer.
   address, the one the connection is with, is not aged. The node takes
   as many addresses of a message, the first ones, as the peer's allowance: 1 when the peer connects, 1,000 more
   when the node sends it `GetAddr`, and 1 more every 10 seconds while it is under 1,000. The rest are dropped
-  and cost the peer nothing. A node forwards no address it hears yet, and announces none of its own.
+  and cost the peer nothing.
+- **Forwarding.** An address a node takes is news, which it forwards, if it was last seen less than 10 minutes
+  ago or no more than 10 minutes ahead, and came in an `Addr` of at most 10 addresses that is no answer to the
+  node's `GetAddr`: after its question a node takes every `Addr` of the peer for the answer up to and including
+  the first of fewer than 1,000 addresses. News goes to the peers the book chooses (1.1, "Peers to forward
+  to") among the other peers whose handshake is done and that are forwarded addresses: every peer the node
+  dialed, and a peer that dialed it once that peer has sent a `GetAddr` or an `Addr`. An address is forwarded
+  with the time it was told with, and never to a peer that knows it: one that told the node the address, in
+  an `Addr` the node took it from or not, or
+  that the node told it in an answer or an earlier `Addr`, among the last 5,000 such addresses of that peer.
+  Forwarded addresses wait in a queue of at most 1,000 for each peer, each in it once, where one more takes
+  the place of a random one, and go in one `Addr` at a time the node draws for that peer: the wait from one to the next is
+  close to exponential with a mean near 30 seconds (`address_forward_interval`; computed without floating
+  point, which makes the mean 4% longer), so that when an address leaves a node
+  says little of when it arrived. A node announces no address of its own yet.
 - **Policy.** A service keeps the addresses the internet routes unless its caller sets the private network's
   policy (1.1). The devnet's runner does not set it yet, so a devnet's nodes, whose addresses the internet
   does not route, record no address and tell none.
@@ -759,7 +779,7 @@ validation, execution) is section 4.
 | `GetProvenRanges(after)` | `ProvenRanges`: the ranges of the replier's proven chain that start after `after`, up to its next checkpoint or its latest chain proof, each with its last block and its records, and that proof; the first of those ranges without the proof, where one reply does not hold them all; or nothing | fast sync (8.5): every node serves it; a node with a verifier sends it once it is synced, and one that is behind, with its proven chain ending at its head, sends it when a peer's handshake claims more work |
 | `GetRangeDigests(after)` | `RangeDigests`: the 32-byte digest of each of those ranges, and that proof; or nothing | fast sync (8.5): every node serves it; a node sends it to a peer whose ranges came without a proof, when it holds no verified proof of that peer's that covers them |
 | `Ping(nonce)` | `Pong(nonce)` | the transport's check that a peer is still there (1.4) |
-| `GetAddr` | `Addr(List[(address, last_seen)])`, or nothing | addresses of other nodes (1.5); a node also takes an `Addr` it did not ask for |
+| `GetAddr` | `Addr(List[(address, last_seen)])`, or nothing | addresses of other nodes (1.5); an `Addr` is also sent unasked, with news a node forwards |
 | `BlockAnnounce(header, aux_pow, List[tx_entry])` | (none) | a block is relayed as its header, its AuxPoW (6.1) and its transaction list, not the full block |
 | `GetHeaders(locator, stop_hash?)` | `Headers(List[(header, aux_pow)])` | unknown parent, sync (section 3) |
 | `GetBlockTxHashes(List[block_hash])` | `BlockTxHashes(List[(block_hash, List[tx_entry])])` + `NotFound(List[block_hash])` | the transaction list of a block known only by its header (section 3) |

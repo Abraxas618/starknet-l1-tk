@@ -38,7 +38,7 @@ use crate::address_policy::AddressPolicy;
 use crate::book_key::BookKey;
 use crate::net_group::NetGroup;
 use crate::peer_address::PeerAddress;
-use crate::seen_address::SeenAddress;
+use crate::seen_address::{SeenAddress, is_last_seen_believed};
 
 /// Buckets of the new table.
 pub const NUM_NEW_BUCKETS: usize = 1 << 10;
@@ -52,6 +52,8 @@ pub const NEW_BUCKETS_PER_SOURCE_GROUP: u64 = 64;
 pub const TRIED_BUCKETS_PER_GROUP: u64 = 8;
 /// The most new buckets that hold one address.
 pub const MAX_NEW_BUCKETS_PER_ADDRESS: usize = 8;
+/// The peers a node forwards an address it hears of to (Bitcoin Core's 2).
+pub const NUM_FORWARD_PEERS: usize = 2;
 
 const HOUR_SECS: u64 = 60 * 60;
 const DAY_SECS: u64 = 24 * HOUR_SECS;
@@ -60,8 +62,6 @@ const DAY_SECS: u64 = 24 * HOUR_SECS;
 const HORIZON_SECS: u64 = 30 * DAY_SECS;
 /// An address tried within this time is never judged terrible.
 const RECENT_TRY_SECS: u64 = 60;
-/// A last-seen time further ahead of the clock than this is not believed.
-const MAX_SEEN_AHEAD_SECS: u64 = 10 * 60;
 /// Failed attempts after which an address that never answered is terrible: another address
 /// may take its slot.
 const MAX_ATTEMPTS_WITHOUT_SUCCESS: u32 = 3;
@@ -86,8 +86,9 @@ const MAX_ATTEMPTS_THAT_LOWER_CHANCE: u32 = 8;
 const CHANCE_ONE: u128 = 1 << 30;
 /// The age given to a report whose last-seen time is not believed.
 const UNBELIEVED_REPORT_AGE_SECS: u64 = 5 * DAY_SECS;
-/// Room for the longest preimage of a placement hash: the key, then two groups of at most 20
-/// bytes each, or a bucket and an address of at most 19 bytes.
+/// Room for the longest preimage of a keyed hash: the key, then two groups of at most 20
+/// bytes each, or a bucket and an address of at most 19 bytes, or an address, a day and a
+/// peer's number.
 const MAX_PREIMAGE_BYTES: usize = BookKey::BYTES + 2 * 20;
 
 const NEW_BUCKET_OF_GROUPS_TAG: DomainTag =
@@ -98,6 +99,8 @@ const TRIED_BUCKET_OF_ADDRESS_TAG: DomainTag =
 const TRIED_BUCKET_TAG: DomainTag = DomainTag::new("SNPQ/ADDRESS-BOOK/TRIED-BUCKET");
 const NEW_SLOT_TAG: DomainTag = DomainTag::new("SNPQ/ADDRESS-BOOK/NEW-SLOT");
 const TRIED_SLOT_TAG: DomainTag = DomainTag::new("SNPQ/ADDRESS-BOOK/TRIED-SLOT");
+const FORWARD_DAY_TAG: DomainTag = DomainTag::new("SNPQ/ADDRESS-BOOK/FORWARD-DAY");
+const FORWARD_RANK_TAG: DomainTag = DomainTag::new("SNPQ/ADDRESS-BOOK/FORWARD-RANK");
 
 /// What a peer says of an address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,13 +237,12 @@ impl AddressBook {
         } else {
             time_penalty_secs
         };
-        // Checked where it enters, so that no entry holds a time more than
-        // `MAX_SEEN_AHEAD_SECS` ahead of the clock: until the clock reaches a stored time, no
-        // honest report is later than it.
-        let last_seen = if last_seen > now.saturating_add(MAX_SEEN_AHEAD_SECS) {
-            now.saturating_sub(UNBELIEVED_REPORT_AGE_SECS)
-        } else {
+        // Checked where it enters, so that no entry holds a time the node does not believe:
+        // until the clock reaches a stored time, no honest report is later than it.
+        let last_seen = if is_last_seen_believed(last_seen, now) {
             last_seen
+        } else {
+            now.saturating_sub(UNBELIEVED_REPORT_AGE_SECS)
         };
         // A report older than the penalty is as old as a time can be.
         let aged_last_seen = last_seen.saturating_sub(time_penalty_secs);
@@ -485,6 +487,60 @@ impl AddressBook {
             }
         }
         shared_addresses
+    }
+
+    /// The peers, of those numbered `peer_numbers`, to forward `address` to at `now` (Core's
+    /// `RelayAddress`): the [`NUM_FORWARD_PEERS`] the book's key ranks highest for the address,
+    /// or all of them if they are no more, highest first. The ranks hold for a day, so that a
+    /// node that hears of an address many times in one tells the same peers, and an address
+    /// spreads no faster for being repeated. No peers for an address the book's policy refuses. A
+    /// peer's number is one its connection keeps.
+    pub fn peers_to_forward_to(
+        &self,
+        address: PeerAddress,
+        now: u64,
+        peer_numbers: impl IntoIterator<Item = u64>,
+    ) -> Vec<u64> {
+        if !self.policy.accepts(address) {
+            return Vec::new();
+        }
+        let day = self.forwarding_day(address, now);
+        let mut ranked_peers: Vec<(u64, u64)> = peer_numbers
+            .into_iter()
+            .map(|peer_number| {
+                let rank = self.keyed_hash(FORWARD_RANK_TAG, |preimage| {
+                    address.encode_to(preimage);
+                    day.encode_to(preimage);
+                    peer_number.encode_to(preimage);
+                });
+                (rank, peer_number)
+            })
+            .collect();
+        ranked_peers.sort_unstable_by(|left, right| right.cmp(left));
+        ranked_peers.truncate(NUM_FORWARD_PEERS);
+        ranked_peers
+            .into_iter()
+            .map(|(_, peer_number)| peer_number)
+            .collect()
+    }
+
+    /// The day of `now` as the forwarding of `address` counts days: from the second of the
+    /// day at which the address's day starts.
+    fn forwarding_day(&self, address: PeerAddress, now: u64) -> u64 {
+        let has_day_started_today =
+            u64::from(now % DAY_SECS >= self.forwarding_day_start_secs(address));
+        (now / DAY_SECS)
+            .checked_add(has_day_started_today)
+            .expect("a count of days in a u64 of seconds, and one more")
+    }
+
+    /// The second of the day, below [`DAY_SECS`], at which the forwarding day of `address`
+    /// starts. The book's key gives each address its own, so that the peers of every address
+    /// do not change at once (Core adds the address's hash to the time).
+    fn forwarding_day_start_secs(&self, address: PeerAddress) -> u64 {
+        self.keyed_hash(FORWARD_DAY_TAG, |preimage| {
+            address.encode_to(preimage);
+        }) % DAY_SECS
     }
 
     /// The occupant of a tried slot that an address of the new table waits for, for the node
@@ -734,8 +790,8 @@ struct Entry {
 }
 
 impl Entry {
-    /// Whether the address is not worth its slot: reported as seen more than
-    /// [`MAX_SEEN_AHEAD_SECS`] ahead of `now` or not seen for more than [`HORIZON_SECS`], or
+    /// Whether the address is not worth its slot: reported as seen at a time the node does
+    /// not believe at `now` or not seen for more than [`HORIZON_SECS`], or
     /// tried too often without success. Never within [`RECENT_TRY_SECS`] of a try, so an
     /// address being dialed is not dropped.
     fn is_terrible(&self, now: u64) -> bool {
@@ -747,7 +803,7 @@ impl Entry {
         }
         // An address seen ahead of the clock has age zero here; the first test refuses one
         // too far ahead.
-        if self.last_seen > now.saturating_add(MAX_SEEN_AHEAD_SECS)
+        if !is_last_seen_believed(self.last_seen, now)
             || now.saturating_sub(self.last_seen) > HORIZON_SECS
         {
             return true;

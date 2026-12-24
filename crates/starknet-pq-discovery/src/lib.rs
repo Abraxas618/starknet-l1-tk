@@ -10,8 +10,8 @@
 //!
 //! - [`address_book`]: the addresses a node has heard of and those it has connected to, in
 //!   two tables whose slots a secret key assigns ([`book_key`]), with the choice of an address
-//!   to dial, the replacement of an address a node has connected to, and the addresses to
-//!   tell a peer that asks for some.
+//!   to dial, the replacement of an address a node has connected to, the addresses to tell a
+//!   peer that asks for some, and the peers to forward an address to.
 //! - [`seen_address`]: an address with the time it was last seen, as nodes tell each other.
 //!
 //! The messages of address gossip are `starknet-pq-p2p`'s, and `starknet-pq-net` exchanges
@@ -29,4 +29,4 @@ pub use address_policy::AddressPolicy;
 pub use book_key::BookKey;
 pub use net_group::NetGroup;
 pub use peer_address::PeerAddress;
-pub use seen_address::SeenAddress;
+pub use seen_address::{SeenAddress, is_last_seen_believed};

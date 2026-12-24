@@ -1445,6 +1445,110 @@ fn addresses_of(shared_addresses: &[SeenAddress]) -> BTreeSet<PeerAddress> {
         .collect()
 }
 
+#[test]
+fn forwards_to_every_peer_when_they_are_at_most_two() {
+    let book = book();
+    let address = in_group(1, 0, 1);
+    assert_eq!(
+        book.peers_to_forward_to(address, NOW, []),
+        Vec::<u64>::new()
+    );
+    assert_eq!(book.peers_to_forward_to(address, NOW, [5]), vec![5]);
+    let mut both_peers = book.peers_to_forward_to(address, NOW, [5, 9]);
+    both_peers.sort_unstable();
+    assert_eq!(both_peers, vec![5, 9]);
+}
+
+#[test]
+fn forwards_to_the_same_two_peers_in_whatever_order_they_are_given() {
+    let book = book();
+    let address = in_group(1, 0, 1);
+    let chosen_peers = book.peers_to_forward_to(address, NOW, 0..20);
+    assert_eq!(chosen_peers, vec![19, 18]);
+    assert_eq!(
+        book.peers_to_forward_to(address, NOW, (0..20).rev()),
+        chosen_peers
+    );
+}
+
+#[test]
+fn forwards_another_address_to_other_peers() {
+    let book = book();
+    assert_eq!(
+        book.peers_to_forward_to(in_group(1, 0, 2), NOW, 0..20),
+        vec![6, 19]
+    );
+}
+
+#[test]
+fn book_of_another_key_forwards_to_other_peers() {
+    let book = book_with_key(8);
+    assert_eq!(
+        book.peers_to_forward_to(in_group(1, 0, 1), NOW, 0..20),
+        vec![17, 11]
+    );
+}
+
+/// The choice changes at the second the address's day starts and at no other: the last
+/// second before it gives the peers of the day before, and the day's last second its own.
+#[test]
+fn forwarding_choice_holds_for_the_day_of_the_address() {
+    let book = book();
+    let address = in_group(1, 0, 1);
+    let today = book.forwarding_day(address, NOW);
+    // The first second of the address's next day, which the book's key gives.
+    let next_day_start = 1_800_013_467;
+    assert!((NOW..NOW + DAY_SECS).contains(&next_day_start));
+    assert_eq!(book.forwarding_day(address, next_day_start - 1), today);
+    assert_eq!(book.forwarding_day(address, next_day_start), today + 1);
+    assert_eq!(
+        book.forwarding_day(address, next_day_start + DAY_SECS - 1),
+        today + 1
+    );
+    assert_eq!(
+        book.forwarding_day(address, next_day_start + DAY_SECS),
+        today + 2
+    );
+
+    assert_eq!(
+        book.peers_to_forward_to(address, next_day_start - 1, 0..20),
+        vec![19, 18]
+    );
+    let next_day_peers = book.peers_to_forward_to(address, next_day_start, 0..20);
+    assert_eq!(next_day_peers, vec![1, 17]);
+    assert_eq!(
+        book.peers_to_forward_to(address, next_day_start + DAY_SECS - 1, 0..20),
+        next_day_peers
+    );
+}
+
+#[test]
+fn days_of_two_addresses_start_at_different_seconds() {
+    let book = book();
+    let day_starts: Vec<u64> = [in_group(1, 0, 1), in_group(1, 0, 2)]
+        .into_iter()
+        .map(|address| book.forwarding_day_start_secs(address))
+        .collect();
+    assert_eq!(day_starts, vec![42_267, 11_210]);
+}
+
+#[test]
+fn forwarding_day_at_the_last_second_of_the_clock_does_not_overflow() {
+    let book = book();
+    let address = in_group(1, 0, 1);
+    // The clock's last second is 25,215 seconds into its day, before the address's day starts.
+    assert_eq!(book.forwarding_day(address, u64::MAX), u64::MAX / DAY_SECS);
+}
+
+#[test]
+fn forwards_no_address_the_policy_refuses() {
+    let book = book();
+    assert_eq!(
+        book.peers_to_forward_to(address("10.0.0.1:9000"), NOW, 0..20),
+        Vec::<u64>::new()
+    );
+}
+
 fn book_with_key(key_byte: u8) -> AddressBook {
     AddressBook::new(BookKey::new([key_byte; 32]), AddressPolicy::Internet)
 }

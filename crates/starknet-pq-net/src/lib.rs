@@ -1,7 +1,7 @@
 //! Starknet L1 networking: the peer protocol of `starknet-pq-p2p` on real sockets.
 //!
-//! - `address_exchange`, private to the crate: what a node asks one peer about addresses and
-//!   takes from it.
+//! - `address_exchange`, private to the crate: what a node asks one peer about addresses,
+//!   takes from it and forwards to it.
 //! - [`framing`]: length-prefixed frames and the preamble that opens every connection.
 //! - [`transport`]: the one TCP connection per peer (design §1.4), dialing, reading the
 //!   preamble of an accepted connection, and the session-authentication hook.
