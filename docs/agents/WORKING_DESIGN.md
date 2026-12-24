@@ -3515,11 +3515,16 @@ A prover is a node that does not mine. It follows the chain, proves ranges and k
 protocol role: it is trusted by no one, and any node may run one.
 
 - **Closing a range** (built: `range_policy`). The next range starts after the previous one's last block, or
-  after genesis. Only covered signatures count toward `RANGE_MAX_SIGNATURES`. The prover adds
+  after genesis. Only covered signatures count toward `RANGE_MAX_SIGNATURES`, those of either
+  proven scheme alike. The prover adds
   blocks once they are `RANGE_DEPTH` deep. It closes the range when it reaches the signature
   threshold or spans `RANGE_MAX_BLOCKS` blocks, provided it has at least one covered signature.
   If the block threshold (at most 1,024) passes without one, the range stays open until a
-  block brings one (8.4).
+  block brings one (8.4). A range is proven in a subtree per scheme it holds signatures of, each padding its last leaf
+  (8.1), so a range with few signatures of a scheme pays a whole leaf of it: the policy neither counts nor
+  weights signatures per scheme, since a devnet's accounts take the schemes in turn, so a range of
+  `RANGE_MAX_SIGNATURES` holds signatures of each, and a per-scheme threshold would only hold a range
+  open longer.
   A range closes before a block that would take it over the worker limit of 16,384 covered
   signatures. No range splits a block, so the prover stops with `BlockOverSignatureCap`
   at a block that holds more. Even if every signature is covered, the
