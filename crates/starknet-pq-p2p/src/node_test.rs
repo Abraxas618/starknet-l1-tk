@@ -22,6 +22,7 @@ use crate::config::ProducerConfig;
 use crate::config::test_support::config;
 use crate::merkle::tx_list_root;
 use crate::message::{BlockTxHashes, BlockTxHashesReply, BodiesReply, GetHeaders, TxsReply};
+use crate::node::fast_sync::fast_sync_test::HashingVerifier;
 use crate::peer_score::HALVING_INTERVAL_SECS;
 use crate::pool_replacement::minimum_bump;
 use crate::producer::{BlockContent, TemplateCandidate, select_transactions};
@@ -867,15 +868,11 @@ fn test_account_policy_state_resolves_pending_changes_and_watcher_holds_at_the_h
     assert_eq!(held.pending.unwrap().1, now - 600 + 7200);
 }
 
-#[test]
-fn a_row_held_as_its_body_alone_is_served_as_a_body_until_a_verified_copy_replaces_it() {
-    let tx = transaction(1, 0, 2, 2, 100);
-    let tx_hash = tx.tx_hash(TEST_NETWORK);
-    let mut storage = MemoryStorage::new();
-    let entry = TxListEntry::of_transaction(&tx, TEST_NETWORK);
+fn store_proven_entry(storage: &mut impl Storage, tx: &Transaction) -> TxListEntry {
+    let entry = TxListEntry::of_transaction(tx, TEST_NETWORK);
     storage.write(vec![
         WriteOp::PutTx {
-            tx_hash,
+            tx_hash: entry.tx_hash,
             transaction: tx.clone(),
         },
         WriteOp::MarkProven {
@@ -883,6 +880,15 @@ fn a_row_held_as_its_body_alone_is_served_as_a_body_until_a_verified_copy_replac
             after: BlockHash::from([9; 32]),
         },
     ]);
+    entry
+}
+
+#[test]
+fn a_row_held_as_its_body_alone_is_served_as_a_body_until_a_verified_copy_replaces_it() {
+    let tx = transaction(1, 0, 2, 2, 100);
+    let mut storage = MemoryStorage::new();
+    let entry = store_proven_entry(&mut storage, &tx);
+    let tx_hash = entry.tx_hash;
     let mut node = Node::new(funded(&[(1, FUNDS), (2, FUNDS)]), storage, rules(), NOW).unwrap();
     node.drain_actions();
     let (first, second) = (pool_peer(&mut node, 1), pool_peer(&mut node, 2));
@@ -924,6 +930,118 @@ fn a_row_held_as_its_body_alone_is_served_as_a_body_until_a_verified_copy_replac
             not_found: vec![],
         })]
     );
+}
+
+#[test]
+fn a_reply_batches_restorations_only_without_pending_blocks_or_interval_sync() {
+    let first = bid(1, 2, 2);
+    let second = bid(2, 1, 2);
+    let pool_payment = bid(3, 1, 2);
+    for (with_pending_block, with_interval_sync, expected_writes) in
+        [(false, false, 1), (true, false, 2), (false, true, 2)]
+    {
+        let config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS)]);
+        let mut node = Node::new(config, CountingStorage::default(), rules(), NOW).unwrap();
+        let peer = pool_peer(&mut node, 1);
+        let entries = [&first, &second].map(|tx| store_proven_entry(&mut node.storage, tx));
+        if with_pending_block {
+            let block = block_on(node.head().hash, &[&bid(4, 1, 2)], 1);
+            announce(&mut node, peer, &block);
+            assert!(node.pending().contains(block.hash()));
+        }
+        if with_interval_sync {
+            node.set_proof_verifier(Box::new(HashingVerifier));
+            connect_with_work(&mut node, 2, true, Work::from(4));
+            assert!(node.is_syncing_interval_from(PeerId(2)));
+            assert!(node.pending().is_empty());
+        }
+        let txs = [&first, &pool_payment, &second];
+        let hashes = txs.map(|tx| tx.tx_hash(TEST_NETWORK)).to_vec();
+        node.handle_message(peer, Message::TxAnnounce(hashes.clone()), NOW);
+        assert_eq!(
+            messages_to(&node.drain_actions(), peer),
+            vec![Message::GetTxs(hashes)]
+        );
+        let writes_before_reply = node.storage.num_writes;
+        node.handle_message(peer, txs_reply(&txs), NOW);
+        assert_eq!(
+            node.storage.num_writes - writes_before_reply,
+            expected_writes
+        );
+        for (entry, tx) in entries.iter().zip([&first, &second]) {
+            assert_eq!(node.storage.listed_tx(entry).as_ref(), Some(tx));
+        }
+        let tx_hash = pool_payment.tx_hash(TEST_NETWORK);
+        assert_eq!(node.pool().transaction(tx_hash), Some(&pool_payment));
+        assert!(!node.storage.has_tx(tx_hash));
+    }
+}
+
+#[test]
+fn a_reply_restores_earlier_signatures_before_disconnect_and_drops_the_invalid_request() {
+    let config = funded(&[(1, FUNDS), (2, FUNDS)]);
+    let mut node = Node::new(config, CountingStorage::default(), rules(), NOW).unwrap();
+    let peer = pool_peer(&mut node, 1);
+    let fallback = pool_peer(&mut node, 2);
+    let payment = bid(1, 2, 2);
+    let below_minimum = bid(2, 1, 0);
+    let entry = store_proven_entry(&mut node.storage, &payment);
+    let hashes = vec![entry.tx_hash, below_minimum.tx_hash(TEST_NETWORK)];
+    node.handle_message(peer, Message::TxAnnounce(hashes.clone()), NOW);
+    node.handle_message(fallback, Message::TxAnnounce(hashes), NOW);
+    node.drain_actions();
+
+    let writes_before_reply = node.storage.num_writes;
+    node.handle_message(peer, txs_reply(&[&payment, &below_minimum]), NOW);
+    let actions = node.drain_actions();
+    assert_eq!(
+        disconnects(&actions),
+        vec![(peer, DisconnectReason::NeverIncludableTx)]
+    );
+    assert_eq!(node.storage.listed_tx(&entry), Some(payment));
+    assert_eq!(node.storage.num_writes, writes_before_reply + 2);
+    assert_eq!(node.storage.last_score_write, Some(writes_before_reply + 2));
+    assert_eq!(messages_to(&actions, fallback), vec![]);
+}
+
+#[test]
+fn a_reply_restores_only_the_verified_prefix_before_banning_the_peer() {
+    let config = funded(&[(1, FUNDS), (2, FUNDS), (3, FUNDS), (4, FUNDS)]);
+    let mut node = Node::new(config, CountingStorage::default(), rules(), NOW).unwrap();
+    let peer = pool_peer(&mut node, 1);
+    let fallback = pool_peer(&mut node, 2);
+    let payments = payment_from_each(4);
+    let entries: Vec<_> = payments
+        .iter()
+        .map(|tx| store_proven_entry(&mut node.storage, tx))
+        .collect();
+    let hashes = listed_tx_hashes(&entries);
+    node.handle_message(peer, Message::TxAnnounce(hashes.clone()), NOW);
+    node.handle_message(fallback, Message::TxAnnounce(hashes.clone()), NOW);
+    node.drain_actions();
+    let [first, second, third, last] = payments.as_slice() else {
+        unreachable!("payment_from_each(4) yields one payment for each of four senders")
+    };
+    let invalid_copy = forged(3, third.body.clone());
+    let writes_before_reply = node.storage.num_writes;
+    node.handle_message(peer, txs_reply(&[first, second, &invalid_copy, last]), NOW);
+    let actions = node.drain_actions();
+    assert_eq!(bans(&actions), vec![peer]);
+    assert_eq!(node.metrics().signatures_verified, 3);
+    assert_eq!(node.storage.num_writes, writes_before_reply + 2);
+    assert_eq!(node.storage.last_score_write, Some(writes_before_reply + 2));
+    for (entry, tx) in entries[..2].iter().zip([first, second]) {
+        assert_eq!(node.storage.listed_tx(entry).as_ref(), Some(tx));
+    }
+    for entry in &entries[2..] {
+        assert_eq!(
+            node.storage.required_proof(entry),
+            Some(BlockHash::from([9; 32]))
+        );
+    }
+    let requests = requested_hashes(messages_to(&actions, fallback));
+    let retried: HashSet<_> = requests.into_iter().flatten().collect();
+    assert_eq!(retried, hashes[2..].iter().copied().collect());
 }
 
 #[test]
@@ -3509,6 +3627,7 @@ struct CountingStorage {
     inner: MemoryStorage,
     read_only: bool,
     num_writes: usize,
+    last_score_write: Option<usize>,
     num_tx_reads: std::cell::Cell<usize>,
     num_watcher_reads: std::cell::Cell<usize>,
     num_account_reads: std::cell::Cell<usize>,
@@ -3549,6 +3668,9 @@ impl Storage for CountingStorage {
     fn write(&mut self, ops: Vec<WriteOp>) {
         assert!(!self.read_only, "unexpected storage write");
         self.num_writes += 1;
+        if matches!(ops.as_slice(), [WriteOp::PutScore { .. }]) {
+            self.last_score_write = Some(self.num_writes);
+        }
         self.inner.write(ops);
     }
     fn tx(&self, tx_hash: TxHash) -> Option<Transaction> {

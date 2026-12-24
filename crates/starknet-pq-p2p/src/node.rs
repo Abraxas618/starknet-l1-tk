@@ -1449,7 +1449,7 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.scores.refused_until(ip, now)
     }
 
-    /// Design §4.8: an invalid authorization, and the peer that sent it.
+    /// Disconnects and penalizes a peer that sent an invalid authorization.
     fn ban(&mut self, peer: PeerId, now: u64) {
         self.disconnect(peer, DisconnectReason::InvalidAuthorization, now);
     }

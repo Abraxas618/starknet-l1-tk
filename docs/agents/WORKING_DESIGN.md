@@ -3377,6 +3377,11 @@ can replace signatures covered by its proven chain (8.4, 8.5).
   A newly verified signed copy replaces the mark for its keys only if no
   block on the current chain includes the transaction hash (E1). If proof
   sync has already included the transaction, a late reply leaves the mark in place.
+- The node decides how to write restored signatures when it starts processing
+  a `Txs` reply. If the reply contains multiple transactions, no block is
+  pending and no interval sync is active, it batches the restorations in one
+  durable write. Otherwise it writes each restoration immediately. It processes
+  transactions in order and commits earlier restorations before penalizing the peer.
 - A node syncing by signatures (section 3) receives `NotFound` for a proven
   entry and asks the block's other announcers, if any. A node without a
   verifier needs a peer that kept the signatures (8.11).

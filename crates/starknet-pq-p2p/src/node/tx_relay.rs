@@ -9,7 +9,7 @@ use crate::message::{BodiesReply, MAX_TX_HASHES_PER_REQUEST, Message, TxsReply};
 use crate::peer::{Direction, InFlightRequest};
 use crate::pending::BlockOrigin;
 use crate::rules::ConsensusRules;
-use crate::storage::Storage;
+use crate::storage::{Storage, WriteOp};
 use crate::transaction::Transaction;
 use crate::tx_list_entry::TxListEntry;
 use crate::units::{Height, PeerId};
@@ -84,20 +84,11 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         true
     }
 
-    /// Design §4.3. Any peer may announce transactions. An announcement carries transaction
-    /// hashes and nothing else: this decides which ones to fetch, and offers to the pool one the
-    /// node holds only with a reverted or pending block (design §5.3 E10). A transaction's
-    /// data is validated when it arrives ([`Self::on_tx_received`]).
-    ///
-    /// A new peer is asked for nothing it announces until its wait ends
-    /// ([`NodeConfig::inbound_tx_wait_secs`]): the announcement is held with the peer, apart
-    /// from `delayed_requests`, so that it does not put off the request to another announcer.
-    ///
-    /// Fetch from outbound peers immediately. The inbound delay
-    /// (`inbound_tx_request_delay_millis`, §2.2) keeps an inbound peer that announces
-    /// first and stays silent from delaying every request until timeout.
+    /// Offers held copies of announced transactions to the pool and requests missing copies.
+    /// Delays inbound requests so another announcer can supply the transaction first.
     pub(super) fn on_tx_announce(&mut self, peer: PeerId, tx_hashes: &[TxHash], now: u64) {
         if self.is_new(peer, now) {
+            // Keep a new peer's announcements separate so they cannot delay other peers (§2.2).
             self.hold_tx_announce(peer, tx_hashes);
             return;
         }
@@ -471,14 +462,28 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.send(peer, Message::Bodies(reply));
     }
 
+    /// Processes a peer's transaction reply in order and retries requests for missing copies.
     pub(super) fn on_txs(&mut self, peer: PeerId, reply: TxsReply, now: u64) {
-        // If a transaction gets the peer banned or disconnected, its other requests move to
-        // their fallbacks, and the rest of the reply no longer matches a request to this peer.
-        for transaction in reply.txs {
+        // A pending block or interval sync can use a restored signature or change the head
+        // during the reply. Otherwise one durable write suffices for the reply (§8.7).
+        let mut restorations =
+            (reply.txs.len() > 1 && self.pending.is_empty() && self.interval_sync.is_none())
+                .then(Vec::new);
+        let result = reply.txs.into_iter().try_for_each(|transaction| {
             if self.on_interval_transaction(peer, &transaction, now) {
-                continue;
+                return Ok(());
             }
-            self.on_tx_received(peer, transaction, now);
+            self.on_tx_received(peer, transaction, now, restorations.as_mut())
+        });
+        // Save verified copies before a disconnect records the penalty and retries open requests.
+        if let Some(batch) = restorations
+            && !batch.is_empty()
+        {
+            self.storage.write(batch);
+        }
+        if let Err(reason) = result {
+            self.disconnect(peer, reason, now);
+            return;
         }
         // A hash named twice counts once: each `NotFound` of the asked peer declines the entry
         // asked for, and moves the request on (design §4.5 step 5).
@@ -507,16 +512,14 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.request_waiting_tx_announces(peer, now);
     }
 
-    /// The peer asked for `tx_hash` holds no copy of the entry it was asked for. While a pending
-    /// block misses the copy of another entry of the transaction, one the peer has not
-    /// declined, the peer is asked for that one: two pending blocks may list the transaction
-    /// under other keys, and the peer may hold either copy (design §4.5 step 5). Otherwise the
-    /// request moves to its next fallback.
+    /// Asks the same peer for another copy needed by a pending block, or tries the next peer.
     fn on_asked_copy_not_found(&mut self, tx_hash: TxHash, now: u64) {
         let Some(request) = self.in_flight.get_mut(&tx_hash) else {
             return;
         };
         if let Some(declined_entry) = request.entry.take() {
+            // NotFound covers only the requested keys. Another block may list the same
+            // transaction under different keys, and this peer may have that copy (§4.5 step 5).
             request.declined.push(declined_entry);
             if let Some(next_entry) = self.pending.awaited_entry(tx_hash, &request.declined) {
                 request.entry = Some(next_entry.clone());
@@ -529,52 +532,51 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.retry_from_fallback(tx_hash, now);
     }
 
-    /// Design §4.4 steps 1–5, up to the authorization; the rest is [`Self::accept_verified`].
-    fn on_tx_received(&mut self, peer: PeerId, transaction: Transaction, now: u64) {
+    /// Verifies a requested transaction and offers it to pending blocks and the pool.
+    /// With `restorations` set to `None`, writes restored signatures immediately.
+    /// Returns a disconnect reason if the peer sent an invalid transaction.
+    fn on_tx_received(
+        &mut self,
+        peer: PeerId,
+        transaction: Transaction,
+        now: u64,
+        restorations: Option<&mut Vec<WriteOp>>,
+    ) -> Result<(), DisconnectReason> {
         let tx_hash = transaction.tx_hash(self.config.chain_id);
         let Some(request) = self
             .in_flight
             .get(&tx_hash)
             .filter(|request| request.asked() == peer)
         else {
-            return;
+            return Ok(());
         };
         let entry = TxListEntry::of_transaction(&transaction, self.config.chain_id);
-        // A copy signed by other keys than the request named is not its reply: it is refused
-        // before any state is read, and the request waits for its reply or its deadline
-        // (design §4.4 step 3). It is no violation: the peer may be answering an earlier
-        // request for any copy of the transaction.
+        // Other keys may answer an earlier request for any copy. Keep waiting for the
+        // requested keys without penalizing the peer (§4.4).
         if request.entry.as_ref().is_some_and(|asked| asked != &entry) {
-            return;
+            return Ok(());
         }
         self.known(peer, tx_hash.0);
-        // A copy a pending block misses is checked even where the node holds another copy of
-        // the transaction: only a copy signed by the keys the block lists is the block's
-        // (design §4.4 step 3).
+        // A pending block needs its exact signer keys even if we hold another copy (§4.4).
         let is_awaited = self.pending.awaits(&entry);
         if !is_awaited && self.has_settled_copy(tx_hash) {
             self.end_request(tx_hash, now);
-            return;
+            return Ok(());
         }
         match self.check_offered_tx(&transaction) {
-            // An honest node never forwards such a transaction.
+            // Cancel this request before the disconnect retries the others (§4.4).
             Err(NotAdmitted::NeverIncludable(_)) => {
                 self.in_flight.remove(&tx_hash);
-                self.disconnect(peer, DisconnectReason::NeverIncludableTx, now);
-                return;
+                return Err(DisconnectReason::NeverIncludableTx);
             }
-            // A refusal is no violation, and nothing is cached. A copy a pending block awaits
-            // is never refused here: it skips the state checks.
+            // A local policy refusal carries no peer penalty.
             Err(NotAdmitted::Refused(_)) => {
                 self.end_request(tx_hash, now);
-                return;
+                return Ok(());
             }
-            // E2. The ban is this node's policy (design §4.8). Banning forgets the peer, which
-            // moves its requests to their fallbacks. Only verified signatures may
-            // satisfy a pending block's entry.
+            // Leave the request in flight so another peer can supply a valid signature.
             Err(NotAdmitted::InvalidSignature) => {
-                self.ban(peer, now);
-                return;
+                return Err(DisconnectReason::InvalidAuthorization);
             }
             Ok(()) => {}
         }
@@ -583,14 +585,12 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
             announce: true,
             seen: now,
         };
-        self.accept_verified(transaction, offer, now);
-        // Ended once the copy is held or placed: another pending block may still miss a copy
-        // signed by other keys.
+        self.accept_verified(transaction, offer, now, restorations);
         self.end_request(tx_hash, now);
+        Ok(())
     }
 
-    /// End a request answered with a copy. If a pending block still misses a copy,
-    /// ask the next fallback for its entry (design §4.4 step 3).
+    /// Closes the request or tries the next peer if a pending block still needs another copy.
     fn end_request(&mut self, tx_hash: TxHash, now: u64) {
         if self.pending.misses(tx_hash) {
             self.retry_from_fallback(tx_hash, now);

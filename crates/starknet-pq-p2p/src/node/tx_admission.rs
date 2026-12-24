@@ -110,13 +110,12 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         self.admit_offered(transaction, offer, now)
     }
 
-    /// The rest of [`Self::admit_submitted`], for a copy judged on its own: its checks, its
-    /// authorization and its placement (design §4.4 steps 2 to 5).
+    /// Checks a submitted transaction and reports its placement or the reason for refusal.
     fn admit_offered(&mut self, transaction: Transaction, offer: Offer, now: u64) -> SubmitOutcome {
         let tx_hash = transaction.tx_hash(self.config.chain_id);
         let outcome = match self.check_offered_tx(&transaction) {
             Err(not_admitted) => outcome_not_admitted(not_admitted),
-            Ok(()) => self.accept_verified(transaction, offer, now),
+            Ok(()) => self.accept_verified(transaction, offer, now, None),
         };
         // A request in flight for the transaction is still needed while a pending block misses
         // a copy of it: the peer asked may hold the copy that block lists (design §4.4 step 3),
@@ -285,23 +284,29 @@ impl<S: Storage, R: ConsensusRules> Node<S, R> {
         signatures_valid
     }
 
-    /// E1 for a transaction whose authorization verified: the hold for the pending blocks that
-    /// list it, those blocks' validation, and its place against the state.
+    /// Gives pending blocks the verified transaction before trying to add it to the pool.
+    /// If `restorations` is `None`, writes restored signatures immediately. Otherwise the
+    /// caller commits the batch before applying any peer penalty.
     pub(super) fn accept_verified(
         &mut self,
         transaction: Transaction,
         offer: Offer,
         now: u64,
+        restorations: Option<&mut Vec<WriteOp>>,
     ) -> SubmitOutcome {
         let entry = TxListEntry::of_transaction(&transaction, self.config.chain_id);
         let tx_hash = entry.tx_hash;
         // After a reorg a verified copy can restore its own proven entry (§8.7).
         // A reply that arrives after proof sync included it leaves the mark in place.
         if self.storage.proven_by(&entry).is_some() && !self.is_included(tx_hash) {
-            self.storage.write(vec![WriteOp::PutTx {
+            let restore = WriteOp::PutTx {
                 tx_hash,
                 transaction: transaction.clone(),
-            }]);
+            };
+            match restorations {
+                Some(batch) => batch.push(restore),
+                None => self.storage.write(vec![restore]),
+            }
         } else if self.pending.lists_entry(&entry) && !self.storage.has_entry(&entry) {
             // Hold a new copy for validation until its block reaches storage (§4.4 step 3).
             self.pending.hold(transaction.clone(), self.config.chain_id);
