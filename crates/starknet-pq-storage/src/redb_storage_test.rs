@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use proptest::prelude::*;
-use redb::{Key, ReadableMultimapTable, TableHandle, Value};
+use redb::{DatabaseError, Key, ReadableMultimapTable, StorageError, TableHandle, Value};
 use starknet_pq_authorization_proof::{ProofBytes, ProofOutput};
 use starknet_pq_ledger_core::transaction::{Transfer, Transfers};
 use starknet_pq_ledger_core::{
@@ -1577,6 +1577,50 @@ fn a_file_that_is_not_a_database_is_refused() {
     .unwrap();
     let error = RedbStorage::open(&path).unwrap_err();
     assert!(matches!(error, OpenError::Database(_)), "{error}");
+}
+
+/// A damaged file that redb 4.5.0 opened as an empty database, which this storage then took for a
+/// new one: the newest commit's pages are lost, and the header's record of the commit before it is
+/// torn so that it names no tables. While the header says that the newest commit was made in two
+/// phases, as every synced commit of this storage is, redb never turns to that record. No checksum
+/// covers the bit that says so, and it is lost here too.
+#[test]
+fn a_damaged_file_is_refused_at_every_open_and_not_taken_for_a_new_one() {
+    // The header of a redb file: a byte of flags, and two commit slots, each of which starts with
+    // the version of the file format.
+    const PAGE_BYTES: usize = 4096;
+    const FLAGS_OFFSET: usize = 9;
+    const NEWEST_SLOT_FLAG: u8 = 1;
+    const TWO_PHASE_COMMIT_FLAG: u8 = 4;
+    const SLOT_OFFSETS: [usize; 2] = [64, 192];
+    const SLOT_BYTES: usize = 128;
+
+    let directory = TempDir::new().unwrap();
+    let mut storage = open::<RedbStorage>(&directory);
+    storage.bind_to_network(b"network 1").unwrap();
+    drop(storage);
+
+    let path = directory.path().join("chain.redb");
+    let mut file_bytes = std::fs::read(&path).unwrap();
+    let flags = file_bytes[FLAGS_OFFSET];
+    assert_eq!(flags & TWO_PHASE_COMMIT_FLAG, TWO_PHASE_COMMIT_FLAG);
+    file_bytes[FLAGS_OFFSET] = flags & !TWO_PHASE_COMMIT_FLAG;
+    let older_slot = SLOT_OFFSETS[usize::from(flags & NEWEST_SLOT_FLAG == 0)];
+    file_bytes[older_slot + 1..older_slot + SLOT_BYTES].fill(0);
+    file_bytes[PAGE_BYTES..].fill(0);
+    std::fs::write(&path, &file_bytes).unwrap();
+
+    for _ in 0..2 {
+        let error = RedbStorage::open(&path).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                OpenError::Database(DatabaseError::Storage(StorageError::Corrupted(_)))
+            ),
+            "{error}"
+        );
+        assert!(std::fs::read(&path).unwrap() == file_bytes);
+    }
 }
 
 /// The address of generated account `index`.
