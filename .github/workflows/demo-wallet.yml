@@ -4,9 +4,7 @@ name: Demo wallet
 # (starknet-pq-devnet-accounts) by path. The signer's tests also read the devnet addresses and
 # derivation vectors.
 on:
-  push:
-    branches: [main]
-    paths: ["devtools/demo-wallet/**", "crates/starknet-pq-devnet/src/funded_addresses.in", "crates/starknet-pq-ledger-core/**", "crates/starknet-pq-primitives/**", "crates/starknet-pq-devnet-accounts/**", "docs/wallet_key_derivation_vectors.json", ".github/workflows/demo-wallet.yml", ".github/scripts/production_clippy.py"]
+  workflow_dispatch:
   pull_request:
     paths: ["devtools/demo-wallet/**", "crates/starknet-pq-devnet/src/funded_addresses.in", "crates/starknet-pq-ledger-core/**", "crates/starknet-pq-primitives/**", "crates/starknet-pq-devnet-accounts/**", "docs/wallet_key_derivation_vectors.json", ".github/workflows/demo-wallet.yml", ".github/scripts/production_clippy.py"]
 

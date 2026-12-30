@@ -1,13 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
-  # Every test, whatever changed: the net under the per-change selection of `changes`.
-  schedule:
-    - cron: '0 2 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -29,8 +24,7 @@ env:
 jobs:
   # Which tests this change needs (`.github/scripts/test_selection.py`): the packages whose
   # files changed and every package that depends on them, from cargo's dependency graph. A file
-  # the rules do not place, a change to the workspace or CI, a push to main, the nightly run and
-  # a manual run select everything.
+  # the rules do not place, a change to the workspace or CI, a manual run selects everything.
   changes:
     runs-on: ubuntu-latest
     outputs:

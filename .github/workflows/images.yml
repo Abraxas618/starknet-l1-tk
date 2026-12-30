@@ -6,21 +6,7 @@ name: Images
 # build reads apart from the crates' sources: the Dockerfiles, the entrypoint, the pinned
 # toolchains, the manifests and lockfiles, and the prover's cargo configuration.
 on:
-  push:
-    branches: [main]
-    paths:
-      - Dockerfile
-      - prover/Dockerfile
-      - .dockerignore
-      - deploy/k8s/entrypoint.sh
-      - rust-toolchain.toml
-      - prover/rust-toolchain.toml
-      - Cargo.toml
-      - Cargo.lock
-      - prover/Cargo.toml
-      - prover/Cargo.lock
-      - prover/.cargo/config.toml
-      - .github/workflows/images.yml
+  workflow_dispatch:
   pull_request:
     paths:
       - Dockerfile

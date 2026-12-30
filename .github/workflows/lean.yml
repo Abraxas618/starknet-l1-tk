@@ -3,9 +3,7 @@ name: Lean
 # Checks the proofs under lean/: Lean elaborates every file, and a warning fails the build, so a
 # proof left as `sorry` does not pass. It runs when lean/ changes.
 on:
-  push:
-    branches: [main]
-    paths: ["lean/**", ".github/workflows/lean.yml"]
+  workflow_dispatch:
   pull_request:
     paths: ["lean/**", ".github/workflows/lean.yml"]
 
