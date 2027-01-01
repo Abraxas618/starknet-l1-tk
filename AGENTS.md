@@ -1,3 +1,9 @@
+<!-- current-roadmap:begin -->
+## Before starting work
+
+Read [the current roadmap](CURRENT-ROADMAP.md) first. Resolve the current default branch and relevant research branches. Find the existing implementation and tests, compare revisions and identify the remaining gap before writing code. Missing access is not evidence of missing work. Preserve historical results and document tested changes and open gaps on delivery.
+<!-- current-roadmap:end -->
+
 # Starknet L1
 
 Starknet L1: post-quantum work for Starknet, in Rust. Early stage: scope and design are open and
